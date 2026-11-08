@@ -1,0 +1,612 @@
+# MASTER DEVELOPMENT BRIEF
+# SOLEY + HUANDA REVENUE INTELLIGENCE & B2B SALES ENGINE
+
+**Version:** 3.0  
+**Development phase:** Post Sprint 0 and Sprint 1  
+**Technology:** Next.js 15, TypeScript, Supabase, PostgreSQL  
+**Repository:** https://github.com/jamats1/Sales-Engine
+
+## 1. PROJECT VISION
+
+We are developing a proprietary B2B revenue intelligence and sales automation platform for two existing businesses:
+
+**SOLEY B2B**
+- Industrial machinery and equipment
+- Construction and materials testing equipment
+- Water treatment and pumping systems
+- Industrial automation
+- Surveying and geospatial equipment
+- Medical and laboratory equipment
+- China-to-global procurement and sourcing
+
+**HUANDA SHOP**
+- Homeware and household products
+- Home organization and storage
+- Bathroom accessories
+- No-drill products
+- Wholesale distribution
+- Private-label manufacturing
+- OEM/ODM sourcing
+
+The platform must support global market research and international prospecting.
+
+Initial execution priorities:
+- Soley: Africa-first, with international expansion.
+- Huanda: International wholesale buyers, particularly the UK, Ireland, Europe and other commercially attractive markets.
+
+Build one shared platform with separate brand workspaces, ICPs, product categories, prospect databases, campaigns, permissions and reporting.
+
+## 2. CRITICAL EXISTING SYSTEMS
+
+Both businesses already have operational RFQ engines.
+
+- Soley: https://soleyb2b.com
+- Huanda: https://huanda.shop
+
+**DO NOT rebuild either RFQ engine.**
+
+Do not create duplicate RFQ forms, duplicate product enquiry workflows or replacement customer-facing RFQ websites.
+
+The Sales Engine is responsible for discovering customers, researching companies, identifying decision-makers, initiating engagement and managing relationships.
+
+When an interested buyer submits an RFQ through either existing website, the Sales Engine should receive the information and associate it with the appropriate company, contact and opportunity.
+
+Before implementation, inspect both existing RFQ implementations and determine their actual integration capabilities.
+
+Preferred integration order:
+1. Existing API or webhook.
+2. Existing database or supported integration.
+3. Secure server-to-server event integration.
+4. Deep-link and manual synchronization as a fallback.
+
+Never assume that an API or webhook exists without inspecting the implementation.
+
+The original websites remain the authoritative source for RFQ submissions and product enquiry data.
+
+## 3. CURRENT DEVELOPMENT STATUS
+
+Reported completed:
+- Next.js 15 application.
+- TypeScript foundation.
+- Authentication and brand separation.
+- SQLite and Supabase database adapters.
+- Supabase live migrations.
+- RLS policies enabled across 11 tables.
+- Five live RLS tests passed.
+- GitHub repository with main and develop branches.
+- Company discovery and CSV import.
+- Wikidata SPARQL discovery provider.
+- Company evidence and source tracking.
+- Duplicate detection.
+- Explainable qualification scoring.
+- Review and approval workflow.
+- 36+ application tests and browser tests reported passing.
+
+Existing dataset:
+- 153 company records.
+- 110 initial records.
+- 23 relevant companies reported from live discovery.
+- Additional discovery records and duplicates are documented in the validation report.
+
+IMPORTANT: The 153 prospect records are still in SQLite according to the latest infrastructure report. Supabase currently contains the schema and brand configurations.
+
+First complete and validate the SQLite-to-Supabase migration.
+
+Preserve:
+- All companies.
+- Both brand assignments.
+- Source records.
+- Company evidence.
+- Review statuses.
+- Approval notes.
+- Audit history.
+- Original timestamps.
+- Relationships and identifiers where possible.
+
+Back up SQLite before migration. Use an idempotent migration with dry-run support, transaction safety, reconciliation reports and rollback instructions.
+
+Never destroy the original database.
+
+## 4. SALES METHODOLOGY AND RESEARCH FOUNDATION
+
+Research and adapt the following methodologies:
+
+A. Account-Based Marketing and Account-Based Selling.
+
+B. MEDDIC / MEDDPICC for complex B2B procurement qualification.
+
+C. Jobs-to-be-Done for identifying the operational problem behind a purchase.
+
+D. Signal-Based Selling for detecting purchasing opportunities.
+
+E. Revenue Operations for connecting prospecting, engagement, opportunities, orders and customer expansion.
+
+F. Buying committee mapping and stakeholder intelligence.
+
+G. Consultative selling and value-based commercial proposals.
+
+Use the following research as starting references:
+
+- 6sense 2026 Buyer Experience Report:
+  https://6sense.com/buyer-experience-report-2026
+
+- Gartner B2B buyer preferences:
+  https://www.gartner.com/en/newsroom/press-releases/2025-06-25-gartner-sales-survey-finds-61-percent-of-b2b-buyers-prefer-a-rep-free-buying-experience
+
+- MEDDPICC methodology:
+  https://meddicc.com/meddpicc-sales-methodology-and-process
+
+- McKinsey B2B growth research:
+  https://www.mckinsey.com/
+
+Conduct additional research into modern industrial procurement, distributor acquisition, supplier qualification, international sourcing and B2B purchasing behavior.
+
+Distinguish independently verified research findings from opinions and assumptions.
+
+Do not reproduce proprietary research, paid databases or copyrighted software.
+
+## 5. STAGE 1: DATA CONSOLIDATION
+
+Immediate task.
+
+1. Inspect the current SQLite database.
+2. Produce a full table and relationship inventory.
+3. Back up the SQLite database.
+4. Write the SQLite-to-Supabase migration script.
+5. Perform a dry run.
+6. Migrate the complete dataset.
+7. Reconcile source records, evidence, notes and audit history.
+8. Run live RLS tests.
+9. Verify brand isolation.
+10. Produce a migration report.
+
+Do not proceed to destructive changes.
+
+## 6. STAGE 2: COMMERCIAL INTELLIGENCE
+
+Create an ICP management system.
+
+Each brand must have independently configurable:
+- Target countries.
+- Industries.
+- Sub-industries.
+- Company types.
+- Company sizes.
+- Buyer profiles.
+- Product categories.
+- Commercial potential.
+- Exclusion criteria.
+
+### Soley ICP examples
+
+- Construction testing laboratories.
+- Civil engineering contractors.
+- Water treatment companies.
+- Industrial manufacturers.
+- Surveying equipment distributors.
+- Medical equipment importers.
+
+### Huanda ICP examples
+
+- Homeware wholesalers.
+- Home improvement retailers.
+- Retail chains.
+- Importers and distributors.
+- Private-label brands.
+- E-commerce operators.
+
+Allow administrators to add new segments without code changes.
+
+### Account research
+
+Each company profile should contain:
+- Legal or trading name.
+- Official website.
+- Country and operating locations.
+- Business description.
+- Industry and sub-industry.
+- Business model.
+- Relevant product categories.
+- Purchasing relevance.
+- Publicly documented projects.
+- Expansion activity.
+- Procurement activity.
+- Existing sourcing information where evidenced.
+- Competitor or supplier information where publicly available.
+- Evidence and source URLs.
+- Research date.
+- Data freshness.
+- Confidence level.
+
+Unknown information must remain unknown.
+
+Never invent company activities or purchasing intentions.
+
+## 7. STAGE 3: BUYING SIGNAL INTELLIGENCE
+
+Build a buying signal detection and research module.
+
+Signal categories:
+
+- New infrastructure projects.
+- Factory construction and expansion.
+- New manufacturing facilities.
+- Government procurement tenders.
+- Private procurement announcements.
+- Equipment replacement.
+- New retail locations.
+- New product launches.
+- Distribution agreements.
+- Import and sourcing opportunities.
+- New brand development.
+- Supplier registration notices.
+
+Every signal must have:
+- Company association.
+- Signal category.
+- Description.
+- Original source.
+- Publication date.
+- Detection date.
+- Confidence.
+- Commercial relevance.
+- Recommended next action.
+
+Distinguish active opportunities from historical information.
+
+Introduce signal expiration and freshness rules.
+
+Do not claim that a company is actively purchasing simply because it operates in a relevant industry.
+
+## 8. STAGE 4: CONTACT AND BUYING COMMITTEE INTELLIGENCE
+
+Find multiple relevant business contacts within each target company.
+
+Target roles:
+
+- Managing directors.
+- Procurement directors.
+- Purchasing managers.
+- Technical directors.
+- Operations managers.
+- Engineering managers.
+- Finance directors.
+- Category managers.
+- Product developers.
+- Import managers.
+
+Record:
+- Full name.
+- Position.
+- Department.
+- Company.
+- Professional profile URL.
+- Business email.
+- Email verification status.
+- Source.
+- Verification date.
+- Decision-making influence.
+- Confidence.
+
+Use public professional sources and licensed enrichment providers.
+
+Do not fabricate contacts or present guessed email addresses as verified.
+
+Provide a contact research queue for human approval.
+
+Build a buying committee map for strategically important accounts.
+
+## 9. STAGE 5: INTELLIGENT QUALIFICATION
+
+Do not rely on one simplistic score.
+
+Develop separate explainable scores:
+
+1. ICP fit.
+2. Product relevance.
+3. Buying intent.
+4. Contact quality.
+5. Evidence confidence.
+6. Commercial opportunity potential.
+
+Adapt MEDDPICC to actual procurement opportunities.
+
+For each active opportunity, progressively establish:
+
+- Quantifiable buyer outcomes.
+- Economic buyer.
+- Technical and commercial decision criteria.
+- Decision process.
+- Procurement and documentation process.
+- Operational pain.
+- Internal champion.
+- Competition and alternatives.
+
+Allow unknown fields to remain unqualified.
+
+Do not automatically assign high opportunity scores to companies simply because they are large or well known.
+
+## 10. STAGE 6: ACCOUNT-BASED ENGAGEMENT
+
+Build an engagement planning system.
+
+Each strategic account should have:
+
+- Account research summary.
+- Potential purchasing requirements.
+- Relevant products.
+- Target contacts.
+- Buying signals.
+- Proposed value proposition.
+- Competitive considerations.
+- Recommended outreach channel.
+- Next action.
+- Follow-up date.
+- Engagement history.
+
+Support separate messaging strategies for Soley and Huanda.
+
+AI should generate drafts using verified company facts and approved brand information.
+
+Every material claim must be traceable to evidence.
+
+Support:
+- Email.
+- Manual LinkedIn activity.
+- Calls.
+- Meetings.
+- Website interactions where legally and technically supported.
+
+Do not automate unauthorized actions on third-party platforms.
+
+## 11. STAGE 7: EXISTING RFQ INTEGRATION
+
+This is a critical requirement.
+
+Inspect:
+- Soley's current RFQ engine.
+- Huanda's current RFQ engine.
+
+Map their current forms, fields, submissions, notifications, database structures and available APIs.
+
+Build integrations that allow submitted RFQs to appear in the Sales Engine.
+
+When an RFQ arrives:
+1. Identify the correct brand.
+2. Match the company.
+3. Match or create the contact.
+4. Associate the RFQ with the correct account.
+5. Create or update a sales opportunity.
+6. Preserve the original RFQ reference.
+7. Record submission date and product requirements.
+8. Notify the responsible person.
+9. Record the next action.
+
+Prevent duplicate submissions from creating duplicate opportunities.
+
+Support unmatched RFQs through a human review queue.
+
+Do not alter or replace the original RFQ experience.
+
+## 12. STAGE 8: OPPORTUNITY AND DEAL INTELLIGENCE
+
+The Sales Engine should track the commercial process AFTER an enquiry or RFQ enters the existing websites.
+
+Opportunity stages:
+
+- New enquiry.
+- Initial review.
+- Discovery.
+- Requirements confirmed.
+- Supplier sourcing.
+- Technical validation.
+- Quotation prepared.
+- Quotation submitted.
+- Negotiation.
+- Awaiting purchase order.
+- Won.
+- Lost.
+- On hold.
+
+Support:
+- Deal owner.
+- Estimated order value.
+- Expected gross profit.
+- Expected closing date.
+- Stakeholders.
+- Objections.
+- Competitors.
+- Next action.
+- Follow-up reminders.
+- Win/loss reasons.
+
+Do not recreate the websites' RFQ forms or quotation submission engines.
+
+## 13. STAGE 9: PROPOSAL AND COMMERCIAL ENABLEMENT
+
+Build supporting sales intelligence, not a duplicate quotation system.
+
+Support:
+- Product specification retrieval.
+- Manufacturer documentation.
+- Product images and videos.
+- Certification records.
+- Supplier comparison.
+- Technical requirement checklists.
+- Proposal preparation assistance.
+- Objection response suggestions.
+- Commercial follow-up.
+
+Where an existing quotation workflow exists, integrate rather than replace it.
+
+Human approval must be required for prices, margins, supplier commitments and contractual terms.
+
+## 14. STAGE 10: CUSTOMER RETENTION AND EXPANSION
+
+Support:
+- Customer purchase history.
+- Previous RFQs.
+- Orders.
+- Repeat-purchase opportunities.
+- Related product recommendations.
+- Warranty follow-ups.
+- Customer satisfaction.
+- Account expansion.
+- Cross-selling.
+- Re-engagement campaigns.
+
+Measure customer lifetime value and gross profit, not simply revenue.
+
+## 15. ANALYTICS
+
+Create separate brand dashboards.
+
+Measure:
+
+**Market intelligence**
+- Companies researched.
+- ICP-qualified companies.
+- Buying signals.
+- Priority accounts.
+
+**Contact intelligence**
+- Decision-makers identified.
+- Contact coverage.
+- Verified business emails.
+- Contact freshness.
+
+**Engagement**
+- Emails sent.
+- Delivery and bounce rates.
+- Positive replies.
+- Meetings.
+- Follow-ups.
+- Unsubscribes.
+
+**Commercial**
+- RFQs received.
+- Qualified opportunities.
+- Quotations.
+- Orders won.
+- Conversion rate.
+- Average order value.
+- Gross profit.
+- Repeat purchases.
+
+Track the complete journey from discovered company to customer.
+
+## 16. TECHNICAL ARCHITECTURE
+
+Retain:
+- Next.js.
+- TypeScript.
+- Supabase/PostgreSQL.
+- Existing authentication and RLS.
+- Existing background job infrastructure.
+- GitHub version control.
+- Provider abstraction for AI and discovery.
+
+Use Kimi, DeepSeek or other providers through a configurable AI adapter.
+
+Do not hardcode one AI provider.
+
+Use structured AI outputs, validation, source provenance, confidence levels and human review.
+
+Introduce background jobs for research, enrichment, signal monitoring and approved campaign execution.
+
+Protect credentials through server-side environment variables and secret management.
+
+## 17. COMPLIANCE AND DELIVERABILITY
+
+Implement:
+- Suppression lists.
+- Unsubscribe handling.
+- Bounce processing.
+- Consent and lawful-basis tracking where applicable.
+- Source provenance.
+- Retention policies.
+- Rate limits.
+- Sender reputation monitoring.
+- Brand-specific sender configuration.
+
+Respect applicable privacy, direct marketing and anti-spam laws in the sender's and recipient's jurisdictions.
+
+Do not automatically send 100 emails daily without deliverability validation and controlled ramp-up.
+
+## 18. DEVELOPMENT EXECUTION ORDER
+
+Do not build every module simultaneously.
+
+Recommended sequence:
+
+Phase A: Complete SQLite-to-Supabase migration and audit.
+
+Phase B: Research and design the commercial intelligence architecture.
+
+Phase C: Build ICP management, account intelligence and buying signals.
+
+Phase D: Build contact discovery and verification.
+
+Phase E: Build account-based engagement planning.
+
+Phase F: Inspect and integrate the two existing RFQ engines.
+
+Phase G: Build opportunity management and deal intelligence.
+
+Phase H: Add approved outreach automation.
+
+Phase I: Add analytics, customer retention and scaling.
+
+## 19. ACCEPTANCE CRITERIA
+
+A phase is complete only when:
+- Its functionality works.
+- Database migrations are tested.
+- Brand isolation is verified.
+- Existing data is preserved.
+- Evidence and source links are retained.
+- Unit and integration tests pass.
+- Browser tests pass where applicable.
+- Errors and limitations are documented.
+- The implementation is demonstrated using real records.
+
+Do not claim features are complete based only on generated UI or mock data.
+
+## 20. YOUR IMMEDIATE ASSIGNMENT
+
+Start by inspecting the current repository, current database, existing RFQ implementations and project documentation.
+
+Produce a technical and commercial gap analysis against this brief.
+
+Then:
+
+1. Back up and migrate the existing 153 SQLite company records and their complete associated history into Supabase.
+2. Verify the migration and preserve the original SQLite database.
+3. Inspect both existing RFQ engines and document their integration options.
+4. Research and propose the ICP, account intelligence and buying signal architecture.
+5. Produce the revised database schema and implementation backlog.
+6. Identify any required third-party providers, their costs and limitations.
+
+Do not rebuild either RFQ engine.
+
+Do not start mass email automation.
+
+Do not discard existing features or data.
+
+Do not assume that a feature is working because it appears in the interface.
+
+Return a detailed implementation report with:
+- Current state.
+- Completed work.
+- Outstanding gaps.
+- Architecture decisions.
+- Database changes.
+- Integration findings.
+- API/provider costs.
+- Security implications.
+- Tests and evidence.
+- Next development tasks.
+
+Work incrementally. Commit each completed phase to GitHub. Keep main stable and use develop or feature branches for new development.
+
+The goal is a commercially useful, reliable B2B acquisition and revenue intelligence system for Soley and Huanda, not an unnecessarily complicated software clone.
