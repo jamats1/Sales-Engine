@@ -1,0 +1,73 @@
+import { expect, test, type Page } from "@playwright/test";
+
+/**
+ * Browser smoke tests against the production build with a seeded,
+ * throwaway SQLite DB (see boot-server.ts). Covers the Sprint 0/1 +
+ * validation-pass surface: auth boundary, dashboard, companies, review,
+ * settings (configurable weights), brand isolation via workspace switch.
+ *
+ * The seeded fixture companies are imported into Soley; after login the
+ * default workspace is the first brand alphabetically (Huanda), so every
+ * test starts by explicitly switching to the Soley workspace.
+ */
+
+const ADMIN = "smoke-admin@salesengine.local";
+const ADMIN_PW = "smoke-admin-password-1";
+
+async function signInAndSwitchToSoley(page: Page) {
+  await page.goto("/login");
+  await page.getByLabel("Email").fill(ADMIN);
+  await page.getByLabel("Password").fill(ADMIN_PW);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/dashboard/);
+  await page.locator("select[name=brandId]").selectOption({ label: "Soley B2B" });
+  await page.getByRole("button", { name: "Switch" }).click();
+  await expect(page.getByRole("heading", { name: /Dashboard — Soley B2B/ })).toBeVisible();
+}
+
+test.beforeEach(async ({ page }) => {
+  await signInAndSwitchToSoley(page);
+});
+
+test("login works and the dashboard renders brand stats", async ({ page }) => {
+  await expect(page.getByRole("heading", { name: /Dashboard — Soley B2B/ })).toBeVisible();
+});
+
+test("companies page lists imported prospects", async ({ page }) => {
+  await page.goto("/companies");
+  const rows = page.locator("table tbody tr");
+  await expect(rows.first()).toBeVisible();
+  expect(await rows.count()).toBeGreaterThan(0);
+  await expect(page.getByText("E2E Industrial Co")).toBeVisible();
+});
+
+test("company detail shows evidence with source links", async ({ page }) => {
+  await page.goto("/companies");
+  await page.locator("table tbody tr a").first().click();
+  await expect(page).toHaveURL(/\/companies\//);
+  await expect(page.getByText(/evidence/i).first()).toBeVisible();
+});
+
+test("review queue renders", async ({ page }) => {
+  await page.goto("/review");
+  await expect(page.getByRole("heading", { name: /Review Queue — Soley B2B/ })).toBeVisible();
+});
+
+test("settings shows configurable PRD weights and providers", async ({ page }) => {
+  await page.goto("/settings");
+  await expect(page.getByText(/Industry fit/)).toBeVisible();
+  await expect(page.getByText(/Wikidata/)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Save weights/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Re-score all companies/i })).toBeVisible();
+});
+
+test("switching workspace to Huanda isolates the company list", async ({ page }) => {
+  await page.goto("/companies");
+  await expect(page.getByText("E2E Industrial Co")).toBeVisible(); // Soley data present
+  await page.locator("select[name=brandId]").selectOption({ label: "Huanda Shop" });
+  await page.getByRole("button", { name: "Switch" }).click();
+  await expect(page.getByRole("heading", { name: /Dashboard — Huanda Shop/ })).toBeVisible();
+  await page.goto("/companies");
+  // Huanda has no companies in the smoke fixture: Soley rows must not leak.
+  await expect(page.getByText("E2E Industrial Co")).toHaveCount(0);
+});
