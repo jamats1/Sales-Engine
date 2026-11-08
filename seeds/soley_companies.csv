@@ -1,0 +1,51 @@
+name,website,country,industry,description,buyer_type,buying_signal,evidence_url,evidence_title
+BME (Bulk Mining Explosives),https://www.bme.co.za,ZA,Mining services,"Explosives and blasting services for African mining operations",industrial end user,,https://www.bme.co.za,Official website
+Multotec,https://www.multotec.com,ZA,Mining equipment,"Mineral processing equipment manufacturer serving mining across Africa and globally",manufacturer,,https://www.multotec.com,Official website
+Bell Equipment,https://www.bellequipment.com,ZA,Heavy equipment,"South African manufacturer and distributor of articulated dump trucks and heavy machinery",manufacturer,,https://www.bellequipment.com,Official website
+Barloworld Equipment,https://www.barloworld-equipment.com,ZA,Heavy equipment,"Caterpillar dealer for Southern Africa supplying earthmoving and power systems",technical distributor,,https://www.barloworld-equipment.com,Official website
+AARD Mining Equipment,https://www.aardme.co.za,ZA,Mining equipment,"Designs and manufactures underground mining equipment in South Africa",manufacturer,,https://www.aardme.co.za,Official website
+Pilot Crushtec,https://pilotcrushtec.com,ZA,Mining equipment,"Supplier of crushing and screening equipment for quarrying and mining",technical distributor,,https://pilotcrushtec.com,Official website
+ELB Equipment,https://www.elbequipment.com,ZA,Construction equipment,"Distributor of construction and mining equipment in Southern Africa",technical distributor,,https://www.elbequipment.com,Official website
+Macsteel,https://www.macsteel.co.za,ZA,Steel distribution,"Steel merchandising and processing group operating across Africa",technical distributor,,https://www.macsteel.co.za,Official website
+Labotec,https://www.labotec.co.za,ZA,Laboratory equipment,"Laboratory equipment and consumables supplier based in South Africa",technical distributor,,https://www.labotec.co.za,Official website
+Lasec,https://www.lasec.com,ZA,Laboratory equipment,"Laboratory and scientific equipment company supplying instruments across Africa",technical distributor,,https://www.lasec.com,Official website
+Wirsam Scientific,https://www.wirsam.com,ZA,Laboratory equipment,"Analytical and precision instrument supplier to African laboratories",technical distributor,,https://www.wirsam.com,Official website
+United Scientific,https://www.unitedscientific.co.za,ZA,Laboratory equipment,"South African distributor of laboratory and scientific products",technical distributor,,https://www.unitedscientific.co.za,Official website
+Anatech Instruments,https://www.anatech.co.za,ZA,Laboratory equipment,"Analytical instrumentation supplier serving research and industrial labs",technical distributor,,https://www.anatech.co.za,Official website
+Separations,https://www.separations.co.za,ZA,Laboratory equipment,"Chromatography and laboratory consumables distributor in South Africa",technical distributor,,https://www.separations.co.za,Official website
+Bearing Man Group,https://bmgworld.net,ZA,Industrial distribution,"Bearings seals and power transmission distributor across Southern Africa",technical distributor,,https://bmgworld.net,Official website
+Invincible Valves,https://www.invinciblevalves.co.za,ZA,Industrial distribution,"Industrial valve stockist and distributor in South Africa",technical distributor,,https://www.invinciblevalves.co.za,Official website
+Eskom,https://www.eskom.co.za,ZA,Utilities,"South African national electricity utility operating generation and transmission",utility,,https://www.eskom.co.za,Official website
+Transnet,https://www.transnet.net,ZA,Logistics,"State-owned freight rail port and pipeline operator in South Africa",procurement organization,,https://www.transnet.net,Official website
+Sasol,https://www.sasol.com,ZA,Chemicals & energy,"Integrated chemicals and energy company with large industrial operations",manufacturer,,https://www.sasol.com,Official website
+ArcelorMittal South Africa,https://www.arcelormittalsa.com,ZA,Steel,"Largest steel producer on the African continent",manufacturer,,https://www.arcelormittalsa.com,Official website
+PPC,https://www.ppc.co.za,ZA,Cement,"Cement and building materials producer operating in several African countries",manufacturer,,https://www.ppc.co.za,Official website
+AfriSam,https://www.afrisam.com,ZA,Cement,"Construction materials group producing cement aggregate and readymix",manufacturer,,https://www.afrisam.com,Official website
+Exxaro,https://www.exxaro.com,ZA,Mining,"Diversified South African mining group in coal minerals and energy",mine,,https://www.exxaro.com,Official website
+Sibanye-Stillwater,https://www.sibanyestillwater.com,ZA,Mining,"Precious metals mining group with PGM and gold operations",mine,,https://www.sibanyestillwater.com,Official website
+Impala Platinum,https://www.implats.co.za,ZA,Mining,"Platinum group metals producer with operations in South Africa and Zimbabwe",mine,,https://www.implats.co.za,Official website
+Harmony Gold,https://www.harmony.co.za,ZA,Mining,"Gold mining company with operations in South Africa and Papua New Guinea",mine,,https://www.harmony.co.za,Official website
+KenGen,https://www.kengen.co.ke,KE,Utilities,"Kenya's largest electricity generator across hydro geothermal and thermal",utility,,https://www.kengen.co.ke,Official website
+Kenya Pipeline Company,https://www.kpc.co.ke,KE,Energy logistics,"State corporation operating petroleum pipeline and storage infrastructure",utility,,https://www.kpc.co.ke,Official website
+Bidco Africa,https://www.bidcoafrica.com,KE,Manufacturing,"East African manufacturer of edible oils foods and hygiene products",manufacturer,,https://www.bidcoafrica.com,Official website
+Mabati Rolling Mills,https://www.mabati.com,KE,Steel,"Kenyan manufacturer of steel roofing and building products",manufacturer,,https://www.mabati.com,Official website
+Devki Group,https://devkigroupke.com,KE,Steel & cement,"Kenyan industrial group manufacturing steel cement and roofing products",manufacturer,,https://devkigroupke.com,Official website
+Bamburi Cement,https://bamburigroup.com,KE,Cement,"Kenyan cement manufacturer and construction materials supplier",manufacturer,,https://bamburigroup.com,Official website
+East African Portland Cement,https://eastafricanportland.com,KE,Cement,"Cement manufacturer based in Athi River Kenya",manufacturer,,https://eastafricanportland.com,Official website
+Kapa Oil Refineries,https://kapa-oil.com,KE,Manufacturing,"Kenyan manufacturer of edible oils margarine and baking products",manufacturer,,https://kapa-oil.com,Official website
+Dangote Cement,https://www.dangotecement.com,NG,Cement,"Africa's largest cement producer headquartered in Nigeria",manufacturer,,https://www.dangotecement.com,Official website
+Flour Mills of Nigeria,https://www.fmnplc.com,NG,Manufacturing,"Nigerian food and agro-allied manufacturing group",manufacturer,,https://www.fmnplc.com,Official website
+Nigerian Breweries,https://www.nbplc.com,NG,Manufacturing,"Nigeria's largest brewing company with multiple production plants",manufacturer,,https://www.nbplc.com,Official website
+OCP Group,https://www.ocpgroup.ma,MA,Mining & chemicals,"Moroccan state-owned phosphate mining and fertilizer group",mine,,https://www.ocpgroup.ma,Official website
+Managem,https://www.managemgroup.com,MA,Mining,"Moroccan mining group producing precious and base metals across Africa",mine,,https://www.managemgroup.com,Official website
+Elsewedy Electric,https://www.elsewedyelectric.com,EG,Electrical equipment,"Egyptian manufacturer of cables transformers and energy infrastructure",manufacturer,,https://www.elsewedyelectric.com,Official website
+Orascom Construction,https://www.orascom.com,EG,Construction,"Engineering and construction contractor active across the Middle East and Africa",EPC contractor,,https://www.orascom.com,Official website
+Juhayna Food Industries,https://www.juhayna.com,EG,Manufacturing,"Egyptian dairy juice and cooking products manufacturer",manufacturer,,https://www.juhayna.com,Official website
+Twiga Cement,https://www.twigacement.com,TZ,Cement,"Tanzanian cement producer part of Heidelberg Materials",manufacturer,,https://www.twigacement.com,Official website
+TANESCO,https://www.tanesco.co.tz,TZ,Utilities,"Tanzania's national electricity supply company",utility,,https://www.tanesco.co.tz,Official website
+ZESCO,https://www.zesco.co.zm,ZM,Utilities,"Zambia's state-owned electricity generation and distribution utility",utility,,https://www.zesco.co.zm,Official website
+Konkola Copper Mines,https://www.kcm.co.zm,ZM,Mining,"Copper mining and smelting operation in Zambia",mine,,https://www.kcm.co.zm,Official website
+Cimerwa,https://cimerwa.rw,RW,Cement,"Rwanda's leading cement manufacturer part of Devki Group",manufacturer,,https://cimerwa.rw,Official website
+Debswana,https://www.debswana.com,BW,Mining,"Diamond mining company jointly owned by Botswana and De Beers",mine,,https://www.debswana.com,Official website
+NamPower,https://www.nampower.com.na,NA,Utilities,"Namibia's national electricity utility responsible for generation and transmission",utility,,https://www.nampower.com.na,Official website
+Sonangol,https://www.sonangol.co.ao,AO,Energy,"Angola's national oil and gas company with extensive industrial operations",utility,,https://www.sonangol.co.ao,Official website
