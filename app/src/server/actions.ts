@@ -177,3 +177,55 @@ export async function updateCompanyAction(_prev: { error: string | null }, formD
   revalidatePath("/companies");
   return { error: null };
 }
+
+// ── scoring configuration (PRD §7.2 — weights configurable per brand) ──
+const weightsSchema = z.object({
+  industry: z.coerce.number().int().min(0).max(100),
+  buyerRole: z.coerce.number().int().min(0).max(100),
+  sourcing: z.coerce.number().int().min(0).max(100),
+  signal: z.coerce.number().int().min(0).max(100),
+  geography: z.coerce.number().int().min(0).max(100),
+});
+
+export async function updateBrandWeightsAction(
+  _prev: { error: string | null; saved: boolean },
+  formData: FormData,
+) {
+  const ctx = await requireActionContext();
+  if (ctx.brand.role !== "admin") {
+    return { error: "Only brand admins can change scoring weights.", saved: false };
+  }
+  const parsed = weightsSchema.safeParse({
+    industry: formData.get("industry"),
+    buyerRole: formData.get("buyerRole"),
+    sourcing: formData.get("sourcing"),
+    signal: formData.get("signal"),
+    geography: formData.get("geography"),
+  });
+  if (!parsed.success) return { error: "Weights must be whole numbers between 0 and 100.", saved: false };
+  const sum = Object.values(parsed.data).reduce((a, b) => a + b, 0);
+  if (sum !== 100) return { error: `Weights must sum to 100 (currently ${sum}).`, saved: false };
+  const repo = getRepository();
+  await repo.updateBrandConfigs(ctx.brand.id, ctx.brand.targetConfig, { weights: parsed.data });
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "brand", entityId: ctx.brand.id,
+    action: "update_scoring_weights", metadata: { weights: parsed.data },
+  });
+  revalidatePath("/settings");
+  return { error: null, saved: true };
+}
+
+/** Recompute all fit scores for the active brand with its current weights. */
+export async function rescoreBrandAction() {
+  const ctx = await requireActionContext();
+  if (ctx.brand.role !== "admin") return { error: "Only brand admins can rescore.", rescored: 0 };
+  const repo = getRepository();
+  const brand = (await repo.getBrand(ctx.brand.id)) ?? ctx.brand; // fresh config from DB
+  const { rescoreBrand } = await import("@/server/scoring/rescore");
+  const result = await rescoreBrand(repo, brand);
+  revalidatePath("/companies");
+  revalidatePath("/dashboard");
+  revalidatePath("/review");
+  revalidatePath("/settings");
+  return { error: null, ...result };
+}

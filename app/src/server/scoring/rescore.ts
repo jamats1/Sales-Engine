@@ -1,0 +1,72 @@
+import type { Brand, Repository } from "@/server/db/types";
+import { computeFitScore } from "@/server/scoring/fitScore";
+
+/**
+ * Recomputes fit scores for every company in a brand using the brand's
+ * CURRENT scoringConfig weights (PRD §7.2: scores must be reproducible from
+ * stored input/configuration). Existing status and notes are preserved —
+ * re-scoring never overrides a human review decision.
+ *
+ * Inputs are rebuilt from stored data only:
+ *  - company fields (industry, description, buyerType, buyingSignal, country)
+ *  - evidence excerpts (stand in for the original homepage snippets)
+ *  - evidence count and website reachability derived from stored flags
+ */
+export async function rescoreBrand(repo: Repository, brand: Brand): Promise<{ rescored: number }> {
+  const { items } = await repo.listBrandCompanies(brand.id, { limit: 10000 });
+  let rescored = 0;
+
+  for (const item of items) {
+    const detail = await repo.getCompanyDetail(brand.id, item.id);
+    if (!detail) continue;
+
+    const snippets = detail.evidence
+      .filter((e) => e.claimType === "website_reachable" && e.excerpt)
+      .map((e) => e.excerpt as string);
+    const websiteReachable = detail.brand.flags.includes("website_unreachable")
+      ? false
+      : detail.brand.flags.includes("no_website") || detail.brand.flags.includes("website_check_skipped")
+        ? null
+        : detail.evidence.some((e) => e.claimType === "website_reachable")
+          ? true
+          : null;
+
+    const explanation = computeFitScore({
+      company: {
+        displayName: detail.displayName,
+        countryCode: detail.countryCode ?? null,
+        industry: detail.industry ?? null,
+        description: detail.description ?? null,
+        buyerType: detail.buyerType ?? null,
+        buyingSignal: detail.buyingSignal ?? null,
+      },
+      brand,
+      evidenceSnippets: snippets,
+      evidenceCount: detail.evidence.length,
+      websiteReachable,
+    });
+
+    await repo.upsertBrandCompany({
+      brandId: brand.id,
+      companyId: detail.id,
+      status: detail.brand.status, // preserved — human decisions win
+      fitScore: explanation.total,
+      confidence: explanation.confidence,
+      scoreExplanation: explanation,
+      flags: detail.brand.flags,
+      notes: null, // COALESCE keeps existing notes
+    });
+    rescored += 1;
+  }
+
+  await repo.insertAuditEvent({
+    actorId: null,
+    brandId: brand.id,
+    entity: "brand",
+    entityId: brand.id,
+    action: "rescore",
+    metadata: { rescored, weights: brand.scoringConfig.weights },
+  });
+
+  return { rescored };
+}

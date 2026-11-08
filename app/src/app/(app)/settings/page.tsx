@@ -5,6 +5,7 @@ import { getSearchProviders } from "@/server/discovery/registry";
 import { getEnv } from "@/env";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { ScoringConfigForm } from "./scoring-form";
 
 export const dynamic = "force-dynamic";
 
@@ -78,21 +79,21 @@ export default async function SettingsPage() {
         <Card>
           <CardHeader>
             <CardTitle>Brand targeting — {ctx.brand.name}</CardTitle>
-            <CardDescription>Drives deterministic fit scoring (weights 30/25/20/15/10)</CardDescription>
+            <CardDescription>
+              Drives deterministic fit scoring (PRD §7.2 defaults: 30/25/20/15/10, must sum to 100)
+            </CardDescription>
           </CardHeader>
-          <CardContent className="space-y-2 text-sm">
+          <CardContent className="space-y-3 text-sm">
             <p><span className="text-muted-foreground">Positioning:</span> {ctx.brand.targetConfig.positioning}</p>
             <p><span className="text-muted-foreground">Geography:</span> {ctx.brand.targetConfig.geography}</p>
             <p>
               <span className="text-muted-foreground">Target countries:</span>{" "}
               {ctx.brand.targetConfig.defaultCountries.join(", ")}
             </p>
-            <p>
-              <span className="text-muted-foreground">Scoring weights:</span>{" "}
-              industry {ctx.brand.scoringConfig.weights.industry} · buyer role {ctx.brand.scoringConfig.weights.buyerRole} ·
-              sourcing {ctx.brand.scoringConfig.weights.sourcing} · signal {ctx.brand.scoringConfig.weights.signal} ·
-              geography {ctx.brand.scoringConfig.weights.geography}
-            </p>
+            <ScoringConfigForm
+              weights={ctx.brand.scoringConfig.weights}
+              canEdit={ctx.brand.role === "admin"}
+            />
           </CardContent>
         </Card>
 
