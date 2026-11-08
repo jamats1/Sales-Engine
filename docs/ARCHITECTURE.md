@@ -1,0 +1,175 @@
+# Architecture — Soley & Huanda AI Sales Engine (Sprint 0/1)
+
+## Overview
+
+One Next.js application serves both brands. Every row of prospect data is
+scoped to a **brand workspace**; users hold memberships in one or both brands
+and switch workspaces in the UI. All queries go through a repository
+interface, so the same code runs on local SQLite (dev, zero credentials) or
+Supabase Postgres (production).
+
+```mermaid
+flowchart LR
+  subgraph UI [Next.js App Router]
+    Pages[Pages: dashboard / companies / discovery / sources / review / settings]
+    API[API routes: /api/auth/* /api/export/companies]
+  end
+
+  subgraph Server [Server-only modules]
+    Guard[auth guard + brand cookie]
+    Repo[[Repository interface]]
+    Jobs[Job runner + pipeline]
+    Providers[Discovery providers: csv, google-cse]
+    Fetch[polite-fetch: robots.txt, timeouts]
+    Score[fitScore: deterministic weights]
+  end
+
+  subgraph Data [Data drivers]
+    SQLite[(node:sqlite — dev)]
+    Supabase[(Supabase Postgres + RLS — prod)]
+  end
+
+  Pages --> Guard --> Repo
+  API --> Guard
+  Pages --> Jobs
+  Jobs --> Providers
+  Jobs --> Fetch
+  Jobs --> Score
+  Jobs --> Repo
+  Repo --> SQLite
+  Repo --> Supabase
+```
+
+## Data model (both drivers share the same shape)
+
+```mermaid
+erDiagram
+  brands ||--o{ memberships : has
+  users ||--o{ memberships : joins
+  brands ||--o{ companies : owns
+  brands ||--o{ brand_companies : tracks
+  companies ||--o{ brand_companies : "appears in"
+  brand_companies ||--o{ evidence : "supported by"
+  brand_companies ||--o{ notes : "annotated with"
+  sources ||--o{ evidence : "cited in"
+  brands ||--o{ discovery_jobs : runs
+  discovery_jobs ||--o{ job_results : produces
+  companies ||--o{ job_results : "matched to"
+
+  brands {
+    uuid id PK
+    text slug UK "soley-b2b | huanda-shop"
+    text name
+  }
+  companies {
+    uuid id PK
+    text name
+    text domain
+    text country
+    text industry
+    text buyer_type
+    text normalized_name "dedupe key (with domain)"
+  }
+  brand_companies {
+    uuid brand_id FK
+    uuid company_id FK
+    text status "new|needs_review|approved|rejected"
+    int fit_score "0-100"
+    jsonb score_breakdown "per-criterion points"
+    text[] flags "e.g. website_unreachable"
+  }
+  evidence {
+    uuid id PK
+    uuid brand_company_id FK
+    uuid source_id FK
+    text kind "website|provider|seed|manual"
+    text snippet
+  }
+  sources {
+    uuid id PK
+    uuid brand_id FK
+    text url
+    text title
+    text usage_rights
+    timestamptz accessed_at
+  }
+  discovery_jobs {
+    uuid id PK
+    uuid brand_id FK
+    jsonb filters
+    text status "queued|running|succeeded|failed"
+    int attempts
+    int found_count, accepted_count, duplicate_count, rejected_count, needs_review_count
+  }
+```
+
+## Discovery pipeline (idempotent)
+
+```mermaid
+flowchart TD
+  A[Job queued: filters + target count] --> B[Provider fetch: CSV rows or Google CSE results]
+  B --> C[Normalize: name, domain, country, buyer type]
+  C --> D{Dedupe per brand\n(domain OR normalized name)}
+  D -->|duplicate| E[Record job_result: duplicate]
+  D -->|new| F[Fetch homepage robots-aware, honest UA]
+  F --> G[Insert source + evidence rows]
+  G --> H[Score: fit 0-100 with breakdown]
+  H --> I{Flags? e.g. website unreachable}
+  I -->|yes| J[status = needs_review]
+  I -->|no| K[status = new]
+  J --> L[Review queue → human approve/reject with note]
+```
+
+Guarantees:
+
+- **Idempotency**: re-running the same input creates no new companies; every
+  re-seen record is counted as a duplicate (integration-tested).
+- **Traceability**: no company exists without at least one `sources` row and
+  one `evidence` row. Seed imports carry the official website as the source.
+- **Honesty**: failed fetches lower confidence and set flags; nothing is
+  invented to fill gaps.
+- **Robots & etiquette**: `polite-fetch` checks robots.txt (cached per origin),
+  identifies itself via `DISCOVERY_USER_AGENT`, and enforces
+  `JOB_FETCH_TIMEOUT_MS`.
+
+## Scoring (deterministic, `AI_PROVIDER=none`)
+
+| Criterion | Weight | Signal |
+|---|---|---|
+| Geography fit | 30 | Target region match (Africa for Soley; UK/EU/intl for Huanda) |
+| Industry fit | 25 | Sector keywords vs brand niches |
+| Buyer-type fit | 20 | manufacturer / distributor / retail chain / mine … |
+| Evidence strength | 15 | Reachable website, corroborating sources |
+| Data completeness | 10 | Country + industry + domain present |
+
+The exact weights and keyword tables live in `src/server/scoring/fitScore.ts`
+and are unit-tested. An AI provider interface (`src/server/ai/`) is wired for
+Sprint 2 qualitative scoring but is off by default.
+
+## Background jobs
+
+- `discovery_jobs` rows are the queue: `queued → running → succeeded|failed`.
+- A worker (`npm run worker`) or the UI button "Run next job now" claims the
+  oldest queued job with a lease (`claimNextJob`), so crashes don't lose work.
+- Failures retry up to `JOB_MAX_ATTEMPTS` with attempt counting persisted via
+  `increment_job_attempts` (SQL RPC on Supabase; equivalent update on SQLite).
+
+## Auth & isolation
+
+- **Dev (sqlite)**: users table with bcrypt hashes; login sets an HMAC-signed
+  `se_session` cookie; brand selection sets `se_brand`. Middleware guards all
+  app routes (only `/login` and `/api/auth/login` are public).
+- **Prod (supabase)**: Supabase Auth via `@supabase/ssr`; RLS policies on every
+  table restrict rows to the caller's brand memberships. Migration:
+  `supabase/migrations/0001_init.sql` (committed, pending live validation).
+
+## Testing strategy
+
+| Layer | Scope | Files |
+|---|---|---|
+| Unit | normalization, CSV parsing, scoring weights | `tests/unit/*` |
+| Integration | full pipeline on temp SQLite: dedupe rerun, brand isolation, evidence rows, needs_review flags, provider failure handling | `tests/integration/*` |
+| E2E (HTTP) | real `next start` server: 401s, login, dashboard, discovery import, export, dedupe, brand cookie isolation | `tests/e2e/http.e2e.test.ts` |
+
+34 tests total, all green (`npm test`). Browser automation (Playwright) and
+Supabase RLS tests are on the backlog.
