@@ -37,7 +37,7 @@ export async function switchBrandAction(formData: FormData) {
 
 // ── discovery jobs ────────────────────────────────────────────
 const jobSchema = z.object({
-  provider: z.enum(["csv", "google_cse"]),
+  provider: z.enum(["csv", "google_cse", "wikidata"]),
   geography: z.string().min(1).max(200),
   niche: z.string().max(300).default(""),
   buyerType: z.string().max(200).default(""),

@@ -47,7 +47,16 @@ async function main() {
   for (const brand of brands) {
     const { items, total } = await repo.listBrandCompanies(brand.id, { limit: 10000 });
     const tc = brand.targetConfig;
-    const issues: Record<string, FlaggedRow[]> = {
+    interface IssueBuckets {
+      noEvidence: FlaggedRow[];
+      offGeography: FlaggedRow[];
+      offBuyerType: FlaggedRow[];
+      thinEvidence: FlaggedRow[];
+      badFlags: FlaggedRow[];
+      approvedLowFit: FlaggedRow[];
+      nameCollision: FlaggedRow[];
+    }
+    const issues: IssueBuckets = {
       noEvidence: [], offGeography: [], offBuyerType: [], thinEvidence: [],
       badFlags: [], approvedLowFit: [], nameCollision: [],
     };
