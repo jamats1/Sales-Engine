@@ -262,19 +262,32 @@ export class SupabaseRepository implements Repository {
   }
 
   async listBrandSources(brandId: string, limit = 100, offset = 0) {
-    const res = await this.sb.from("sources")
-      .select("*, company_evidence!inner(company_id, companies!inner(display_name), brand_companies!inner(brand_id))", { count: "exact" })
-      .eq("company_evidence.brand_companies.brand_id", brandId)
-      .order("accessed_at", { ascending: false })
-      .range(offset, offset + limit - 1);
-    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
-    const items = (res.data as any[]).map((r) => ({
-      id: r.id, provider: r.provider, sourceUrl: r.source_url ?? null, accessedAt: r.accessed_at,
-      title: r.title ?? null, sourceType: r.source_type, usageRights: r.usage_rights ?? null,
-      jobId: r.job_id ?? null,
-      companyName: r.company_evidence?.[0]?.companies?.display_name ?? null,
+    // PostgREST cannot embed brand_companies from sources/company_evidence
+    // (no direct FK), so resolve the brand's company ids first, then read
+    // evidence joined to its source and company.
+    const bcs = this.must(await this.sb.from("brand_companies").select("company_id").eq("brand_id", brandId)) as any[];
+    const companyIds = bcs.map((r) => r.company_id).filter(Boolean);
+    if (companyIds.length === 0) return { items: [], total: 0 };
+    const rows = this.must(await this.sb.from("company_evidence")
+      .select("source_id, companies(display_name), sources(*)")
+      .in("company_id", companyIds)
+      .not("source_id", "is", null)) as any[];
+    // One row per source (a source can back several evidence rows), newest first.
+    const bySource = new Map<string, { source: any; companyName: string | null }>();
+    for (const r of rows) {
+      if (!r.sources || bySource.has(r.sources.id)) continue;
+      bySource.set(r.sources.id, { source: r.sources, companyName: r.companies?.display_name ?? null });
+    }
+    const all = [...bySource.values()]
+      .sort((a, b) => String(b.source.accessed_at).localeCompare(String(a.source.accessed_at)));
+    const page = all.slice(offset, offset + limit);
+    const items = page.map(({ source: s, companyName }) => ({
+      id: s.id, provider: s.provider, sourceUrl: s.source_url ?? null, accessedAt: s.accessed_at,
+      title: s.title ?? null, sourceType: s.source_type, usageRights: s.usage_rights ?? null,
+      jobId: s.job_id ?? null,
+      companyName,
     }));
-    return { items, total: res.count ?? items.length };
+    return { items, total: all.length };
   }
 
   // ── discovery jobs ─────────────────────────────────────────
@@ -373,7 +386,7 @@ export class SupabaseRepository implements Repository {
   }
 
   async getDashboardStats(brandId: string): Promise<DashboardStats> {
-    const bcs = this.must(await this.sb.from("brand_companies").select("status, companies(country_code)").eq("brand_id", brandId)) as any[];
+    const bcs = this.must(await this.sb.from("brand_companies").select("status, company_id, companies(country_code)").eq("brand_id", brandId)) as any[];
     const byStatus: DashboardStats["byStatus"] = { new: 0, needs_review: 0, approved: 0, rejected: 0 };
     const countryCounts = new Map<string, number>();
     for (const r of bcs) {
@@ -383,9 +396,15 @@ export class SupabaseRepository implements Repository {
     }
     const byCountry = [...countryCounts.entries()].map(([country, count]) => ({ country, count }))
       .sort((a, b) => b.count - a.count).slice(0, 12);
-    const ev = this.must(await this.sb.from("company_evidence")
-      .select("company_id, sources!inner(provider), brand_companies!inner(brand_id)")
-      .eq("brand_companies.brand_id", brandId)) as any[];
+    // Evidence providers for this brand's companies. PostgREST cannot embed
+    // brand_companies from company_evidence (no direct FK), so filter by the
+    // brand's company ids collected above instead.
+    const companyIds = bcs.map((r: any) => r.company_id).filter(Boolean);
+    const ev = companyIds.length
+      ? (this.must(await this.sb.from("company_evidence")
+          .select("company_id, sources(provider)")
+          .in("company_id", companyIds)) as any[])
+      : [];
     const providerMap = new Map<string, Set<string>>();
     for (const r of ev) {
       const p = r.sources?.provider ?? "unknown";

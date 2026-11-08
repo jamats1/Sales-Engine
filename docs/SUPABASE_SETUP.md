@@ -64,6 +64,18 @@ cd app
 npx vitest run tests/integration/rls.supabase.test.ts
 ```
 
+**Network note (China / proxied networks):** Node's fetch does not use the
+system proxy by default. If `*.supabase.co` is unreachable directly, run with:
+
+```bash
+NODE_USE_ENV_PROXY=1 HTTPS_PROXY=http://127.0.0.1:7890 npx vitest run tests/integration/rls.supabase.test.ts
+```
+
+The suite skips itself with a clear warning when the project is unreachable,
+so plain `npm test` never fails for network reasons. The same proxy env is
+needed when running the app itself against Supabase (`next dev`/`next start`)
+and for `scripts/supabase-dev-user.ts`.
+
 The suite creates two throwaway users (one per brand), signs in via PostgREST
 with each user's JWT, and asserts: each sees only their own brand's rows,
 cross-brand writes are rejected, and anonymous access returns zero rows.
