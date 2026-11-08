@@ -27,3 +27,6 @@ app/playwright-report/
 
 # local MCP client config (contains project identifiers)
 .kimi-code/
+
+# local database backups (contain data)
+backups/
