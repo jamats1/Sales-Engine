@@ -10,7 +10,22 @@ import type {
  * Unknown facts contribute 0 — never guessed.
  */
 
-export const SCORING_VERSION = "fit-1.0.0";
+/**
+ * fit-1.1.0 changes (qualification hardening):
+ *  - word-boundary keyword matching (no substring false positives)
+ *  - buyer-relevance gate: high totals require credible buyer/sourcing
+ *    evidence, not industry keywords alone
+ *  - per-brand negative keywords: off-target sectors (banks, fashion,
+ *    electronics…) are capped and routed to review
+ */
+export const SCORING_VERSION = "fit-1.1.0";
+
+/** Caps applied by the buyer-relevance gate. */
+const CAP_NO_BUYER_EVIDENCE = 39;
+const CAP_THIN_BUYER_EVIDENCE = 59;
+const CAP_OFF_TARGET_SECTOR = 49;
+/** Minimum share of the combined buyerRole+sourcing weight for "credible". */
+const BUYER_CREDIBILITY_RATIO = 0.34;
 
 export interface ScoringInput {
   company: Pick<NewCompany, "displayName" | "countryCode" | "industry" | "description" | "buyerType" | "buyingSignal">;
@@ -23,12 +38,26 @@ export interface ScoringInput {
   websiteReachable?: boolean | null;
 }
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Word-boundary keyword matching: "retail" must not match inside
+ * "retailing" or "detail". Single-word keywords also match a simple
+ * plural ("store"→"stores", "mine"→"mines"); multi-word phrases match
+ * as exact phrases.
+ */
 function keywordHits(text: string, keywords: string[]): string[] {
   const hay = text.toLowerCase();
   const hits = new Set<string>();
   for (const kw of keywords) {
     const k = kw.toLowerCase().trim();
-    if (k && hay.includes(k)) hits.add(kw.trim());
+    if (!k) continue;
+    const singleWord = !/[\s\-]/.test(k);
+    const plural = singleWord && !k.endsWith("s") ? "(?:e?s)?" : "";
+    const re = new RegExp(`(?<![a-z0-9])${escapeRegExp(k)}${plural}(?![a-z0-9])`, "i");
+    if (re.test(hay)) hits.add(kw.trim());
   }
   return [...hits];
 }
@@ -121,7 +150,44 @@ export function computeFitScore(input: ScoringInput): ScoreExplanation {
       : "Country unknown.",
   });
 
-  const total = Math.round(breakdown.reduce((s, b) => s + b.awarded, 0) * 100) / 100;
+  const rawTotal = Math.round(breakdown.reduce((s, b) => s + b.awarded, 0) * 100) / 100;
+
+  // ── Buyer-relevance gate (fit-1.1.0) ─────────────────────────
+  // A high fit score must be earned by credible BUYER relevance, not by
+  // industry keyword overlap alone (the VA TechTrade lesson: an electronics
+  // retailer scored 92.5 for a homeware brand on generic keywords).
+  const buyerAwarded =
+    (breakdown.find((b) => b.dimension === "buyerRole")?.awarded ?? 0) +
+    (breakdown.find((b) => b.dimension === "sourcing")?.awarded ?? 0);
+  const buyerMax = weights.buyerRole + weights.sourcing;
+  const buyerCredibility = buyerMax > 0 ? buyerAwarded / buyerMax : 0;
+
+  const negativeHits = keywordHits(text, tc.negativeKeywords ?? []);
+
+  let gate: ScoreExplanation["gate"];
+  if (negativeHits.length > 0) {
+    gate = {
+      applied: true,
+      reason: `Off-target sector signal(s): ${negativeHits.slice(0, 4).join(", ")} — routed to review regardless of keyword fit.`,
+      rawTotal,
+      cappedAt: CAP_OFF_TARGET_SECTOR,
+    };
+  } else if (buyerCredibility === 0) {
+    gate = {
+      applied: true,
+      reason: "No buyer-role or sourcing evidence at all — industry keywords alone cannot qualify a prospect.",
+      rawTotal,
+      cappedAt: CAP_NO_BUYER_EVIDENCE,
+    };
+  } else if (buyerCredibility < BUYER_CREDIBILITY_RATIO) {
+    gate = {
+      applied: true,
+      reason: `Thin buyer relevance (${Math.round(buyerCredibility * 100)}% of buyer/sourcing weight) — below the credibility threshold.`,
+      rawTotal,
+      cappedAt: CAP_THIN_BUYER_EVIDENCE,
+    };
+  }
+  const total = gate ? Math.min(rawTotal, gate.cappedAt) : rawTotal;
 
   // Confidence — evidence strength, independent of fit.
   let confidence = 0;
@@ -136,5 +202,6 @@ export function computeFitScore(input: ScoringInput): ScoreExplanation {
   return {
     weights, breakdown, total, confidence,
     computedAt: new Date().toISOString(), scoringVersion: SCORING_VERSION,
+    ...(gate ? { gate } : {}),
   };
 }

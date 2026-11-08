@@ -229,12 +229,19 @@ async function scoreAndLink(
     websiteReachable,
   });
 
-  const hardFlag = flags.includes("website_unreachable") || flags.includes("no_website") || flags.includes("generic_platform_url");
-  const needsReview = hardFlag || explanation.confidence < 40;
+  // fit-1.1.0: the buyer-relevance gate routes capped companies to review —
+  // a human (or later the AI qualifier) must confirm buyer credibility.
+  const gated = explanation.gate?.applied ?? false;
+  if (gated) flags.push("buyer_relevance_gate");
+  const hardFlag =
+    flags.includes("website_unreachable") || flags.includes("no_website") || flags.includes("generic_platform_url");
+  const needsReview = hardFlag || gated || explanation.confidence < 40;
   const reviewReason = needsReview
     ? hardFlag
       ? `flagged: ${flags.join(", ")}`
-      : `low confidence (${explanation.confidence})`
+      : gated
+        ? `buyer relevance gate: ${explanation.gate?.reason ?? "capped"}`
+        : `low confidence (${explanation.confidence})`
     : null;
 
   await repo.upsertBrandCompany({

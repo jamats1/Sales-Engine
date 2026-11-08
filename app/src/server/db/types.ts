@@ -31,6 +31,12 @@ export interface TargetConfig {
   industryKeywords: string[];
   buyerKeywords: string[];
   signalKeywords: string[];
+  /**
+   * Off-target sector signals (fit-1.1.0). A match caps the fit score and
+   * routes the company to review — banks/fashion/electronics etc. must not
+   * reach a high fit score from generic keyword overlap alone.
+   */
+  negativeKeywords?: string[];
 }
 
 export interface ScoringWeights {
@@ -97,6 +103,12 @@ export interface ScoreExplanation {
   confidence: number;
   computedAt: string;
   scoringVersion: string;
+  /**
+   * Buyer-relevance gate (fit-1.1.0): when set, the raw total was capped
+   * because credible buyer relevance or on-target sector evidence was
+   * missing. `total` is the capped value; `rawTotal` the uncapped one.
+   */
+  gate?: { applied: boolean; reason: string | null; rawTotal: number; cappedAt: number };
 }
 
 export interface CompanyListItem extends Company {

@@ -42,6 +42,11 @@ export const SOLEY_TARGET: TargetConfig = {
     "request for quotation", "rfq", "expansion", "new plant", "procurement notice",
     "distributor wanted", "seeking distributors", "partnership",
   ],
+  negativeKeywords: [
+    "bank", "banking", "insurance", "fashion", "apparel", "clothing", "media",
+    "publishing", "software", "saas", "marketing agency", "real estate",
+    "cosmetics", "comics", "gaming", "sports retail", "consulting firm",
+  ],
 };
 
 export const HUANDA_TARGET: TargetConfig = {
@@ -70,6 +75,12 @@ export const HUANDA_TARGET: TargetConfig = {
   signalKeywords: [
     "own brand", "private label", "sourcing", "new range", "category expansion",
     "supplier wanted", "wholesale enquiry", "trade account", "bulk", "import",
+  ],
+  negativeKeywords: [
+    "bank", "banking", "insurance", "fashion", "apparel", "clothing",
+    "electronics", "appliance manufacturer", "grocery", "supermarket food",
+    "software", "saas", "telecom", "pharmaceutical", "oil", "fuel",
+    "logistics", "automotive", "jewelry", "jewellery", "cosmetics",
   ],
 };
 

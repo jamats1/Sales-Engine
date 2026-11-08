@@ -81,9 +81,10 @@ async function main() {
       else if (!tc.defaultCountries.includes(cc)) {
         issues.offGeography.push({ ...row, issue: `${cc} outside brand target geography` });
       }
-      // c) buyer type
+      // c) buyer type — accept matches against target buyerTypes OR buyerKeywords
       const bt = (d.buyerType ?? "").toLowerCase();
-      const btMatch = tc.buyerTypes.some((t) => bt.includes(t.toLowerCase()) || t.toLowerCase().includes(bt));
+      const vocab = [...tc.buyerTypes, ...tc.buyerKeywords].map((t) => t.toLowerCase());
+      const btMatch = vocab.some((t) => bt.includes(t) || (bt.length >= 4 && t.includes(bt)));
       if (!bt || !btMatch) {
         issues.offBuyerType.push({ ...row, issue: `buyer type "${d.buyerType ?? "unknown"}" not in brand targets` });
       }
@@ -99,12 +100,15 @@ async function main() {
       if (d.brand.status === "approved" && (d.brand.fitScore ?? 0) < 40) {
         issues.approvedLowFit.push({ ...row, issue: `approved but fit=${d.brand.fitScore}` });
       }
-      // g) same-name collisions across different domains
-      const prev = seenNames.get(d.canonicalName);
-      if (prev && prev !== d.normalizedDomain) {
-        issues.nameCollision.push({ ...row, issue: `same canonical name as domain ${prev}` });
-      } else if (!prev) {
-        seenNames.set(d.canonicalName, d.normalizedDomain ?? "?");
+      // g) same-name collisions across different domains (rejected records
+      // excluded — they are curated duplicate identities, documented in notes)
+      if (d.brand.status !== "rejected") {
+        const prev = seenNames.get(d.canonicalName);
+        if (prev && prev !== d.normalizedDomain) {
+          issues.nameCollision.push({ ...row, issue: `same canonical name as domain ${prev}` });
+        } else if (!prev) {
+          seenNames.set(d.canonicalName, d.normalizedDomain ?? "?");
+        }
       }
     }
 

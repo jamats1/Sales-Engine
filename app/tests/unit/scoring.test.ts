@@ -85,3 +85,90 @@ describe("computeFitScore", () => {
     expect(sum).toBe(100);
   });
 });
+
+describe("buyer-relevance gate (fit-1.1.0)", () => {
+  it("caps off-target sectors even when generic keywords match (VA TechTrade lesson)", () => {
+    // An electronics retailer: buyer/sourcing keywords match, but Huanda's
+    // negative list contains "electronics" → capped below the high-fit band.
+    const ex = computeFitScore({
+      company: {
+        displayName: "VA TechTrade", countryCode: "IE",
+        industry: null, description: "Irish retailer of refurbished electronics",
+        buyerType: "retailer", buyingSignal: null,
+      },
+      brand: huanda,
+      evidenceCount: 3,
+      websiteReachable: true,
+      // Strong generic buyer/sourcing keywords → raw score would be high…
+      evidenceSnippets: ["wholesale trade and bulk distribution of refurbished electronics", "importer and wholesaler of gadgets"],
+    });
+    expect(ex.gate?.applied).toBe(true);
+    expect(ex.gate?.reason).toContain("electronics");
+    expect(ex.total).toBeLessThanOrEqual(49);
+    expect(ex.gate!.rawTotal).toBeGreaterThan(ex.total); // cap actually bit
+  });
+
+  it("caps companies with zero buyer-role and sourcing evidence at 39", () => {
+    // Matches industry + geography only — a manufacturer in the right country
+    // that shows no buyer/wholesale/import behaviour whatsoever.
+    const ex = computeFitScore({
+      company: {
+        displayName: "Quiet Cement Plant", countryCode: "ZA",
+        industry: "cement manufacturing", description: "cement plant",
+        buyerType: null, buyingSignal: null,
+      },
+      brand: soley,
+      evidenceCount: 1,
+      websiteReachable: true,
+    });
+    const buyer = ex.breakdown.find((b) => b.dimension === "buyerRole")!;
+    const sourcing = ex.breakdown.find((b) => b.dimension === "sourcing")!;
+    expect(buyer.awarded + sourcing.awarded).toBe(0);
+    expect(ex.gate?.applied).toBe(true);
+    expect(ex.total).toBeLessThanOrEqual(39);
+  });
+
+  it("does not gate companies with credible buyer evidence", () => {
+    const ex = computeFitScore({
+      company: {
+        displayName: "Nairobi Industrial Supplies", countryCode: "KE",
+        industry: "Industrial equipment distribution",
+        description: "Distributor of laboratory and testing equipment for manufacturers",
+        buyerType: "technical distributor", buyingSignal: "looking for suppliers from China",
+      },
+      brand: soley,
+      evidenceCount: 3,
+      websiteReachable: true,
+    });
+    expect(ex.gate).toBeUndefined();
+    expect(ex.total).toBeGreaterThanOrEqual(70);
+  });
+
+  it("word boundaries prevent substring false positives", () => {
+    // "retailing" must not match the keyword "retail"; "detail" must not match "tail".
+    const ex = computeFitScore({
+      company: {
+        displayName: "Detailing World", countryCode: "GB",
+        industry: null, description: "car detailing and valeting services",
+        buyerType: null, buyingSignal: null,
+      },
+      brand: huanda,
+      evidenceCount: 1,
+    });
+    const industry = ex.breakdown.find((b) => b.dimension === "industry")!;
+    expect(industry.matched).not.toContain("retail");
+  });
+
+  it("banks are capped for both brands via negative keywords", () => {
+    const bank = {
+      displayName: "Merchant Bank", countryCode: "GB", industry: "banking",
+      description: "retail banking and insurance services", buyerType: null, buyingSignal: null,
+    };
+    const forHuanda = computeFitScore({ company: bank, brand: huanda, evidenceCount: 2 });
+    const forSoley = computeFitScore({ company: { ...bank, countryCode: "ZA" }, brand: soley, evidenceCount: 2 });
+    expect(forHuanda.gate?.applied).toBe(true);
+    expect(forHuanda.total).toBeLessThanOrEqual(49);
+    expect(forSoley.gate?.applied).toBe(true);
+    expect(forSoley.total).toBeLessThanOrEqual(49);
+  });
+});
