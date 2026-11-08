@@ -1,0 +1,163 @@
+/**
+ * Basic end-to-end test against a REAL production server (next start):
+ * login → discovery (via CLI import into the same DB) → review data → CSV export.
+ * Uses a throwaway SQLite file; no browser automation (Playwright is backlog).
+ * Requires `npm run build` to have run (enforced by the npm script).
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const PORT = 4400 + Math.floor(Math.random() * 400); // avoid zombie-port clashes between runs
+const BASE = `http://127.0.0.1:${PORT}`;
+const ADMIN = "e2e-admin@salesengine.local";
+const ADMIN_PW = "e2e-admin-password-1";
+
+let server: ChildProcess;
+let tmp: string;
+let cookie = "";
+let soleyCookie = "";
+
+function runNode(script: string, args: string[], env: Record<string, string>) {
+  const res = spawnSync("npx", ["tsx", script, ...args], {
+    cwd: path.resolve(__dirname, "../.."),
+    env: { ...process.env, ...env },
+    shell: true,
+    encoding: "utf8",
+    timeout: 120_000,
+  });
+  if (res.status !== 0) {
+    throw new Error(`script ${script} failed:\n${res.stdout}\n${res.stderr}`);
+  }
+  return res.stdout;
+}
+
+async function waitForServer(timeoutMs = 60_000): Promise<void> {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    try {
+      const res = await fetch(`${BASE}/login`, { redirect: "manual" });
+      if (res.status === 200) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 750));
+  }
+  throw new Error("server did not start in time");
+}
+
+beforeAll(async () => {
+  tmp = mkdtempSync(path.join(tmpdir(), "sales-engine-e2e-"));
+  const env: Record<string, string> = {
+    DATABASE_DRIVER: "sqlite",
+    SQLITE_PATH: path.join(tmp, "e2e.db"),
+    SESSION_SECRET: "e2e-secret-0123456789abcdef",
+    DEV_ADMIN_EMAIL: ADMIN,
+    DEV_ADMIN_PASSWORD: ADMIN_PW,
+    DEV_RESEARCHER_EMAIL: "e2e-researcher@salesengine.local",
+    DEV_RESEARCHER_PASSWORD: "e2e-researcher-pw-1",
+    DISCOVERY_SKIP_WEBSITE_FETCH: "1",
+  };
+  // Seed brands/users, then import a fixture CSV for Soley (discovery step).
+  runNode("scripts/dev-seed.ts", [], env);
+  runNode("scripts/import-csv.ts", ["soley-b2b", "tests/e2e/fixture-companies.csv", "10"], env);
+  // Start the production server.
+  server = spawn("npx", ["next", "start", "-p", String(PORT), "-H", "127.0.0.1"], {
+    cwd: path.resolve(__dirname, "../.."),
+    env: { ...process.env, ...env },
+    shell: true,
+    stdio: "ignore",
+  });
+  await waitForServer();
+}, 180_000);
+
+afterAll(() => {
+  server?.kill("SIGTERM");
+  try {
+    rmSync(tmp, { recursive: true, force: true });
+  } catch {
+    /* best effort on Windows */
+  }
+});
+
+describe("auth boundary", () => {
+  it("redirects unauthenticated page requests to /login", async () => {
+    const res = await fetch(`${BASE}/dashboard`, { redirect: "manual" });
+    expect([302, 307]).toContain(res.status);
+    expect(res.headers.get("location")).toContain("/login");
+  });
+
+  it("rejects unauthenticated API requests with 401", async () => {
+    const res = await fetch(`${BASE}/api/export/companies`, { redirect: "manual" });
+    expect(res.status).toBe(401);
+  });
+
+  it("rejects wrong credentials", async () => {
+    const res = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: ADMIN, password: "wrong-password" }),
+    });
+    expect(res.status).toBe(401);
+  });
+
+  it("logs in with valid credentials and returns a session cookie", async () => {
+    const res = await fetch(`${BASE}/api/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ email: ADMIN, password: ADMIN_PW }),
+    });
+    expect(res.status).toBe(200);
+    const setCookie = res.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("se_session=");
+    cookie = setCookie.split(";")[0]!;
+  });
+});
+
+describe("authenticated surface", () => {
+  it("serves the dashboard to a logged-in user", async () => {
+    const res = await fetch(`${BASE}/dashboard`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("Dashboard");
+  });
+
+  it("exposes session + brand memberships via /api/auth/me", async () => {
+    const res = await fetch(`${BASE}/api/auth/me`, { headers: { cookie } });
+    expect(res.status).toBe(200);
+    const json = await res.json();
+    expect(json.user.email).toBe(ADMIN);
+    expect(json.brands.map((b: { slug: string }) => b.slug).sort()).toEqual(["huanda-shop", "soley-b2b"]);
+    // Subsequent brand-scoped tests use the Soley workspace (fixture data lives there).
+    const soley = json.brands.find((b: { slug: string }) => b.slug === "soley-b2b")!;
+    soleyCookie = `${cookie}; se_brand=${soley.id}`;
+  });
+
+  it("exports the discovered companies as CSV (discovery → review data → export)", async () => {
+    const res = await fetch(`${BASE}/api/export/companies`, { headers: { cookie: soleyCookie } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/csv");
+    const csv = await res.text();
+    expect(csv).toContain("E2E Industrial Co");
+    expect(csv).toContain("e2e-industrial.example.com");
+    // The duplicate CSV row must NOT create a second record.
+    expect(csv.match(/E2E Industrial Co/g)).toHaveLength(1);
+    // Both fixture rows were imported into the Soley workspace; Huanda workspace
+    // isolation is covered by the integration suite (separate evaluations per brand).
+    expect(csv).toContain("E2E Homeware Co");
+  });
+
+  it("company detail page renders evidence and score explanation", async () => {
+    const list = await fetch(`${BASE}/companies`, { headers: { cookie: soleyCookie } });
+    const html = await list.text();
+    const match = html.match(/\/companies\/([0-9a-f-]{36})/);
+    expect(match).toBeTruthy();
+    const detail = await fetch(`${BASE}/companies/${match![1]}`, { headers: { cookie: soleyCookie } });
+    expect(detail.status).toBe(200);
+    const dhtml = await detail.text();
+    expect(dhtml).toContain("Evidence");
+    expect(dhtml).toContain("Score explanation");
+  });
+});

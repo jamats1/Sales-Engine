@@ -1,0 +1,65 @@
+import { z } from "zod";
+
+/**
+ * Central environment validation. The app fails fast on boot if the
+ * selected data driver is missing required configuration.
+ */
+const envSchema = z.object({
+  DATABASE_DRIVER: z.enum(["sqlite", "supabase"]).optional(),
+  SQLITE_PATH: z.string().default(".data/sales-engine.db"),
+
+  NEXT_PUBLIC_SUPABASE_URL: z.string().url().optional().or(z.literal("")),
+  NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional(),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
+
+  SESSION_SECRET: z.string().min(16).default("dev-only-change-me-0123456789abcdef"),
+  DEV_ADMIN_EMAIL: z.string().email().default("admin@salesengine.local"),
+  DEV_ADMIN_PASSWORD: z.string().min(8).default("change-me-admin"),
+  DEV_RESEARCHER_EMAIL: z.string().email().default("researcher@salesengine.local"),
+  DEV_RESEARCHER_PASSWORD: z.string().min(8).default("change-me-researcher"),
+
+  GOOGLE_CSE_API_KEY: z.string().optional(),
+  GOOGLE_CSE_CX: z.string().optional(),
+
+  AI_PROVIDER: z.enum(["kimi", "deepseek", "none"]).default("none"),
+  MOONSHOT_API_KEY: z.string().optional(),
+  DEEPSEEK_API_KEY: z.string().optional(),
+
+  JOB_FETCH_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
+  // Test-only: skip live website fetches so pipeline tests stay hermetic.
+  // Never set this in production — website evidence is part of the record.
+  DISCOVERY_SKIP_WEBSITE_FETCH: z
+    .string()
+    .optional()
+    .transform((v) => v === "1" || v === "true"),
+  JOB_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
+  DISCOVERY_USER_AGENT: z
+    .string()
+    .default("SoleyHuandaSalesEngine/0.1 (+research bot; respects robots.txt)"),
+});
+
+export type Env = z.infer<typeof envSchema> & { driver: "sqlite" | "supabase" };
+
+let cached: Env | null = null;
+
+export function getEnv(): Env {
+  if (cached) return cached;
+  const parsed = envSchema.parse(process.env);
+  const hasSupabase =
+    !!parsed.NEXT_PUBLIC_SUPABASE_URL &&
+    !!parsed.NEXT_PUBLIC_SUPABASE_ANON_KEY &&
+    !!parsed.SUPABASE_SERVICE_ROLE_KEY;
+  const driver = parsed.DATABASE_DRIVER ?? (hasSupabase ? "supabase" : "sqlite");
+  if (driver === "supabase" && !hasSupabase) {
+    throw new Error(
+      "DATABASE_DRIVER=supabase requires NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY. See .env.example.",
+    );
+  }
+  cached = { ...parsed, driver };
+  return cached;
+}
+
+/** Test hook: reset cached env between test suites. */
+export function resetEnvCache(): void {
+  cached = null;
+}

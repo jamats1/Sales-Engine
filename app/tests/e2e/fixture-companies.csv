@@ -1,0 +1,4 @@
+name,website,country,industry,description,buyer_type,buying_signal,evidence_url
+E2E Industrial Co,https://e2e-industrial.example.com,KE,Industrial equipment,"Distributor of testing equipment for manufacturers",technical distributor,"seeking suppliers",https://directory.example/e2e-industrial
+E2E Homeware Co,https://e2e-homeware.example.com,GB,Homeware retail,"Retail chain for storage and kitchen products",retail chain,"private label sourcing",https://directory.example/e2e-homeware
+E2E Industrial Co,https://e2e-industrial.example.com,KE,Industrial equipment,"Duplicate row on purpose",technical distributor,,https://directory.example/e2e-industrial
