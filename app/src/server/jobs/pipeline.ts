@@ -254,6 +254,12 @@ async function scoreAndLink(
     flags,
     notes: null,
   });
+  // Phase C: append the six-dimension qualification history row (fit-1.1.0
+  // mapped deterministically; contact/commercial dimensions stay null).
+  const { mapFitScoreToQualification, toNewQualificationScore } = await import("@/server/scoring/qualification");
+  await repo.recordQualificationScore(
+    toNewQualificationScore(brand.id, company.id, mapFitScoreToQualification(explanation)),
+  );
   return { needsReview, reviewReason };
 }
 

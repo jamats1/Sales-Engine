@@ -1,9 +1,12 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { normalizePersonName } from "@/server/normalize/name";
 import type {
-  AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, Company, CompanyDetail,
-  CompanyListItem, CompanyListQuery, CompanyStatus, DashboardStats, DiscoveryFilters,
-  DiscoveryJob, Evidence, EvidenceWithSource, JobOutcome, JobResult, NewCompany,
-  Repository, ScoringConfig, Source, TargetConfig,
+  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, Company,
+  CompanyDetail, CompanyListItem, CompanyListQuery, CompanyStatus, Contact, ContactListItem,
+  ContactPatch, ContactReviewStatus, DashboardStats, DiscoveryFilters, DiscoveryJob,
+  Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCompany,
+  NewContact, NewIcpSegment, NewQualificationScore, NewSignal, QualificationScore, Repository,
+  ScoringConfig, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -51,6 +54,65 @@ function jobFromRow(r: any): DiscoveryJob {
     runAfter: r.run_after ?? null, lockedBy: r.locked_by ?? null, lockedAt: r.locked_at ?? null,
     createdBy: r.created_by ?? null, createdAt: r.created_at,
     startedAt: r.started_at ?? null, finishedAt: r.finished_at ?? null,
+  };
+}
+
+function segmentFromRow(r: any): IcpSegment {
+  return {
+    id: r.id, brandId: r.brand_id, name: r.name, description: r.description ?? null,
+    isActive: !!r.is_active,
+    countries: r.countries ?? [], industries: r.industries ?? [], subIndustries: r.sub_industries ?? [],
+    companyTypes: r.company_types ?? [], companySizes: r.company_sizes ?? [],
+    buyerProfiles: r.buyer_profiles ?? [], productCategories: r.product_categories ?? [],
+    exclusionCriteria: r.exclusion_criteria ?? [],
+    scoringWeights: r.scoring_weights ?? null, createdBy: r.created_by ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function accountProfileFromRow(r: any): AccountProfile {
+  return {
+    brandId: r.brand_id, companyId: r.company_id,
+    businessModel: r.business_model ?? null, purchasingRelevance: r.purchasing_relevance ?? null,
+    documentedProjects: r.documented_projects ?? [],
+    expansionActivity: r.expansion_activity ?? null, procurementActivity: r.procurement_activity ?? null,
+    sourcingInfo: r.sourcing_info ?? null, competitorInfo: r.competitor_info ?? null,
+    confidence: r.confidence ?? null, researchedAt: r.researched_at ?? null,
+    dataFreshnessAt: r.data_freshness_at ?? null, researchedBy: r.researched_by ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function signalFromRow(r: any): Signal {
+  return {
+    id: r.id, brandId: r.brand_id, companyId: r.company_id, icpSegmentId: r.icp_segment_id ?? null,
+    category: r.category, description: r.description, sourceId: r.source_id,
+    publishedAt: r.published_at ?? null, detectedAt: r.detected_at,
+    confidence: r.confidence ?? null, commercialRelevance: r.commercial_relevance ?? null,
+    recommendedAction: r.recommended_action ?? null, status: r.status,
+    expiresAt: r.expires_at ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function contactFromRow(r: any): Contact {
+  return {
+    id: r.id, brandId: r.brand_id, companyId: r.company_id,
+    fullName: r.full_name, role: r.role ?? null, department: r.department ?? null,
+    profileUrl: r.profile_url ?? null, email: r.email ?? null, emailStatus: r.email_status,
+    emailSourceId: r.email_source_id ?? null, verificationProvider: r.verification_provider ?? null,
+    verifiedAt: r.verified_at ?? null, influence: r.influence ?? null, confidence: r.confidence ?? null,
+    sourceId: r.source_id, reviewStatus: r.review_status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function qualificationFromRow(r: any): QualificationScore {
+  return {
+    id: r.id, brandId: r.brand_id, companyId: r.company_id, icpSegmentId: r.icp_segment_id ?? null,
+    icpFit: r.icp_fit ?? null, productRelevance: r.product_relevance ?? null,
+    buyingIntent: r.buying_intent ?? null, contactQuality: r.contact_quality ?? null,
+    evidenceConfidence: r.evidence_confidence ?? null, commercialPotential: r.commercial_potential ?? null,
+    composite: r.composite ?? null, explanations: r.explanations ?? {},
+    model: r.model, scoringVersion: r.scoring_version, computedAt: r.computed_at,
   };
 }
 
@@ -437,5 +499,249 @@ export class SupabaseRepository implements Repository {
     this.must(await this.sb.from("provider_usage").upsert({
       provider, day, calls: (existing?.calls ?? 0) + calls,
     }, { onConflict: "provider,day" }));
+  }
+
+  // ── ICP segments (Phase C) ─────────────────────────────────
+  async listIcpSegments(brandId: string, opts?: { includeInactive?: boolean }): Promise<IcpSegment[]> {
+    let q = this.sb.from("icp_segments").select("*").eq("brand_id", brandId).order("name");
+    if (!opts?.includeInactive) q = q.eq("is_active", true);
+    const rows = this.must(await q) as any[];
+    return rows.map(segmentFromRow);
+  }
+
+  async getIcpSegment(brandId: string, segmentId: string): Promise<IcpSegment | null> {
+    const r = this.must(
+      await this.sb.from("icp_segments").select("*").eq("brand_id", brandId).eq("id", segmentId).maybeSingle(),
+    );
+    return r ? segmentFromRow(r) : null;
+  }
+
+  async createIcpSegment(seg: NewIcpSegment): Promise<IcpSegment> {
+    // Unique (brand_id, name) violation surfaces as a thrown error.
+    const r = this.must(await this.sb.from("icp_segments").insert({
+      brand_id: seg.brandId, name: seg.name, description: seg.description, is_active: seg.isActive,
+      countries: seg.countries, industries: seg.industries, sub_industries: seg.subIndustries,
+      company_types: seg.companyTypes, company_sizes: seg.companySizes, buyer_profiles: seg.buyerProfiles,
+      product_categories: seg.productCategories, exclusion_criteria: seg.exclusionCriteria,
+      scoring_weights: seg.scoringWeights, created_by: seg.createdBy,
+    }).select("*").single());
+    return segmentFromRow(r);
+  }
+
+  async updateIcpSegment(brandId: string, segmentId: string, patch: Partial<Omit<NewIcpSegment, "brandId" | "createdBy">>): Promise<IcpSegment | null> {
+    const map: Record<string, string> = {
+      name: "name", description: "description", isActive: "is_active", countries: "countries",
+      industries: "industries", subIndustries: "sub_industries", companyTypes: "company_types",
+      companySizes: "company_sizes", buyerProfiles: "buyer_profiles", productCategories: "product_categories",
+      exclusionCriteria: "exclusion_criteria", scoringWeights: "scoring_weights",
+    };
+    const row: any = {};
+    for (const [k, col] of Object.entries(map)) if (k in patch) row[col] = (patch as any)[k];
+    if (Object.keys(row).length === 0) return this.getIcpSegment(brandId, segmentId);
+    row.updated_at = now();
+    const r = this.must(
+      await this.sb.from("icp_segments").update(row).eq("brand_id", brandId).eq("id", segmentId).select("*").maybeSingle(),
+    );
+    return r ? segmentFromRow(r) : null;
+  }
+
+  async setIcpSegmentActive(brandId: string, segmentId: string, active: boolean) {
+    this.must(await this.sb.from("icp_segments").update({ is_active: active, updated_at: now() })
+      .eq("brand_id", brandId).eq("id", segmentId));
+  }
+
+  // ── account profiles (Phase C) ─────────────────────────────
+  async getAccountProfile(brandId: string, companyId: string): Promise<AccountProfile | null> {
+    const r = this.must(
+      await this.sb.from("account_profiles").select("*").eq("brand_id", brandId).eq("company_id", companyId).maybeSingle(),
+    );
+    return r ? accountProfileFromRow(r) : null;
+  }
+
+  async upsertAccountProfile(p: NewAccountProfile): Promise<AccountProfile> {
+    const r = this.must(await this.sb.from("account_profiles").upsert({
+      brand_id: p.brandId, company_id: p.companyId, business_model: p.businessModel,
+      purchasing_relevance: p.purchasingRelevance, documented_projects: p.documentedProjects,
+      expansion_activity: p.expansionActivity, procurement_activity: p.procurementActivity,
+      sourcing_info: p.sourcingInfo, competitor_info: p.competitorInfo, confidence: p.confidence,
+      researched_at: p.researchedAt, data_freshness_at: p.dataFreshnessAt, researched_by: p.researchedBy,
+      updated_at: now(),
+    }, { onConflict: "brand_id,company_id" }).select("*").single());
+    return accountProfileFromRow(r);
+  }
+
+  async listAccountProfiles(brandId: string, opts?: { limit?: number; offset?: number }) {
+    const limit = Math.min(opts?.limit ?? 100, 1000);
+    const offset = opts?.offset ?? 0;
+    const res = await this.sb.from("account_profiles")
+      .select("*, companies(display_name)", { count: "exact" })
+      .eq("brand_id", brandId)
+      .order("updated_at", { ascending: false })
+      .range(offset, offset + limit - 1);
+    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
+    const items = (res.data as any[]).map((r) => ({
+      ...accountProfileFromRow(r), companyName: r.companies?.display_name ?? null,
+    }));
+    return { items, total: res.count ?? items.length };
+  }
+
+  // ── signals (Phase C) ──────────────────────────────────────
+  async createSignal(s: NewSignal): Promise<{ signal: Signal; created: boolean }> {
+    const res = await this.sb.from("signals").upsert({
+      brand_id: s.brandId, company_id: s.companyId, icp_segment_id: s.icpSegmentId,
+      category: s.category, description: s.description, source_id: s.sourceId,
+      published_at: s.publishedAt, detected_at: s.detectedAt ?? now(), confidence: s.confidence,
+      commercial_relevance: s.commercialRelevance, recommended_action: s.recommendedAction,
+      expires_at: s.expiresAt,
+    }, { onConflict: "brand_id,company_id,source_id,category", ignoreDuplicates: true }).select("*");
+    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
+    if (res.data && res.data.length > 0) return { signal: signalFromRow(res.data[0]), created: true };
+    const existing = this.must(await this.sb.from("signals").select("*")
+      .eq("brand_id", s.brandId).eq("company_id", s.companyId)
+      .eq("source_id", s.sourceId).eq("category", s.category).single());
+    return { signal: signalFromRow(existing), created: false };
+  }
+
+  async updateSignalStatus(brandId: string, signalId: string, status: SignalStatus) {
+    this.must(await this.sb.from("signals").update({ status, updated_at: now() })
+      .eq("brand_id", brandId).eq("id", signalId));
+  }
+
+  async listSignals(brandId: string, opts?: { status?: SignalStatus; companyId?: string; limit?: number; offset?: number }) {
+    let q = this.sb.from("signals")
+      .select("*, companies(display_name), sources(source_url)", { count: "exact" })
+      .eq("brand_id", brandId)
+      .order("detected_at", { ascending: false });
+    if (opts?.status) q = q.eq("status", opts.status);
+    if (opts?.companyId) q = q.eq("company_id", opts.companyId);
+    const limit = Math.min(opts?.limit ?? 100, 1000);
+    const offset = opts?.offset ?? 0;
+    q = q.range(offset, offset + limit - 1);
+    const res = await q;
+    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
+    const items: SignalListItem[] = (res.data as any[]).map((r) => ({
+      ...signalFromRow(r),
+      companyName: r.companies?.display_name ?? null,
+      sourceUrl: r.sources?.source_url ?? null,
+    }));
+    return { items, total: res.count ?? items.length };
+  }
+
+  async expireStaleSignals(at?: string): Promise<number> {
+    const res = await this.sb.from("signals")
+      .update({ status: "expired", updated_at: now() })
+      .eq("status", "active")
+      .not("expires_at", "is", null)
+      .lte("expires_at", at ?? now())
+      .select("id");
+    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
+    return res.data?.length ?? 0;
+  }
+
+  // ── contacts (Phase C) ─────────────────────────────────────
+  async createContact(c: NewContact): Promise<Contact> {
+    if (c.emailStatus === "verified" && (!c.verificationProvider || !c.verifiedAt)) {
+      throw new Error("email_status 'verified' requires verificationProvider and verifiedAt (genuine verifier response)");
+    }
+    // Unique (brand_id, company_id, normalized_name) violation surfaces as a thrown error.
+    const r = this.must(await this.sb.from("contacts").insert({
+      brand_id: c.brandId, company_id: c.companyId, full_name: normalizePersonName(c.fullName),
+      role: c.role,
+      department: c.department, profile_url: c.profileUrl, email: c.email,
+      email_status: c.emailStatus, email_source_id: c.emailSourceId,
+      verification_provider: c.verificationProvider, verified_at: c.verifiedAt,
+      influence: c.influence, confidence: c.confidence, source_id: c.sourceId,
+      review_status: c.reviewStatus,
+    }).select("*").single());
+    return contactFromRow(r);
+  }
+
+  async updateContact(brandId: string, contactId: string, patch: ContactPatch): Promise<Contact | null> {
+    if (patch.emailStatus === "verified") {
+      const existing = this.must(
+        await this.sb.from("contacts").select("verification_provider, verified_at")
+          .eq("brand_id", brandId).eq("id", contactId).maybeSingle(),
+      ) as any;
+      const provider = patch.verificationProvider ?? existing?.verification_provider;
+      const verifiedAt = patch.verifiedAt ?? existing?.verified_at;
+      if (!provider || !verifiedAt) {
+        throw new Error("email_status 'verified' requires verificationProvider and verifiedAt (genuine verifier response)");
+      }
+    }
+    const map: Record<string, string> = {
+      fullName: "full_name", role: "role", department: "department", profileUrl: "profile_url",
+      email: "email", emailStatus: "email_status", emailSourceId: "email_source_id",
+      verificationProvider: "verification_provider", verifiedAt: "verified_at",
+      influence: "influence", confidence: "confidence",
+    };
+    const row: any = {};
+    for (const [k, col] of Object.entries(map)) {
+      if (!(k in patch)) continue;
+      const v = (patch as any)[k];
+      row[col] = k === "fullName" && typeof v === "string" ? normalizePersonName(v) : v;
+    }
+    if (Object.keys(row).length === 0) {
+      const cur = this.must(await this.sb.from("contacts").select("*").eq("brand_id", brandId).eq("id", contactId).maybeSingle());
+      return cur ? contactFromRow(cur) : null;
+    }
+    row.updated_at = now();
+    const r = this.must(
+      await this.sb.from("contacts").update(row).eq("brand_id", brandId).eq("id", contactId).select("*").maybeSingle(),
+    );
+    return r ? contactFromRow(r) : null;
+  }
+
+  async listContacts(brandId: string, opts?: { companyId?: string; reviewStatus?: ContactReviewStatus; limit?: number; offset?: number }) {
+    let q = this.sb.from("contacts")
+      .select("*, companies(display_name)", { count: "exact" })
+      .eq("brand_id", brandId)
+      .order("created_at", { ascending: false });
+    if (opts?.companyId) q = q.eq("company_id", opts.companyId);
+    if (opts?.reviewStatus) q = q.eq("review_status", opts.reviewStatus);
+    const limit = Math.min(opts?.limit ?? 100, 1000);
+    const offset = opts?.offset ?? 0;
+    q = q.range(offset, offset + limit - 1);
+    const res = await q;
+    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
+    const items: ContactListItem[] = (res.data as any[]).map((r) => ({
+      ...contactFromRow(r), companyName: r.companies?.display_name ?? null,
+    }));
+    return { items, total: res.count ?? items.length };
+  }
+
+  async setContactReviewStatus(brandId: string, contactIds: string[], status: ContactReviewStatus, actorId: string | null) {
+    this.must(await this.sb.from("contacts").update({ review_status: status, updated_at: now() })
+      .eq("brand_id", brandId).in("id", contactIds));
+    for (const id of contactIds) {
+      await this.insertAuditEvent({ actorId, brandId, entity: "contact", entityId: id, action: `review:${status}`, metadata: {} });
+    }
+    return contactIds.length;
+  }
+
+  // ── qualification scores (Phase C) ─────────────────────────
+  async recordQualificationScore(qs: NewQualificationScore): Promise<QualificationScore> {
+    const r = this.must(await this.sb.from("qualification_scores").insert({
+      brand_id: qs.brandId, company_id: qs.companyId, icp_segment_id: qs.icpSegmentId,
+      icp_fit: qs.icpFit, product_relevance: qs.productRelevance, buying_intent: qs.buyingIntent,
+      contact_quality: qs.contactQuality, evidence_confidence: qs.evidenceConfidence,
+      commercial_potential: qs.commercialPotential, composite: qs.composite,
+      explanations: qs.explanations, model: qs.model, scoring_version: qs.scoringVersion,
+      computed_at: qs.computedAt ?? now(),
+    }).select("*").single());
+    return qualificationFromRow(r);
+  }
+
+  async getLatestQualificationScore(brandId: string, companyId: string): Promise<QualificationScore | null> {
+    const r = this.must(await this.sb.from("qualification_scores").select("*")
+      .eq("brand_id", brandId).eq("company_id", companyId)
+      .order("computed_at", { ascending: false }).limit(1).maybeSingle());
+    return r ? qualificationFromRow(r) : null;
+  }
+
+  async listQualificationScores(brandId: string, companyId: string, limit = 50): Promise<QualificationScore[]> {
+    const rows = this.must(await this.sb.from("qualification_scores").select("*")
+      .eq("brand_id", brandId).eq("company_id", companyId)
+      .order("computed_at", { ascending: false }).limit(Math.min(limit, 500))) as any[];
+    return rows.map(qualificationFromRow);
   }
 }

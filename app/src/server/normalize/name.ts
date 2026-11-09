@@ -41,3 +41,12 @@ export function identityKey(domain: string | null, name: string, country: string
   if (domain) return `d:${domain}`;
   return `n:${normalizeCompanyName(name)}|${(country ?? "").toUpperCase()}`;
 }
+
+/**
+ * Person-name normalization for contact dedupe (Phase C). Collapses internal
+ * whitespace so the generated `normalized_name` column (lower + trim) sees a
+ * canonical form: "Amina  Korir" and "amina korir" dedupe to one contact.
+ */
+export function normalizePersonName(name: string): string {
+  return name.normalize("NFKC").replace(/\s+/g, " ").trim();
+}
