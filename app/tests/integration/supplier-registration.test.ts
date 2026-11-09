@@ -244,3 +244,87 @@ describe("documents, applications, coverage", () => {
     })).rejects.toThrow(); // (document_id, brand_id) FK mismatch
   });
 });
+
+describe("document deletion safety (migration 0007: ON DELETE RESTRICT)", () => {
+  // The repository interface exposes no document delete by design; tests use raw SQL.
+  const deleteDoc = (id: string) =>
+    (repo as unknown as { db: { prepare: (s: string) => { run: (...a: unknown[]) => unknown } } })
+      .db.prepare("DELETE FROM supplier_document_library WHERE id = ?").run(id);
+
+  it("deletes an unlinked document normally", async () => {
+    const { document } = await repo.upsertSupplierDocument({
+      brandId: soley.id, category: "compliance", name: "Unlinked Cert",
+      storagePath: `${soley.id}/unlinked.pdf`, issuedAt: null, expiresAt: null,
+      verificationStatus: "uploaded", uploadedBy: null,
+    });
+    expect((await repo.listSupplierDocuments(soley.id)).some((d) => d.id === document.id)).toBe(true);
+    deleteDoc(document.id); // must not throw
+    expect((await repo.listSupplierDocuments(soley.id)).some((d) => d.id === document.id)).toBe(false);
+  });
+
+  it("blocks deleting a document linked to coverage; coverage and brand_id stay intact", async () => {
+    const { opportunity } = await repo.upsertRegistrationOpportunity({
+      ...PRAZ, institution: "Deletion Safety Portal", countryCode: "GH", region: "africa",
+    });
+    const req = await repo.upsertRegistrationRequirement({
+      opportunityId: opportunity.id, requirementType: "document",
+      name: "Business Licence", mandatory: true, appliesTo: [], notes: null,
+    });
+    const { application } = await repo.upsertRegistrationApplication({
+      brandId: soley.id, opportunityId: opportunity.id, status: "researching",
+      eligibilityStatus: null, missingRequirements: [], blockingRequirements: [],
+      nextAction: null, humanDecisionAt: null,
+    });
+    const { document } = await repo.upsertSupplierDocument({
+      brandId: soley.id, category: "legal", name: "Business Licence",
+      storagePath: `${soley.id}/licence.pdf`, issuedAt: null, expiresAt: null,
+      verificationStatus: "verified", uploadedBy: null,
+    });
+    await repo.upsertDocumentCoverage({
+      applicationId: application.id, requirementId: req.id,
+      documentId: document.id, brandId: soley.id, coverage: "covered",
+    });
+
+    // Delete attempt must fail (FK RESTRICT) — never null brand_id, never orphan coverage
+    expect(() => deleteDoc(document.id)).toThrow();
+
+    // Document, coverage row and brand attribution are all untouched
+    const docs = await repo.listSupplierDocuments(soley.id);
+    expect(docs.some((d) => d.id === document.id)).toBe(true);
+    const cov = await repo.listDocumentCoverage(application.id);
+    expect(cov).toHaveLength(1);
+    expect(cov[0]!.documentId).toBe(document.id);
+    expect(cov[0]!.brandId).toBe(soley.id);
+    expect(cov[0]!.coverage).toBe("covered");
+  });
+
+  it("keeps cross-brand protection intact on the rebuilt table", async () => {
+    // A huanda document can still never be linked to a soley application,
+    // and deleting a huanda document linked to huanda coverage is blocked too.
+    const { opportunity } = await repo.upsertRegistrationOpportunity({
+      ...PRAZ, institution: "Cross Brand Safety Portal", countryCode: "KE", region: "africa",
+    });
+    const req = await repo.upsertRegistrationRequirement({
+      opportunityId: opportunity.id, requirementType: "document",
+      name: "Tax PIN", mandatory: true, appliesTo: [], notes: null,
+    });
+    const { application: hApp } = await repo.upsertRegistrationApplication({
+      brandId: huanda.id, opportunityId: opportunity.id, status: "researching",
+      eligibilityStatus: null, missingRequirements: [], blockingRequirements: [],
+      nextAction: null, humanDecisionAt: null,
+    });
+    const { document: hDoc } = await repo.upsertSupplierDocument({
+      brandId: huanda.id, category: "compliance", name: "Tax PIN",
+      storagePath: `${huanda.id}/taxpin.pdf`, issuedAt: null, expiresAt: null,
+      verificationStatus: "uploaded", uploadedBy: null,
+    });
+    await repo.upsertDocumentCoverage({
+      applicationId: hApp.id, requirementId: req.id,
+      documentId: hDoc.id, brandId: huanda.id, coverage: "covered",
+    });
+    expect(() => deleteDoc(hDoc.id)).toThrow(); // RESTRICT applies per brand identically
+    const cov = await repo.listDocumentCoverage(hApp.id);
+    expect(cov).toHaveLength(1);
+    expect(cov[0]!.brandId).toBe(huanda.id);
+  });
+});

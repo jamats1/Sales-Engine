@@ -483,6 +483,36 @@ INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabl
   ('supplier_portal_check', 'Portal availability checks', 'discovery', 'free', 1, 0, 23, 'Lightweight HTTP checks of official registration pages; failures recorded, never gap-filled.');
 `,
   },
+  {
+    // Mirrors supabase/migrations/0007_coverage_document_delete_fix.sql.
+    // 0006 defined the composite document FK as ON DELETE SET NULL, which would
+    // attempt to null brand_id (NOT NULL) along with document_id on document
+    // delete. SQLite cannot alter constraints and does not support the
+    // column-list SET NULL form, so rebuild the table with ON DELETE RESTRICT:
+    // a document linked to coverage cannot be deleted until coverage rows are
+    // removed/relinked; unlinked documents delete normally; brand_id untouched.
+    version: "0007_coverage_document_delete_fix",
+    sql: `
+CREATE TABLE application_document_coverage_v7 (
+  application_id TEXT NOT NULL,
+  requirement_id TEXT NOT NULL REFERENCES supplier_registration_requirements(id) ON DELETE CASCADE,
+  document_id TEXT,
+  brand_id TEXT NOT NULL,
+  coverage TEXT NOT NULL DEFAULT 'missing'
+    CHECK (coverage IN ('missing','covered','expired','needs_renewal')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  PRIMARY KEY (application_id, requirement_id),
+  FOREIGN KEY (application_id, brand_id)
+    REFERENCES supplier_registration_applications (id, brand_id) ON DELETE CASCADE,
+  FOREIGN KEY (document_id, brand_id)
+    REFERENCES supplier_document_library (id, brand_id) ON DELETE RESTRICT
+);
+INSERT INTO application_document_coverage_v7 SELECT * FROM application_document_coverage;
+DROP TABLE application_document_coverage;
+ALTER TABLE application_document_coverage_v7 RENAME TO application_document_coverage;
+`,
+  },
 ];
 
 /**

@@ -149,6 +149,9 @@ supplier_registration_applications (       -- tracking only; NO auto-submission
 application_document_coverage (
   -- implemented: denormalized brand_id + composite FKs to applications(id,brand_id)
   -- and supplier_document_library(id,brand_id) so a coverage row can never cross brands
+  -- 0007 fix: document FK is ON DELETE RESTRICT (0006's SET NULL would have nulled
+  -- brand_id, which is NOT NULL). Linked documents cannot be deleted until their
+  -- coverage rows are removed/relinked; unlinked documents delete normally.
   brand_id uuid references brands not null,
   application_id uuid references … on delete cascade,
   requirement_id uuid references …, document_id uuid references supplier_document_library,

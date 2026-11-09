@@ -238,4 +238,32 @@ describe.skipIf(!ready)("Supabase RLS — Phase F supplier-registration tables (
     });
     expect(bad.error).not.toBeNull();
   }, 90000);
+
+  it("document deletion safety (0007): RESTRICT protects linked coverage; unlinked deletes work", async ({ skip }) => {
+    if (setupError) skip();
+    // docA is linked to appA's coverage (beforeAll) — delete must be REJECTED by the FK
+    const linked = await service.from("supplier_document_library").delete().eq("id", docA);
+    expect(linked.error).not.toBeNull();
+
+    // Document, coverage row and brand attribution all survive untouched
+    const { data: cov } = await service.from("application_document_coverage")
+      .select("application_id, document_id, brand_id, coverage")
+      .eq("application_id", appA).eq("requirement_id", reqId);
+    expect(cov).toHaveLength(1);
+    expect(cov![0]!.document_id).toBe(docA);
+    expect(cov![0]!.brand_id).toBe(soleyId);
+    expect(cov![0]!.coverage).toBe("covered");
+    const { data: doc } = await service.from("supplier_document_library").select("id").eq("id", docA);
+    expect(doc).toHaveLength(1);
+
+    // An unlinked document deletes normally
+    const { data: freeDoc } = await service.from("supplier_document_library").insert({
+      brand_id: soleyId, category: "company", name: "rls6-unlinked",
+      storage_path: `${soleyId}/rls6-unlinked.pdf`,
+    }).select("id").single();
+    const unlinked = await service.from("supplier_document_library").delete().eq("id", freeDoc!.id);
+    expect(unlinked.error).toBeNull();
+    const { data: gone } = await service.from("supplier_document_library").select("id").eq("id", freeDoc!.id);
+    expect(gone).toHaveLength(0);
+  }, 90000);
 });
