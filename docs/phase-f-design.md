@@ -1,7 +1,7 @@
 # Phase F — Supplier Registration & Government Vendor Intelligence
 ## First Deliverable v2: Audit, Research Matrix & Technical Design (Global Coverage)
 
-Date: 2026-11-09 · Branch: `feature/phase-f-supplier-registration` · Status: **Block 1 implemented — migration 0006 applied live, both drivers, RLS + regression tests green**
+Date: 2026-11-10 · Branch: `feature/phase-f-supplier-registration` · Status: **Block 1 accepted (`a787783`); Block 2 implemented — country registry, brand relevance profiles, deterministic eligibility engine, assessment service; all tests green (188 local + 35 live)**
 
 > v2 incorporates the **Global Coverage Requirement** (2026-11-09): worldwide scope, no hardcoded country whitelist, modular country adapters, manual/CSV fallback for un-adapted countries. The ten African countries are initial research **priorities, not restrictions**.
 
@@ -234,3 +234,34 @@ Initial adapters (priorities, verified today): **UNGM** (free API/pages), **EU T
 ---
 
 **Next step on acceptance**: implement migration 0006 + drivers + RLS tests (block 1), reporting before continuing.
+
+---
+
+## Block 2 implementation note (2026-11-10, commit pending)
+
+Implemented modules under `app/src/server/suppliers/`:
+
+- `country-registry.ts` — configuration-driven worldwide registry. Any valid
+  ISO-3166 alpha-2 resolves to an entry; uncurated countries get a
+  null-fact fallback entry (name/region/facts null → engine reports UNKNOWN).
+  Eligibility facts live on opportunity records with evidence; the registry
+  only carries identity, jurisdiction structure and official research
+  starting points. No whitelist anywhere.
+- `brand-profiles.ts` — independent registration profiles for `soley-b2b`
+  (construction materials, industrial machinery, agricultural equipment,
+  solar equipment, automotive parts, infrastructure supplies, building
+  products, general wholesale procurement) and `huanda-shop` (furniture,
+  homeware, storage, hospitality supplies, office furniture, commercial
+  interiors, household products). `entityCountries` is explicit
+  configuration (default empty) driving the incorporation rule.
+- `relevance.ts` — deterministic matcher (category=high, commodity/context=
+  medium, modifiers-only=low, else null). Both/one/neither per brand.
+- `eligibility.ts` — deterministic engine implementing all six mandated
+  rules with explanation + evidence on every classification; never invents
+  eligibility (null facts cap the ceiling).
+- `assess.ts` — orchestration service; writes relevance rows for both brands
+  and applications only for relevant brands; human decisions preserved via
+  the Block 1 repository semantics. Batch `assessAllRegistrationOpportunities`.
+
+Tests: 35 unit + 6 SQLite integration + 2 live Supabase parity tests (same
+scenario, both drivers, identical outcomes + decision preservation live).
