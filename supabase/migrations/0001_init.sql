@@ -196,24 +196,31 @@ alter table audit_events enable row level security;
 alter table provider_usage enable row level security;
 
 -- profiles: users see only their own profile
+drop policy if exists profiles_self on profiles;
 create policy profiles_self on profiles
   for select using (id = auth.uid());
+drop policy if exists profiles_self_update on profiles;
 create policy profiles_self_update on profiles
   for update using (id = auth.uid()) with check (id = auth.uid());
 
 -- memberships: members see their own rows; admins manage their brand's rows
+drop policy if exists memberships_member_read on memberships;
 create policy memberships_member_read on memberships
   for select using (user_id = auth.uid() or is_brand_admin(brand_id));
+drop policy if exists memberships_admin_write on memberships;
 create policy memberships_admin_write on memberships
   for all using (is_brand_admin(brand_id)) with check (is_brand_admin(brand_id));
 
 -- brands: visible to members only
+drop policy if exists brands_member_read on brands;
 create policy brands_member_read on brands
   for select using (is_brand_member(id));
+drop policy if exists brands_admin_write on brands;
 create policy brands_admin_write on brands
   for all using (is_brand_admin(id)) with check (is_brand_admin(id));
 
 -- companies: visible only if linked to a brand the user belongs to
+drop policy if exists companies_member_read on companies;
 create policy companies_member_read on companies
   for select using (
     exists (
@@ -222,16 +229,21 @@ create policy companies_member_read on companies
     )
   );
 -- writes happen via the server (service role); members get no direct write
+drop policy if exists companies_no_direct_insert on companies;
 create policy companies_no_direct_insert on companies for insert with check (false);
+drop policy if exists companies_no_direct_update on companies;
 create policy companies_no_direct_update on companies for update using (false);
 
 -- brand_companies: strictly brand-scoped
+drop policy if exists brand_companies_member_read on brand_companies;
 create policy brand_companies_member_read on brand_companies
   for select using (is_brand_member(brand_id));
+drop policy if exists brand_companies_member_write on brand_companies;
 create policy brand_companies_member_write on brand_companies
   for update using (is_brand_member(brand_id)) with check (is_brand_member(brand_id));
 
 -- company_evidence: visible when the company is visible
+drop policy if exists evidence_member_read on company_evidence;
 create policy evidence_member_read on company_evidence
   for select using (
     exists (
@@ -241,6 +253,7 @@ create policy evidence_member_read on company_evidence
   );
 
 -- sources: visible when linked (via evidence) to a visible company
+drop policy if exists sources_member_read on sources;
 create policy sources_member_read on sources
   for select using (
     exists (
@@ -251,19 +264,24 @@ create policy sources_member_read on sources
   );
 
 -- discovery jobs & results: brand-scoped
+drop policy if exists jobs_member_read on discovery_jobs;
 create policy jobs_member_read on discovery_jobs
   for select using (is_brand_member(brand_id));
+drop policy if exists jobs_member_insert on discovery_jobs;
 create policy jobs_member_insert on discovery_jobs
   for insert with check (is_brand_member(brand_id));
+drop policy if exists job_results_member_read on job_results;
 create policy job_results_member_read on job_results
   for select using (
     exists (select 1 from discovery_jobs j where j.id = job_results.job_id and is_brand_member(j.brand_id))
   );
 
 -- audit events: brand-scoped read; writes via server
+drop policy if exists audit_member_read on audit_events;
 create policy audit_member_read on audit_events
   for select using (brand_id is null or is_brand_member(brand_id));
 
 -- provider usage: read for any authenticated user (aggregate, not sensitive)
+drop policy if exists provider_usage_read on provider_usage;
 create policy provider_usage_read on provider_usage
   for select using (auth.uid() is not null);

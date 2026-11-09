@@ -56,6 +56,12 @@ export async function rescoreBrand(repo: Repository, brand: Brand): Promise<{ re
       flags: detail.brand.flags,
       notes: null, // COALESCE keeps existing notes
     });
+    // Phase C: also append the six-dimension qualification history row
+    // (fit-1.1.0 mapped deterministically; contact/commercial stay null).
+    const { mapFitScoreToQualification, toNewQualificationScore } = await import("./qualification");
+    await repo.recordQualificationScore(
+      toNewQualificationScore(brand.id, detail.id, mapFitScoreToQualification(explanation)),
+    );
     rescored += 1;
   }
 

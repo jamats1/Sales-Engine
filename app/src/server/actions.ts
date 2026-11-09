@@ -229,3 +229,249 @@ export async function rescoreBrandAction() {
   revalidatePath("/settings");
   return { error: null, ...result };
 }
+
+// ── Phase C: commercial intelligence ─────────────────────────
+// Role model: segments are admin-only; research data (profiles, signals,
+// contacts) is editable by admin + researcher; sales is read-only.
+
+type Ctx = Awaited<ReturnType<typeof requireActionContext>>;
+
+function requireEditor(ctx: Ctx): { error: string } | null {
+  if (ctx.brand.role === "sales") return { error: "Your role is read-only for research data." };
+  return null;
+}
+
+const csvList = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
+
+function friendlyDuplicateError(err: unknown): string | null {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/unique|duplicate/i.test(msg)) return "A record with this identity already exists (deduplication).";
+  return null;
+}
+
+const segmentSchema = z.object({
+  name: z.string().min(1).max(120),
+  description: z.string().max(1000).default(""),
+  countries: z.string().max(500).default(""),
+  industries: z.string().max(1000).default(""),
+  subIndustries: z.string().max(1000).default(""),
+  companyTypes: z.string().max(1000).default(""),
+  companySizes: z.string().max(500).default(""),
+  buyerProfiles: z.string().max(1000).default(""),
+  productCategories: z.string().max(1000).default(""),
+  exclusionCriteria: z.string().max(1000).default(""),
+});
+
+export async function createIcpSegmentAction(_prev: { error: string | null }, formData: FormData) {
+  const ctx = await requireActionContext();
+  if (ctx.brand.role !== "admin") return { error: "Only brand admins can manage ICP segments." };
+  const parsed = segmentSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
+  const d = parsed.data;
+  const repo = getRepository();
+  try {
+    await repo.createIcpSegment({
+      brandId: ctx.brand.id, name: d.name, description: d.description || null, isActive: true,
+      countries: csvList(d.countries).map((c) => c.toUpperCase()), industries: csvList(d.industries),
+      subIndustries: csvList(d.subIndustries), companyTypes: csvList(d.companyTypes),
+      companySizes: csvList(d.companySizes), buyerProfiles: csvList(d.buyerProfiles),
+      productCategories: csvList(d.productCategories), exclusionCriteria: csvList(d.exclusionCriteria),
+      scoringWeights: null, createdBy: ctx.user.id,
+    });
+  } catch (err) {
+    return { error: friendlyDuplicateError(err) ?? "Could not create segment." };
+  }
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "icp_segment", entityId: null,
+    action: "create", metadata: { name: d.name },
+  });
+  revalidatePath("/segments");
+  return { error: null };
+}
+
+export async function setSegmentActiveAction(formData: FormData) {
+  const ctx = await requireActionContext();
+  if (ctx.brand.role !== "admin") throw new Error("Only brand admins can manage ICP segments.");
+  const segmentId = String(formData.get("segmentId") ?? "");
+  const active = String(formData.get("active")) === "true";
+  const repo = getRepository();
+  await repo.setIcpSegmentActive(ctx.brand.id, segmentId, active);
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "icp_segment", entityId: segmentId,
+    action: active ? "activate" : "deactivate", metadata: {},
+  });
+  revalidatePath("/segments");
+}
+
+const profileSchema = z.object({
+  companyId: z.string().min(1),
+  businessModel: z.string().max(1000).default(""),
+  purchasingRelevance: z.string().max(1000).default(""),
+  expansionActivity: z.string().max(1000).default(""),
+  procurementActivity: z.string().max(1000).default(""),
+  sourcingInfo: z.string().max(1000).default(""),
+  competitorInfo: z.string().max(1000).default(""),
+  confidence: z.enum(["low", "medium", "high"]).or(z.literal("")).default(""),
+  evidenceUrl: z.string().max(500).default(""),
+});
+
+export async function saveAccountProfileAction(_prev: { error: string | null; saved: boolean }, formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) return { ...deny, saved: false };
+  const parsed = profileSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input", saved: false };
+  const d = parsed.data;
+  const repo = getRepository();
+  const bc = await repo.getBrandCompany(ctx.brand.id, d.companyId);
+  if (!bc) return { error: "Company not found in this brand workspace.", saved: false };
+  const nowIso = new Date().toISOString();
+  await repo.upsertAccountProfile({
+    brandId: ctx.brand.id, companyId: d.companyId,
+    businessModel: d.businessModel || null, purchasingRelevance: d.purchasingRelevance || null,
+    documentedProjects: (await repo.getAccountProfile(ctx.brand.id, d.companyId))?.documentedProjects ?? [],
+    expansionActivity: d.expansionActivity || null, procurementActivity: d.procurementActivity || null,
+    sourcingInfo: d.sourcingInfo || null, competitorInfo: d.competitorInfo || null,
+    confidence: d.confidence || null, researchedAt: nowIso, dataFreshnessAt: nowIso, researchedBy: ctx.user.id,
+  });
+  // Optional: link the research to a source so claims stay traceable.
+  if (d.evidenceUrl) {
+    const src = await repo.insertSource({
+      provider: "manual", sourceUrl: d.evidenceUrl, title: "Account research source",
+      sourceType: "manual_entry", usageRights: null, jobId: null,
+    });
+    await repo.insertEvidence({
+      companyId: d.companyId, sourceId: src.id, claimType: "account_research",
+      claimText: "Account profile updated from this source", excerpt: null, observedAt: nowIso, confidence: null,
+    });
+  }
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "account_profile", entityId: d.companyId,
+    action: "upsert", metadata: { evidenceUrl: d.evidenceUrl || null },
+  });
+  revalidatePath(`/companies/${d.companyId}`);
+  return { error: null, saved: true };
+}
+
+const signalSchema = z.object({
+  companyId: z.string().min(1),
+  category: z.string().min(1),
+  description: z.string().min(1).max(2000),
+  sourceUrl: z.string().url().max(500),
+  publishedAt: z.string().default(""),
+  confidence: z.enum(["low", "medium", "high"]).or(z.literal("")).default(""),
+  commercialRelevance: z.string().max(1000).default(""),
+  recommendedAction: z.string().max(1000).default(""),
+  expiresAt: z.string().default(""),
+});
+
+export async function createSignalAction(_prev: { error: string | null; created: boolean }, formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) return { ...deny, created: false };
+  const parsed = signalSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input", created: false };
+  const d = parsed.data;
+  const { SIGNAL_CATEGORIES } = await import("@/server/db/types");
+  if (!(SIGNAL_CATEGORIES as readonly string[]).includes(d.category)) {
+    return { error: "Unknown signal category.", created: false };
+  }
+  const repo = getRepository();
+  const bc = await repo.getBrandCompany(ctx.brand.id, d.companyId);
+  if (!bc) return { error: "Company not found in this brand workspace.", created: false };
+  const src = await repo.insertSource({
+    provider: "manual", sourceUrl: d.sourceUrl, title: d.description.slice(0, 160),
+    sourceType: "manual_entry", usageRights: null, jobId: null,
+  });
+  const { signal, created } = await repo.createSignal({
+    brandId: ctx.brand.id, companyId: d.companyId, icpSegmentId: null,
+    category: d.category as never, description: d.description, sourceId: src.id,
+    publishedAt: d.publishedAt ? new Date(d.publishedAt).toISOString() : null,
+    confidence: d.confidence || null, commercialRelevance: d.commercialRelevance || null,
+    recommendedAction: d.recommendedAction || null,
+    expiresAt: d.expiresAt ? new Date(d.expiresAt).toISOString() : null,
+  });
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "signal", entityId: signal.id,
+    action: created ? "create" : "create_duplicate_ignored", metadata: { category: d.category },
+  });
+  revalidatePath("/signals");
+  revalidatePath(`/companies/${d.companyId}`);
+  return { error: created ? null : "An identical signal (same company, source, category) already exists.", created };
+}
+
+export async function setSignalStatusAction(formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) throw new Error(deny.error);
+  const signalId = String(formData.get("signalId") ?? "");
+  const status = String(formData.get("status") ?? "");
+  if (!["active", "expired", "dismissed"].includes(status)) throw new Error("Invalid status");
+  const repo = getRepository();
+  await repo.updateSignalStatus(ctx.brand.id, signalId, status as never);
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "signal", entityId: signalId,
+    action: `status:${status}`, metadata: {},
+  });
+  revalidatePath("/signals");
+}
+
+const contactSchema = z.object({
+  companyId: z.string().min(1),
+  fullName: z.string().min(1).max(200),
+  role: z.string().max(200).default(""),
+  department: z.string().max(200).default(""),
+  profileUrl: z.string().max(500).default(""),
+  email: z.string().max(300).default(""),
+  sourceUrl: z.string().url().max(500),
+  influence: z.string().max(200).default(""),
+  confidence: z.enum(["low", "medium", "high"]).or(z.literal("")).default(""),
+});
+
+export async function createContactAction(_prev: { error: string | null }, formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) return deny;
+  const parsed = contactSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
+  const d = parsed.data;
+  const repo = getRepository();
+  const bc = await repo.getBrandCompany(ctx.brand.id, d.companyId);
+  if (!bc) return { error: "Company not found in this brand workspace." };
+  const src = await repo.insertSource({
+    provider: "manual", sourceUrl: d.sourceUrl, title: `Contact source: ${d.fullName}`,
+    sourceType: "manual_entry", usageRights: null, jobId: null,
+  });
+  try {
+    await repo.createContact({
+      brandId: ctx.brand.id, companyId: d.companyId, fullName: d.fullName,
+      role: d.role || null, department: d.department || null, profileUrl: d.profileUrl || null,
+      email: d.email || null, emailStatus: d.email ? "found" : "unknown",
+      emailSourceId: d.email ? src.id : null, verificationProvider: null, verifiedAt: null,
+      influence: d.influence || null, confidence: d.confidence || null,
+      sourceId: src.id, reviewStatus: "pending", // never auto-approved
+    });
+  } catch (err) {
+    return { error: friendlyDuplicateError(err) ?? "Could not create contact." };
+  }
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "contact", entityId: null,
+    action: "create", metadata: { fullName: d.fullName, companyId: d.companyId },
+  });
+  revalidatePath("/contacts");
+  revalidatePath(`/companies/${d.companyId}`);
+  return { error: null };
+}
+
+export async function setContactReviewAction(formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) throw new Error(deny.error);
+  const status = String(formData.get("status") ?? "");
+  if (!["approved", "rejected", "pending"].includes(status)) throw new Error("Invalid review status");
+  const ids = formData.getAll("contactIds").map(String).filter(Boolean);
+  if (ids.length === 0) return;
+  const repo = getRepository();
+  await repo.setContactReviewStatus(ctx.brand.id, ids, status as never, ctx.user.id);
+  revalidatePath("/contacts");
+}

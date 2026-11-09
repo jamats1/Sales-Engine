@@ -24,7 +24,7 @@ Legend: ✅ done · 🟡 partial · ❌ missing · ⛔ explicitly out of scope f
 | 9. Proposal & commercial enablement | Spec/doc retrieval, supplier comparison, checklists, proposal assistance; human approval for prices/margins/terms | Nothing. Out of scope until Stage 8 exists. | ❌ |
 | 10. Retention & expansion | Purchase history, repeat-purchase opportunities, CLV/gross profit, re-engagement | Nothing. Depends on Stage 7/8 data. | ❌ |
 | 15. Analytics | Per-brand dashboards: market / contact / engagement / commercial intelligence; full journey company→customer | Current dashboard: company counts, status distribution, discovery job results, provider usage. No contact/engagement/commercial metrics (no data sources yet). | 🟡 |
-| 16. Technical architecture | Next.js/TS/Supabase + RLS, provider abstraction for AI + discovery, structured AI outputs with provenance + human review, background jobs, secret hygiene | Stack as required. Discovery-provider abstraction exists (csv, wikidata, google-cse). **No AI adapter yet** (qualification is deterministic, not LLM). Job runner exists. Secrets server-side only. | 🟡 |
+| 16. Technical architecture | Next.js/TS/Supabase + RLS, provider abstraction for AI + discovery, structured AI outputs with provenance + human review, background jobs, secret hygiene | Stack as required. Discovery-provider abstraction exists (csv, wikidata, google-cse). **AI adapter exists** (`server/ai/`: registry + OpenAI-compatible provider for Kimi/DeepSeek, default `AI_PROVIDER=none`, excerpt-bound claim extraction) — but it is not yet used for qualification, contacts, or segments. Job runner exists. Secrets server-side only. | 🟡 |
 | 17. Compliance & deliverability | Suppression lists, unsubscribe, bounce processing, consent tracking, retention, rate limits, sender config | Not started. No email sending exists (explicitly deferred). | ❌ (blocked on Phase H) |
 
 ### Summary
@@ -57,13 +57,15 @@ Stages 3/4 feed them. fit-1.1.0 becomes the implementation of the first
 two dimensions; existing scores are preserved and re-mapped, not
 discarded.
 
-**AD-3. AI adapter before AI features.** Introduce `server/ai/` provider
-interface (Kimi, DeepSeek, OpenAI-compatible) with per-brand model
-config, structured JSON outputs validated by zod, token/cost logging to
-`provider_usage`, and a hard rule: AI output may **propose** (drafts,
-research summaries, qualification hypotheses) but every persisted fact
-requires a source row. No AI call happens without a configured key; the
-system runs deterministically without one (as today).
+**AD-3. Extend the existing AI adapter — do not duplicate it.** `server/ai/`
+already provides the provider interface (`AiProvider`), a registry
+(`AI_PROVIDER=none|kimi|deepseek`, OpenAI-compatible client) and
+excerpt-bound claim extraction. Phase C added nothing here on purpose: the
+system runs fully deterministically with `AI_PROVIDER=none`. Later phases
+extend this same adapter (structured JSON outputs validated by zod,
+token/cost logging to `provider_usage`); no second AI system will be built.
+Rule unchanged: AI output may **propose**, but every persisted fact requires
+a source row.
 
 **AD-4. Signals as first-class, expiring records.** `signals` table with
 category enum (the brief's 12), dates, confidence, relevance, next

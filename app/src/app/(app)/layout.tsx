@@ -4,11 +4,15 @@ import { logoutAction, switchBrandAction } from "@/server/actions";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Building2, Radar, Globe2, ClipboardCheck, Settings, LogOut,
+  Target, Activity, Users,
 } from "lucide-react";
 
 const NAV = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/companies", label: "Companies", icon: Building2 },
+  { href: "/segments", label: "ICP Segments", icon: Target },
+  { href: "/signals", label: "Signals", icon: Activity },
+  { href: "/contacts", label: "Contacts", icon: Users },
   { href: "/discovery", label: "Discovery Jobs", icon: Radar },
   { href: "/sources", label: "Sources", icon: Globe2 },
   { href: "/review", label: "Review Queue", icon: ClipboardCheck },

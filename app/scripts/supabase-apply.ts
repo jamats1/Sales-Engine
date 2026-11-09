@@ -28,6 +28,7 @@ async function main() {
   const root = path.resolve(__dirname, "../.."); // workspace root
   const files = [
     path.join(root, "supabase/migrations/0001_init.sql"),
+    path.join(root, "supabase/migrations/0002_commercial_intelligence.sql"),
     path.join(root, "supabase/seed.sql"),
   ];
   for (const f of files) {

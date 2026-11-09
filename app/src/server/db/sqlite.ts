@@ -3,11 +3,15 @@ import { mkdirSync } from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { SQLITE_SCHEMA } from "./schema-sqlite";
+import { applySqliteMigrations } from "./migrations-sqlite";
+import { normalizePersonName } from "@/server/normalize/name";
 import type {
-  AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, Company, CompanyDetail,
-  CompanyListItem, CompanyListQuery, CompanyStatus, DashboardStats, DiscoveryFilters,
-  DiscoveryJob, Evidence, EvidenceWithSource, JobOutcome, JobResult, NewCompany,
-  Repository, ScoringConfig, Source, TargetConfig,
+  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, Company,
+  CompanyDetail, CompanyListItem, CompanyListQuery, CompanyStatus, Contact, ContactListItem,
+  ContactPatch, ContactReviewStatus, DashboardStats, DiscoveryFilters, DiscoveryJob, DocumentedProject,
+  Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCompany,
+  NewContact, NewIcpSegment, NewQualificationScore, NewSignal, QualificationScore, Repository,
+  ScoringConfig, ScoringWeights, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -82,6 +86,12 @@ export class SqliteRepository implements Repository {
     }
     this.db = new DatabaseSync(dbPath);
     this.db.exec(SQLITE_SCHEMA);
+    // Versioned additive migrations for existing databases (see migrations-sqlite.ts).
+    applySqliteMigrations(
+      (sql) => this.db.exec(sql),
+      (version) => !!this.db.prepare("SELECT version FROM schema_migrations WHERE version = ?").get(version),
+      (version) => { this.db.prepare("INSERT INTO schema_migrations (version) VALUES (?)").run(version); },
+    );
   }
 
   private q(sql: string) {
@@ -462,6 +472,278 @@ export class SqliteRepository implements Repository {
     ).run(provider, day, calls);
   }
 
+  // ── ICP segments (Phase C) ─────────────────────────────────
+  async listIcpSegments(brandId: string, opts?: { includeInactive?: boolean }): Promise<IcpSegment[]> {
+    const sql = opts?.includeInactive
+      ? "SELECT * FROM icp_segments WHERE brand_id = ? ORDER BY name"
+      : "SELECT * FROM icp_segments WHERE brand_id = ? AND is_active = 1 ORDER BY name";
+    return (this.q(sql).all(brandId) as any[]).map(segmentFromRow);
+  }
+
+  async getIcpSegment(brandId: string, segmentId: string): Promise<IcpSegment | null> {
+    const r = this.q("SELECT * FROM icp_segments WHERE brand_id = ? AND id = ?").get(brandId, segmentId) as any;
+    return r ? segmentFromRow(r) : null;
+  }
+
+  async createIcpSegment(seg: NewIcpSegment): Promise<IcpSegment> {
+    const id = uuid();
+    // Unique (brand_id, name) violation propagates — callers surface it as a validation error.
+    this.q(
+      `INSERT INTO icp_segments (id, brand_id, name, description, is_active, countries, industries,
+        sub_industries, company_types, company_sizes, buyer_profiles, product_categories,
+        exclusion_criteria, scoring_weights, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, seg.brandId, seg.name, seg.description, seg.isActive ? 1 : 0,
+      JSON.stringify(seg.countries), JSON.stringify(seg.industries), JSON.stringify(seg.subIndustries),
+      JSON.stringify(seg.companyTypes), JSON.stringify(seg.companySizes), JSON.stringify(seg.buyerProfiles),
+      JSON.stringify(seg.productCategories), JSON.stringify(seg.exclusionCriteria),
+      seg.scoringWeights ? JSON.stringify(seg.scoringWeights) : null, seg.createdBy);
+    return (await this.getIcpSegment(seg.brandId, id))!;
+  }
+
+  async updateIcpSegment(brandId: string, segmentId: string, patch: Partial<Omit<NewIcpSegment, "brandId" | "createdBy">>): Promise<IcpSegment | null> {
+    const jsonCols = new Set(["countries", "industries", "subIndustries", "companyTypes", "companySizes", "buyerProfiles", "productCategories", "exclusionCriteria", "scoringWeights"]);
+    const map: Record<string, string> = {
+      name: "name", description: "description", isActive: "is_active", countries: "countries",
+      industries: "industries", subIndustries: "sub_industries", companyTypes: "company_types",
+      companySizes: "company_sizes", buyerProfiles: "buyer_profiles", productCategories: "product_categories",
+      exclusionCriteria: "exclusion_criteria", scoringWeights: "scoring_weights",
+    };
+    const fields: string[] = [];
+    const vals: unknown[] = [];
+    for (const [k, col] of Object.entries(map)) {
+      if (!(k in patch)) continue;
+      fields.push(`${col} = ?`);
+      const v = (patch as any)[k];
+      vals.push(jsonCols.has(k) ? (v == null ? null : JSON.stringify(v)) : k === "isActive" ? (v ? 1 : 0) : v);
+    }
+    if (fields.length === 0) return this.getIcpSegment(brandId, segmentId);
+    fields.push("updated_at = ?");
+    vals.push(now(), brandId, segmentId);
+    this.q(`UPDATE icp_segments SET ${fields.join(", ")} WHERE brand_id = ? AND id = ?`).run(...(vals as any[]));
+    return this.getIcpSegment(brandId, segmentId);
+  }
+
+  async setIcpSegmentActive(brandId: string, segmentId: string, active: boolean) {
+    this.q("UPDATE icp_segments SET is_active = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
+      .run(active ? 1 : 0, now(), brandId, segmentId);
+  }
+
+  // ── account profiles (Phase C) ─────────────────────────────
+  async getAccountProfile(brandId: string, companyId: string): Promise<AccountProfile | null> {
+    const r = this.q("SELECT * FROM account_profiles WHERE brand_id = ? AND company_id = ?").get(brandId, companyId) as any;
+    return r ? accountProfileFromRow(r) : null;
+  }
+
+  async upsertAccountProfile(p: NewAccountProfile): Promise<AccountProfile> {
+    this.q(
+      `INSERT INTO account_profiles (brand_id, company_id, business_model, purchasing_relevance,
+        documented_projects, expansion_activity, procurement_activity, sourcing_info, competitor_info,
+        confidence, researched_at, data_freshness_at, researched_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(brand_id, company_id) DO UPDATE SET
+        business_model=excluded.business_model, purchasing_relevance=excluded.purchasing_relevance,
+        documented_projects=excluded.documented_projects, expansion_activity=excluded.expansion_activity,
+        procurement_activity=excluded.procurement_activity, sourcing_info=excluded.sourcing_info,
+        competitor_info=excluded.competitor_info, confidence=excluded.confidence,
+        researched_at=excluded.researched_at, data_freshness_at=excluded.data_freshness_at,
+        researched_by=excluded.researched_by, updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now')`,
+    ).run(p.brandId, p.companyId, p.businessModel, p.purchasingRelevance,
+      JSON.stringify(p.documentedProjects ?? []), p.expansionActivity, p.procurementActivity,
+      p.sourcingInfo, p.competitorInfo, p.confidence, p.researchedAt, p.dataFreshnessAt, p.researchedBy);
+    return (await this.getAccountProfile(p.brandId, p.companyId))!;
+  }
+
+  async listAccountProfiles(brandId: string, opts?: { limit?: number; offset?: number }) {
+    const limit = Math.min(opts?.limit ?? 100, 1000);
+    const offset = opts?.offset ?? 0;
+    const total = (this.q("SELECT COUNT(*) AS n FROM account_profiles WHERE brand_id = ?").get(brandId) as any).n as number;
+    const rows = this.q(
+      `SELECT ap.*, c.display_name AS company_name FROM account_profiles ap
+       JOIN companies c ON c.id = ap.company_id
+       WHERE ap.brand_id = ? ORDER BY ap.updated_at DESC LIMIT ? OFFSET ?`,
+    ).all(brandId, limit, offset) as any[];
+    return {
+      total,
+      items: rows.map((r) => ({ ...accountProfileFromRow(r), companyName: r.company_name ?? null })),
+    };
+  }
+
+  // ── signals (Phase C) ──────────────────────────────────────
+  async createSignal(s: NewSignal): Promise<{ signal: Signal; created: boolean }> {
+    const id = uuid();
+    const res = this.q(
+      `INSERT INTO signals (id, brand_id, company_id, icp_segment_id, category, description, source_id,
+        published_at, detected_at, confidence, commercial_relevance, recommended_action, expires_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(brand_id, company_id, source_id, category) DO NOTHING`,
+    ).run(id, s.brandId, s.companyId, s.icpSegmentId, s.category, s.description, s.sourceId,
+      s.publishedAt, s.detectedAt ?? now(), s.confidence, s.commercialRelevance, s.recommendedAction, s.expiresAt);
+    if (Number(res.changes) > 0) {
+      return { signal: (await this.getSignalById(s.brandId, id))!, created: true };
+    }
+    const existing = this.q(
+      "SELECT * FROM signals WHERE brand_id = ? AND company_id = ? AND source_id = ? AND category = ?",
+    ).get(s.brandId, s.companyId, s.sourceId, s.category) as any;
+    return { signal: signalFromRow(existing), created: false };
+  }
+
+  private async getSignalById(brandId: string, id: string): Promise<Signal | null> {
+    const r = this.q("SELECT * FROM signals WHERE brand_id = ? AND id = ?").get(brandId, id) as any;
+    return r ? signalFromRow(r) : null;
+  }
+
+  async updateSignalStatus(brandId: string, signalId: string, status: SignalStatus) {
+    this.q("UPDATE signals SET status = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
+      .run(status, now(), brandId, signalId);
+  }
+
+  async listSignals(brandId: string, opts?: { status?: SignalStatus; companyId?: string; limit?: number; offset?: number }) {
+    const where = ["sg.brand_id = ?"];
+    const vals: unknown[] = [brandId];
+    if (opts?.status) { where.push("sg.status = ?"); vals.push(opts.status); }
+    if (opts?.companyId) { where.push("sg.company_id = ?"); vals.push(opts.companyId); }
+    const limit = Math.min(opts?.limit ?? 100, 1000);
+    const offset = opts?.offset ?? 0;
+    const total = (this.q(`SELECT COUNT(*) AS n FROM signals sg WHERE ${where.join(" AND ")}`).get(...(vals as any[])) as any).n as number;
+    const rows = this.q(
+      `SELECT sg.*, c.display_name AS company_name, s.source_url AS source_url
+       FROM signals sg
+       JOIN companies c ON c.id = sg.company_id
+       LEFT JOIN sources s ON s.id = sg.source_id
+       WHERE ${where.join(" AND ")}
+       ORDER BY sg.detected_at DESC LIMIT ? OFFSET ?`,
+    ).all(...(vals as any[]), limit, offset) as any[];
+    return {
+      total,
+      items: rows.map((r) => ({ ...signalFromRow(r), companyName: r.company_name ?? null, sourceUrl: r.source_url ?? null })),
+    };
+  }
+
+  async expireStaleSignals(at?: string): Promise<number> {
+    const res = this.q(
+      "UPDATE signals SET status = 'expired', updated_at = ? WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?",
+    ).run(now(), at ?? now());
+    return Number(res.changes);
+  }
+
+  // ── contacts (Phase C) ─────────────────────────────────────
+  async createContact(c: NewContact): Promise<Contact> {
+    if (c.emailStatus === "verified" && (!c.verificationProvider || !c.verifiedAt)) {
+      throw new Error("email_status 'verified' requires verificationProvider and verifiedAt (genuine verifier response)");
+    }
+    const id = uuid();
+    const fullName = normalizePersonName(c.fullName); // dedupe-safe canonical form
+    // Unique (brand_id, company_id, normalized_name) violation propagates to the caller.
+    this.q(
+      `INSERT INTO contacts (id, brand_id, company_id, full_name, role, department, profile_url, email,
+        email_status, email_source_id, verification_provider, verified_at, influence, confidence,
+        source_id, review_status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, c.brandId, c.companyId, fullName, c.role, c.department, c.profileUrl, c.email,
+      c.emailStatus, c.emailSourceId, c.verificationProvider, c.verifiedAt, c.influence, c.confidence,
+      c.sourceId, c.reviewStatus ?? "pending");
+    return (await this.getContactById(c.brandId, id))!;
+  }
+
+  private async getContactById(brandId: string, id: string): Promise<Contact | null> {
+    const r = this.q("SELECT * FROM contacts WHERE brand_id = ? AND id = ?").get(brandId, id) as any;
+    return r ? contactFromRow(r) : null;
+  }
+
+  async updateContact(brandId: string, contactId: string, patch: ContactPatch): Promise<Contact | null> {
+    if (patch.emailStatus === "verified") {
+      const existing = await this.getContactById(brandId, contactId);
+      const provider = patch.verificationProvider ?? existing?.verificationProvider;
+      const verifiedAt = patch.verifiedAt ?? existing?.verifiedAt;
+      if (!provider || !verifiedAt) {
+        throw new Error("email_status 'verified' requires verificationProvider and verifiedAt (genuine verifier response)");
+      }
+    }
+    const map: Record<string, string> = {
+      fullName: "full_name", role: "role", department: "department", profileUrl: "profile_url",
+      email: "email", emailStatus: "email_status", emailSourceId: "email_source_id",
+      verificationProvider: "verification_provider", verifiedAt: "verified_at",
+      influence: "influence", confidence: "confidence",
+    };
+    const fields: string[] = [];
+    const vals: unknown[] = [];
+    for (const [k, col] of Object.entries(map)) {
+      if (!(k in patch)) continue;
+      fields.push(`${col} = ?`);
+      const v = (patch as any)[k];
+      vals.push(k === "fullName" && typeof v === "string" ? normalizePersonName(v) : v);
+    }
+    if (fields.length === 0) return this.getContactById(brandId, contactId);
+    fields.push("updated_at = ?");
+    vals.push(now(), brandId, contactId);
+    this.q(`UPDATE contacts SET ${fields.join(", ")} WHERE brand_id = ? AND id = ?`).run(...(vals as any[]));
+    return this.getContactById(brandId, contactId);
+  }
+
+  async listContacts(brandId: string, opts?: { companyId?: string; reviewStatus?: ContactReviewStatus; limit?: number; offset?: number }) {
+    const where = ["ct.brand_id = ?"];
+    const vals: unknown[] = [brandId];
+    if (opts?.companyId) { where.push("ct.company_id = ?"); vals.push(opts.companyId); }
+    if (opts?.reviewStatus) { where.push("ct.review_status = ?"); vals.push(opts.reviewStatus); }
+    const limit = Math.min(opts?.limit ?? 100, 1000);
+    const offset = opts?.offset ?? 0;
+    const total = (this.q(`SELECT COUNT(*) AS n FROM contacts ct WHERE ${where.join(" AND ")}`).get(...(vals as any[])) as any).n as number;
+    const rows = this.q(
+      `SELECT ct.*, c.display_name AS company_name FROM contacts ct
+       JOIN companies c ON c.id = ct.company_id
+       WHERE ${where.join(" AND ")} ORDER BY ct.created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...(vals as any[]), limit, offset) as any[];
+    return { total, items: rows.map((r) => ({ ...contactFromRow(r), companyName: r.company_name ?? null })) };
+  }
+
+  async setContactReviewStatus(brandId: string, contactIds: string[], status: ContactReviewStatus, actorId: string | null) {
+    const stmt = this.q("UPDATE contacts SET review_status = ?, updated_at = ? WHERE brand_id = ? AND id = ?");
+    let n = 0;
+    for (const id of contactIds) {
+      const res = stmt.run(status, now(), brandId, id);
+      n += Number(res.changes);
+      await this.insertAuditEvent({ actorId, brandId, entity: "contact", entityId: id, action: `review:${status}`, metadata: {} });
+    }
+    return n;
+  }
+
+  // ── qualification scores (Phase C) ─────────────────────────
+  async recordQualificationScore(qs: NewQualificationScore): Promise<QualificationScore> {
+    const id = uuid();
+    this.q(
+      `INSERT INTO qualification_scores (id, brand_id, company_id, icp_segment_id, icp_fit,
+        product_relevance, buying_intent, contact_quality, evidence_confidence, commercial_potential,
+        composite, explanations, model, scoring_version, computed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, qs.brandId, qs.companyId, qs.icpSegmentId, qs.icpFit, qs.productRelevance,
+      qs.buyingIntent, qs.contactQuality, qs.evidenceConfidence, qs.commercialPotential,
+      qs.composite, JSON.stringify(qs.explanations ?? {}), qs.model, qs.scoringVersion,
+      qs.computedAt ?? now());
+    return (await this.getQualificationScoreById(id))!;
+  }
+
+  private async getQualificationScoreById(id: string): Promise<QualificationScore | null> {
+    const r = this.q("SELECT * FROM qualification_scores WHERE id = ?").get(id) as any;
+    return r ? qualificationFromRow(r) : null;
+  }
+
+  async getLatestQualificationScore(brandId: string, companyId: string): Promise<QualificationScore | null> {
+    const r = this.q(
+      `SELECT * FROM qualification_scores WHERE brand_id = ? AND company_id = ?
+       ORDER BY computed_at DESC LIMIT 1`,
+    ).get(brandId, companyId) as any;
+    return r ? qualificationFromRow(r) : null;
+  }
+
+  async listQualificationScores(brandId: string, companyId: string, limit = 50): Promise<QualificationScore[]> {
+    const rows = this.q(
+      `SELECT * FROM qualification_scores WHERE brand_id = ? AND company_id = ?
+       ORDER BY computed_at DESC LIMIT ?`,
+    ).all(brandId, companyId, Math.min(limit, 500)) as any[];
+    return rows.map(qualificationFromRow);
+  }
+
   close() {
     this.db.close();
   }
@@ -472,5 +754,65 @@ function auditFromRow(r: any): AuditEvent {
     id: r.id, actorId: r.actor_id ?? null, actorEmail: r.actor_email ?? null,
     brandId: r.brand_id ?? null, entity: r.entity, entityId: r.entity_id ?? null,
     action: r.action, metadata: parseJson(r.metadata, {}), createdAt: r.created_at,
+  };
+}
+
+function segmentFromRow(r: any): IcpSegment {
+  return {
+    id: r.id, brandId: r.brand_id, name: r.name, description: r.description ?? null,
+    isActive: !!r.is_active,
+    countries: parseJson<string[]>(r.countries, []), industries: parseJson<string[]>(r.industries, []),
+    subIndustries: parseJson<string[]>(r.sub_industries, []), companyTypes: parseJson<string[]>(r.company_types, []),
+    companySizes: parseJson<string[]>(r.company_sizes, []), buyerProfiles: parseJson<string[]>(r.buyer_profiles, []),
+    productCategories: parseJson<string[]>(r.product_categories, []),
+    exclusionCriteria: parseJson<string[]>(r.exclusion_criteria, []),
+    scoringWeights: r.scoring_weights ? parseJson<ScoringWeights | null>(r.scoring_weights, null) : null,
+    createdBy: r.created_by ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function accountProfileFromRow(r: any): AccountProfile {
+  return {
+    brandId: r.brand_id, companyId: r.company_id,
+    businessModel: r.business_model ?? null, purchasingRelevance: r.purchasing_relevance ?? null,
+    documentedProjects: parseJson<DocumentedProject[]>(r.documented_projects, []),
+    expansionActivity: r.expansion_activity ?? null, procurementActivity: r.procurement_activity ?? null,
+    sourcingInfo: r.sourcing_info ?? null, competitorInfo: r.competitor_info ?? null,
+    confidence: r.confidence ?? null, researchedAt: r.researched_at ?? null,
+    dataFreshnessAt: r.data_freshness_at ?? null, researchedBy: r.researched_by ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function signalFromRow(r: any): Signal {
+  return {
+    id: r.id, brandId: r.brand_id, companyId: r.company_id, icpSegmentId: r.icp_segment_id ?? null,
+    category: r.category, description: r.description, sourceId: r.source_id,
+    publishedAt: r.published_at ?? null, detectedAt: r.detected_at,
+    confidence: r.confidence ?? null, commercialRelevance: r.commercial_relevance ?? null,
+    recommendedAction: r.recommended_action ?? null, status: r.status,
+    expiresAt: r.expires_at ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function contactFromRow(r: any): Contact {
+  return {
+    id: r.id, brandId: r.brand_id, companyId: r.company_id,
+    fullName: r.full_name, role: r.role ?? null, department: r.department ?? null,
+    profileUrl: r.profile_url ?? null, email: r.email ?? null, emailStatus: r.email_status,
+    emailSourceId: r.email_source_id ?? null, verificationProvider: r.verification_provider ?? null,
+    verifiedAt: r.verified_at ?? null, influence: r.influence ?? null, confidence: r.confidence ?? null,
+    sourceId: r.source_id, reviewStatus: r.review_status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function qualificationFromRow(r: any): QualificationScore {
+  return {
+    id: r.id, brandId: r.brand_id, companyId: r.company_id, icpSegmentId: r.icp_segment_id ?? null,
+    icpFit: r.icp_fit ?? null, productRelevance: r.product_relevance ?? null,
+    buyingIntent: r.buying_intent ?? null, contactQuality: r.contact_quality ?? null,
+    evidenceConfidence: r.evidence_confidence ?? null, commercialPotential: r.commercial_potential ?? null,
+    composite: r.composite ?? null, explanations: parseJson<Record<string, unknown>>(r.explanations, {}),
+    model: r.model, scoringVersion: r.scoring_version, computedAt: r.computed_at,
   };
 }
