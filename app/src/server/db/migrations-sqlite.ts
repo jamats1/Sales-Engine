@@ -695,6 +695,113 @@ INSERT OR IGNORE INTO product_categories (slug, label, brand_relevance) VALUES
   ('general-wholesale',           'General wholesale commodities',        '{"soley-b2b": ["industrial supplies","consumables","tools","ppe"],"huanda-shop": ["household products","cleaning materials","toiletries"]}');
 `,
   },
+  {
+    version: "0009_commercial_pipeline",
+    sql: `
+CREATE TABLE IF NOT EXISTS commercial_opportunities (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  buyer_company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  requirement_id TEXT REFERENCES product_requirements(id) ON DELETE SET NULL,
+  award_lot_id TEXT REFERENCES award_lots(id) ON DELETE SET NULL,
+  registration_opportunity_id TEXT REFERENCES supplier_registration_opportunities(id) ON DELETE SET NULL,
+  primary_contact_id TEXT,
+  origin TEXT NOT NULL CHECK (origin IN
+    ('contract_driven','independent_demand','vendor_registration','manual')),
+  stage TEXT NOT NULL DEFAULT 'discovered' CHECK (stage IN
+    ('discovered','researching','qualified','contact_identified','contact_approved',
+     'outreach_ready','rfq_received','sourcing','supplier_matched',
+     'quotation_submitted','negotiation','purchase_order','won','lost')),
+  demand_class TEXT NOT NULL DEFAULT 'potential' CHECK (demand_class IN
+    ('confirmed','publicly_announced','inferred','potential')),
+  estimated_value REAL,
+  currency TEXT,
+  value_basis TEXT CHECK (value_basis IN
+    ('rfq','quotation','published_price','manual_estimate')),
+  estimated_quantity REAL,
+  target_delivery_date TEXT,
+  commercial_fit REAL,
+  confidence REAL,
+  score_explanation TEXT NOT NULL DEFAULT '{}',
+  next_action TEXT,
+  owner_user_id TEXT,  -- no profiles table in SQLite (local dev store)
+  human_decision_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, requirement_id),
+  UNIQUE (id, brand_id),
+  CONSTRAINT co_primary_contact_same_brand
+    FOREIGN KEY (primary_contact_id, brand_id)
+    REFERENCES contacts (id, brand_id) ON DELETE RESTRICT,
+  CONSTRAINT co_value_needs_basis
+    CHECK (estimated_value IS NULL OR value_basis IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_co_brand_stage ON commercial_opportunities (brand_id, stage);
+CREATE INDEX IF NOT EXISTS idx_co_buyer ON commercial_opportunities (buyer_company_id);
+CREATE INDEX IF NOT EXISTS idx_co_award_lot ON commercial_opportunities (award_lot_id);
+
+CREATE TABLE IF NOT EXISTS opportunity_events (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT NOT NULL,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  actor_id TEXT,       -- no profiles table in SQLite (local dev store)
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  CONSTRAINT oe_opportunity_same_brand
+    FOREIGN KEY (opportunity_id, brand_id)
+    REFERENCES commercial_opportunities (id, brand_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_oe_opportunity ON opportunity_events (opportunity_id, created_at);
+
+CREATE TABLE IF NOT EXISTS rfqs (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT NOT NULL,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  received_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  reference TEXT,
+  specifications TEXT NOT NULL DEFAULT '{}',
+  quantities TEXT NOT NULL DEFAULT '{}',
+  target_price REAL,
+  currency TEXT,
+  response_deadline TEXT,
+  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'received' CHECK (status IN
+    ('received','in_preparation','responded','expired','withdrawn')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (id, brand_id),
+  CONSTRAINT rfq_opportunity_same_brand
+    FOREIGN KEY (opportunity_id, brand_id)
+    REFERENCES commercial_opportunities (id, brand_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_rfqs_opportunity ON rfqs (opportunity_id);
+
+CREATE TABLE IF NOT EXISTS quotations (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT NOT NULL,
+  rfq_id TEXT,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  items TEXT NOT NULL DEFAULT '{}',
+  total_amount REAL,
+  currency TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN
+    ('draft','submitted','under_negotiation','accepted','rejected','expired')),
+  submitted_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  CONSTRAINT q_opportunity_same_brand
+    FOREIGN KEY (opportunity_id, brand_id)
+    REFERENCES commercial_opportunities (id, brand_id) ON DELETE CASCADE,
+  CONSTRAINT q_rfq_same_brand
+    FOREIGN KEY (rfq_id, brand_id)
+    REFERENCES rfqs (id, brand_id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_quotations_opportunity ON quotations (opportunity_id);
+`,
+  },
 ];
 
 /**

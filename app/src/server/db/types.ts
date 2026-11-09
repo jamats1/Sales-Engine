@@ -49,6 +49,8 @@ export interface ScoringWeights {
 
 export interface ScoringConfig {
   weights: ScoringWeights;
+  /** Optional per-brand override of the commercial scoring weights (§9). */
+  commercial?: Partial<CommercialWeights>;
 }
 
 export interface SessionUser {
@@ -681,6 +683,25 @@ export interface Repository {
   listResearchTasks(opts?: { status?: ResearchTaskStatus; kind?: string; limit?: number }): Promise<ResearchTask[]>;
   updateResearchTask(id: string, patch: Partial<Pick<ResearchTask, "status" | "attempts" | "lastError" | "payload" | "companyId">>): Promise<void>;
 
+  // ── Stage 3b: commercial opportunity pipeline ─────────────────────────
+  /** One opportunity per brand per requirement (service enforces via
+   *  findOpportunityByRequirement + insert; DB unique backs it up). */
+  createOpportunity(o: NewCommercialOpportunity): Promise<CommercialOpportunity>;
+  findOpportunityByRequirement(brandId: string, requirementId: string): Promise<CommercialOpportunity | null>;
+  getOpportunity(brandId: string, id: string): Promise<CommercialOpportunity | null>;
+  listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; limit?: number; offset?: number }): Promise<{ items: CommercialOpportunity[]; total: number }>;
+  /** Service-controlled patch; stage changes go through the pipeline service
+   *  which also logs an event + humanDecisionAt. */
+  updateOpportunity(brandId: string, id: string, patch: OpportunityPatch): Promise<CommercialOpportunity | null>;
+  recordOpportunityEvent(e: { opportunityId: string; brandId: string; field: string; oldValue: string | null; newValue: string | null; actorId?: string | null }): Promise<void>;
+  listOpportunityEvents(brandId: string, opportunityId: string): Promise<OpportunityEvent[]>;
+  createRfq(r: NewRfq): Promise<Rfq>;
+  listRfqs(brandId: string, opportunityId: string): Promise<Rfq[]>;
+  updateRfqStatus(brandId: string, id: string, status: RfqStatus): Promise<void>;
+  createQuotation(q: NewQuotation): Promise<Quotation>;
+  listQuotations(brandId: string, opportunityId: string): Promise<Quotation[]>;
+  updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null): Promise<void>;
+
   close?(): void;
 }
 
@@ -1018,4 +1039,134 @@ export interface ResearchTask {
   lastError: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+
+// ── Stage 3b: commercial opportunity pipeline ───────────────────────────
+
+export type OpportunityStage =
+  | "discovered" | "researching" | "qualified" | "contact_identified"
+  | "contact_approved" | "outreach_ready" | "rfq_received" | "sourcing"
+  | "supplier_matched" | "quotation_submitted" | "negotiation"
+  | "purchase_order" | "won" | "lost";
+
+export type OpportunityOrigin =
+  | "contract_driven" | "independent_demand" | "vendor_registration" | "manual";
+
+export type ValueBasis = "rfq" | "quotation" | "published_price" | "manual_estimate";
+
+export type RfqStatus = "received" | "in_preparation" | "responded" | "expired" | "withdrawn";
+
+export type QuotationStatus =
+  | "draft" | "submitted" | "under_negotiation" | "accepted" | "rejected" | "expired";
+
+export interface CommercialOpportunity {
+  id: string;
+  brandId: string;
+  buyerCompanyId: string;
+  requirementId: string | null;
+  awardLotId: string | null;
+  registrationOpportunityId: string | null;
+  primaryContactId: string | null;
+  origin: OpportunityOrigin;
+  stage: OpportunityStage;
+  demandClass: DemandClass;
+  /** OUR potential sales value — never an award/contract value. */
+  estimatedValue: number | null;
+  currency: string | null;
+  /** Required whenever estimatedValue is set (DB CHECK enforces). */
+  valueBasis: ValueBasis | null;
+  estimatedQuantity: number | null;
+  targetDeliveryDate: string | null;
+  /** 0–100, explainable; capped by demand class (inferred ≤60, potential ≤40). */
+  commercialFit: number | null;
+  /** 0–1, evidence completeness — computed separately from fit. */
+  confidence: number | null;
+  scoreExplanation: Record<string, unknown>;
+  nextAction: string | null;
+  ownerUserId: string | null;
+  humanDecisionAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewCommercialOpportunity = Omit<CommercialOpportunity,
+  "id" | "createdAt" | "updatedAt" | "humanDecisionAt" | "commercialFit" |
+  "confidence" | "scoreExplanation"> & {
+  humanDecisionAt?: string | null;
+  commercialFit?: number | null;
+  confidence?: number | null;
+  scoreExplanation?: Record<string, unknown>;
+};
+export type OpportunityPatch = Partial<Pick<CommercialOpportunity,
+  "stage" | "demandClass" | "estimatedValue" | "currency" | "valueBasis" |
+  "estimatedQuantity" | "targetDeliveryDate" | "commercialFit" | "confidence" |
+  "scoreExplanation" | "nextAction" | "ownerUserId" | "primaryContactId" |
+  "humanDecisionAt">>;
+
+export interface OpportunityEvent {
+  id: string;
+  opportunityId: string;
+  brandId: string;
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+  actorId: string | null;
+  createdAt: string;
+}
+
+export interface Rfq {
+  id: string;
+  opportunityId: string;
+  brandId: string;
+  receivedAt: string;
+  reference: string | null;
+  specifications: Record<string, unknown>;
+  quantities: Record<string, unknown>;
+  targetPrice: number | null;
+  currency: string | null;
+  responseDeadline: string | null;
+  sourceId: string | null;
+  status: RfqStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewRfq = Omit<Rfq, "id" | "createdAt" | "updatedAt" | "status" | "receivedAt"> & {
+  status?: RfqStatus;
+  receivedAt?: string;
+};
+
+export interface Quotation {
+  id: string;
+  opportunityId: string;
+  rfqId: string | null;
+  brandId: string;
+  items: Record<string, unknown>;
+  totalAmount: number | null;
+  currency: string | null;
+  status: QuotationStatus;
+  submittedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewQuotation = Omit<Quotation, "id" | "createdAt" | "updatedAt" | "status" | "submittedAt"> & {
+  status?: QuotationStatus;
+  submittedAt?: string | null;
+};
+
+/** Commercial scoring component weights (design §9). Defaults in
+ *  src/server/pipeline/scoring.ts; brands may override via
+ *  scoringConfig.commercial (per-brand pattern). */
+export interface CommercialWeights {
+  demandEvidence: number;
+  buyerCredibility: number;
+  buyerAuthority: number;
+  productMatch: number;
+  quantityValue: number;
+  buyerAccessibility: number;
+  supplierAvailability: number;
+  regulatoryFeasibility: number;
+  shippingFeasibility: number;
+  expectedMargin: number;
+  timeSensitivity: number;
 }

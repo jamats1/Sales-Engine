@@ -24,6 +24,9 @@ import type {
   ContractAward, NewContractAward, AwardLot, NewAwardLot, CompanyRole, CompanyRoleRecord,
   ProductCategory, ProductRequirement, NewProductRequirement, DemandClass, ResearchTask,
   ResearchTaskStatus, BuyerAuthorityClass, ConfidenceLevel,
+  CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
+  OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
+  Quotation, NewQuotation, QuotationStatus,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1556,6 +1559,153 @@ export class SqliteRepository implements Repository {
       patch.companyId !== undefined ? patch.companyId : existing.company_id, now(), id);
   }
 
+  // ── Stage 3b: commercial opportunity pipeline ──────────────────────────
+
+  async createOpportunity(o: NewCommercialOpportunity) {
+    const id = uuid();
+    this.q(
+      `INSERT INTO commercial_opportunities (id, brand_id, buyer_company_id,
+        requirement_id, award_lot_id, registration_opportunity_id,
+        primary_contact_id, origin, stage, demand_class, estimated_value,
+        currency, value_basis, estimated_quantity, target_delivery_date,
+        commercial_fit, confidence, score_explanation, next_action,
+        owner_user_id, human_decision_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, o.brandId, o.buyerCompanyId, o.requirementId, o.awardLotId,
+      o.registrationOpportunityId, o.primaryContactId, o.origin, o.stage,
+      o.demandClass, o.estimatedValue, o.currency, o.valueBasis,
+      o.estimatedQuantity, o.targetDeliveryDate, o.commercialFit ?? null,
+      o.confidence ?? null, JSON.stringify(o.scoreExplanation ?? {}),
+      o.nextAction, o.ownerUserId, o.humanDecisionAt ?? null);
+    return opportunityFromRow(this.q("SELECT * FROM commercial_opportunities WHERE id = ?").get(id));
+  }
+
+  async findOpportunityByRequirement(brandId: string, requirementId: string) {
+    const row = this.q(
+      "SELECT * FROM commercial_opportunities WHERE brand_id = ? AND requirement_id = ?",
+    ).get(brandId, requirementId) as any;
+    return row ? opportunityFromRow(row) : null;
+  }
+
+  async getOpportunity(brandId: string, id: string) {
+    const row = this.q(
+      "SELECT * FROM commercial_opportunities WHERE brand_id = ? AND id = ?",
+    ).get(brandId, id) as any;
+    return row ? opportunityFromRow(row) : null;
+  }
+
+  async listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; limit?: number; offset?: number }) {
+    const where = ["brand_id = ?"];
+    const params: (string | number)[] = [brandId];
+    if (opts?.stage) { where.push("stage = ?"); params.push(opts.stage); }
+    if (opts?.origin) { where.push("origin = ?"); params.push(opts.origin); }
+    const whereSql = `WHERE ${where.join(" AND ")}`;
+    const total = (this.q(
+      `SELECT COUNT(*) AS c FROM commercial_opportunities ${whereSql}`,
+    ).get(...params) as any).c as number;
+    const rows = this.q(
+      `SELECT * FROM commercial_opportunities ${whereSql}
+       ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...params, opts?.limit ?? 100, opts?.offset ?? 0) as any[];
+    return { items: rows.map(opportunityFromRow), total };
+  }
+
+  async updateOpportunity(brandId: string, id: string, patch: OpportunityPatch) {
+    const existing = this.q(
+      "SELECT * FROM commercial_opportunities WHERE brand_id = ? AND id = ?",
+    ).get(brandId, id) as any;
+    if (!existing) return null;
+    const value = <K extends keyof OpportunityPatch>(k: K, col: string) =>
+      patch[k] !== undefined ? patch[k] : existing[col];
+    this.q(
+      `UPDATE commercial_opportunities SET stage = ?, demand_class = ?,
+        estimated_value = ?, currency = ?, value_basis = ?,
+        estimated_quantity = ?, target_delivery_date = ?, commercial_fit = ?,
+        confidence = ?, score_explanation = ?, next_action = ?,
+        owner_user_id = ?, primary_contact_id = ?, human_decision_at = ?,
+        updated_at = ?
+      WHERE brand_id = ? AND id = ?`,
+    ).run(
+      value("stage", "stage"), value("demandClass", "demand_class"),
+      value("estimatedValue", "estimated_value"), value("currency", "currency"),
+      value("valueBasis", "value_basis"), value("estimatedQuantity", "estimated_quantity"),
+      value("targetDeliveryDate", "target_delivery_date"),
+      value("commercialFit", "commercial_fit"), value("confidence", "confidence"),
+      patch.scoreExplanation !== undefined ? JSON.stringify(patch.scoreExplanation) : existing.score_explanation,
+      value("nextAction", "next_action"), value("ownerUserId", "owner_user_id"),
+      value("primaryContactId", "primary_contact_id"),
+      value("humanDecisionAt", "human_decision_at"),
+      now(), brandId, id);
+    return opportunityFromRow(this.q(
+      "SELECT * FROM commercial_opportunities WHERE brand_id = ? AND id = ?",
+    ).get(brandId, id));
+  }
+
+  async recordOpportunityEvent(e: { opportunityId: string; brandId: string; field: string; oldValue: string | null; newValue: string | null; actorId?: string | null }) {
+    this.q(
+      `INSERT INTO opportunity_events (id, opportunity_id, brand_id, field, old_value, new_value, actor_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(uuid(), e.opportunityId, e.brandId, e.field, e.oldValue, e.newValue, e.actorId ?? null);
+  }
+
+  async listOpportunityEvents(brandId: string, opportunityId: string) {
+    const rows = this.q(
+      `SELECT * FROM opportunity_events WHERE brand_id = ? AND opportunity_id = ?
+       ORDER BY created_at ASC`,
+    ).all(brandId, opportunityId) as any[];
+    return rows.map(eventFromRow);
+  }
+
+  async createRfq(r: NewRfq) {
+    const id = uuid();
+    this.q(
+      `INSERT INTO rfqs (id, opportunity_id, brand_id, received_at, reference,
+        specifications, quantities, target_price, currency, response_deadline,
+        source_id, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, r.opportunityId, r.brandId, r.receivedAt ?? now(), r.reference,
+      JSON.stringify(r.specifications ?? {}), JSON.stringify(r.quantities ?? {}),
+      r.targetPrice, r.currency, r.responseDeadline, r.sourceId, r.status ?? "received");
+    return rfqFromRow(this.q("SELECT * FROM rfqs WHERE id = ?").get(id));
+  }
+
+  async listRfqs(brandId: string, opportunityId: string) {
+    const rows = this.q(
+      "SELECT * FROM rfqs WHERE brand_id = ? AND opportunity_id = ? ORDER BY received_at DESC",
+    ).all(brandId, opportunityId) as any[];
+    return rows.map(rfqFromRow);
+  }
+
+  async updateRfqStatus(brandId: string, id: string, status: RfqStatus) {
+    this.q("UPDATE rfqs SET status = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
+      .run(status, now(), brandId, id);
+  }
+
+  async createQuotation(qt: NewQuotation) {
+    const id = uuid();
+    this.q(
+      `INSERT INTO quotations (id, opportunity_id, rfq_id, brand_id, items,
+        total_amount, currency, status, submitted_at, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, qt.opportunityId, qt.rfqId, qt.brandId, JSON.stringify(qt.items ?? {}),
+      qt.totalAmount, qt.currency, qt.status ?? "draft", qt.submittedAt ?? null, qt.notes);
+    return quotationFromRow(this.q("SELECT * FROM quotations WHERE id = ?").get(id));
+  }
+
+  async listQuotations(brandId: string, opportunityId: string) {
+    const rows = this.q(
+      "SELECT * FROM quotations WHERE brand_id = ? AND opportunity_id = ? ORDER BY created_at DESC",
+    ).all(brandId, opportunityId) as any[];
+    return rows.map(quotationFromRow);
+  }
+
+  async updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null) {
+    const existing = this.q("SELECT * FROM quotations WHERE brand_id = ? AND id = ?").get(brandId, id) as any;
+    if (!existing) return;
+    this.q("UPDATE quotations SET status = ?, submitted_at = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
+      .run(status, submittedAt !== undefined ? submittedAt : existing.submitted_at, now(), brandId, id);
+  }
+
   close() {
     this.db.close();
   }
@@ -1843,6 +1993,55 @@ function taskFromRow(r: any): ResearchTask {
     id: r.id, kind: r.kind, companyId: r.company_id ?? null, awardLotId: r.award_lot_id ?? null,
     status: r.status, payload: parseJson<Record<string, unknown>>(r.payload, {}),
     attempts: r.attempts, lastError: r.last_error ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function opportunityFromRow(r: any): CommercialOpportunity {
+  return {
+    id: r.id, brandId: r.brand_id, buyerCompanyId: r.buyer_company_id,
+    requirementId: r.requirement_id ?? null, awardLotId: r.award_lot_id ?? null,
+    registrationOpportunityId: r.registration_opportunity_id ?? null,
+    primaryContactId: r.primary_contact_id ?? null,
+    origin: r.origin, stage: r.stage, demandClass: r.demand_class,
+    estimatedValue: r.estimated_value ?? null, currency: r.currency ?? null,
+    valueBasis: r.value_basis ?? null, estimatedQuantity: r.estimated_quantity ?? null,
+    targetDeliveryDate: r.target_delivery_date ?? null,
+    commercialFit: r.commercial_fit ?? null, confidence: r.confidence ?? null,
+    scoreExplanation: parseJson<Record<string, unknown>>(r.score_explanation, {}),
+    nextAction: r.next_action ?? null, ownerUserId: r.owner_user_id ?? null,
+    humanDecisionAt: r.human_decision_at ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function eventFromRow(r: any): OpportunityEvent {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, brandId: r.brand_id,
+    field: r.field, oldValue: r.old_value ?? null, newValue: r.new_value ?? null,
+    actorId: r.actor_id ?? null, createdAt: r.created_at,
+  };
+}
+
+function rfqFromRow(r: any): Rfq {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, brandId: r.brand_id,
+    receivedAt: r.received_at, reference: r.reference ?? null,
+    specifications: parseJson<Record<string, unknown>>(r.specifications, {}),
+    quantities: parseJson<Record<string, unknown>>(r.quantities, {}),
+    targetPrice: r.target_price ?? null, currency: r.currency ?? null,
+    responseDeadline: r.response_deadline ?? null, sourceId: r.source_id ?? null,
+    status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function quotationFromRow(r: any): Quotation {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, rfqId: r.rfq_id ?? null,
+    brandId: r.brand_id,
+    items: parseJson<Record<string, unknown>>(r.items, {}),
+    totalAmount: r.total_amount ?? null, currency: r.currency ?? null,
+    status: r.status, submittedAt: r.submitted_at ?? null, notes: r.notes ?? null,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
