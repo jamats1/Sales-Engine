@@ -365,13 +365,16 @@ export interface Contact {
   phone: string | null;
   /** Which provider surfaced this contact (provenance). */
   discoveredBy: string | null;
+  /** Attribution/quality markers (migration 0004): 'group_domain_uncertain' | 'third_party_domain_reassigned' | … */
+  flags: string[];
   createdAt: string;
   updatedAt: string;
 }
 
-export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt" | "phone" | "discoveredBy"> & {
+export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt" | "phone" | "discoveredBy" | "flags"> & {
   phone?: string | null;
   discoveredBy?: string | null;
+  flags?: string[];
 };
 export type ContactPatch = Partial<
   Pick<Contact, "fullName" | "role" | "department" | "profileUrl" | "email" | "emailStatus" |

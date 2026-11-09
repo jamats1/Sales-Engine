@@ -105,6 +105,7 @@ function contactFromRow(r: any): Contact {
     verifiedAt: r.verified_at ?? null, influence: r.influence ?? null, confidence: r.confidence ?? null,
     sourceId: r.source_id, reviewStatus: r.review_status,
     phone: r.phone ?? null, discoveredBy: r.discovered_by ?? null,
+    flags: (r.flags as string[] | null) ?? [],
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
@@ -194,9 +195,13 @@ export class SupabaseRepository implements Repository {
   }
 
   async getBrand(idOrSlug: string): Promise<Brand | null> {
-    const r = this.must(
-      await this.sb.from("brands").select("*").or(`id.eq.${idOrSlug},slug.eq.${idOrSlug}`).maybeSingle(),
-    );
+    // PostgREST validates the id.eq literal as UUID, so a slug like
+    // "soley-b2b" in the OR clause would 400. Only compare id when the
+    // value is actually a UUID.
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(idOrSlug);
+    let q = this.sb.from("brands").select("*");
+    q = isUuid ? q.or(`id.eq.${idOrSlug},slug.eq.${idOrSlug}`) : q.eq("slug", idOrSlug);
+    const r = this.must(await q.maybeSingle());
     return r ? brandFromRow(r) : null;
   }
 
@@ -674,6 +679,7 @@ export class SupabaseRepository implements Repository {
       verification_provider: c.verificationProvider, verified_at: c.verifiedAt,
       influence: c.influence, confidence: c.confidence, source_id: c.sourceId,
       review_status: c.reviewStatus, phone: c.phone ?? null, discovered_by: c.discoveredBy ?? null,
+      flags: c.flags ?? [],
     }).select("*").single());
     return contactFromRow(r);
   }
@@ -715,7 +721,7 @@ export class SupabaseRepository implements Repository {
 
   async listContacts(brandId: string, opts?: { companyId?: string; reviewStatus?: ContactReviewStatus; limit?: number; offset?: number }) {
     let q = this.sb.from("contacts")
-      .select("*, companies(display_name)", { count: "exact" })
+      .select("*", { count: "exact" })
       .eq("brand_id", brandId)
       .order("created_at", { ascending: false });
     if (opts?.companyId) q = q.eq("company_id", opts.companyId);
@@ -725,8 +731,17 @@ export class SupabaseRepository implements Repository {
     q = q.range(offset, offset + limit - 1);
     const res = await q;
     if (res.error) throw new Error(`Supabase: ${res.error.message}`);
-    const items: ContactListItem[] = (res.data as any[]).map((r) => ({
-      ...contactFromRow(r), companyName: r.companies?.display_name ?? null,
+    const rows = (res.data ?? []) as any[];
+    // contacts has no direct FK to companies (composite FK via brand_companies),
+    // so company names are joined in application code.
+    const companyIds = [...new Set(rows.map((r) => r.company_id as string))];
+    const names = new Map<string, string>();
+    if (companyIds.length > 0) {
+      const comps = this.must(await this.sb.from("companies").select("id, display_name").in("id", companyIds)) as any[];
+      for (const c of comps) names.set(c.id, c.display_name);
+    }
+    const items: ContactListItem[] = rows.map((r) => ({
+      ...contactFromRow(r), companyName: names.get(r.company_id) ?? null,
     }));
     return { items, total: res.count ?? items.length };
   }
