@@ -616,6 +616,29 @@ export interface Repository {
   /** Dedupe helper: find a source row by its URL (signal/article dedupe). */
   findSourceByUrl(url: string): Promise<Source | null>;
 
+  // ── supplier registration (Phase F) ────────────────────────
+  /** Insert or refresh an opportunity. Identity: (countryCode, institution,
+   *  supplierCategory). Watched-field changes log supplier_registration_events.
+   *  Evidence fields (sourceId, lastCheckedAt) are never cleared by a null
+   *  incoming value. */
+  upsertRegistrationOpportunity(o: NewSupplierRegistrationOpportunity): Promise<{ opportunity: SupplierRegistrationOpportunity; created: boolean }>;
+  upsertRegistrationRequirement(r: NewSupplierRegistrationRequirement): Promise<SupplierRegistrationRequirement>;
+  /** Per-brand relevance; human review status preserved on reruns (FIX-1 pattern). */
+  upsertRegistrationRelevance(r: NewSupplierRegistrationRelevance): Promise<SupplierRegistrationBrandRelevance>;
+  setRegistrationRelevanceStatus(brandId: string, relevanceId: string, status: TenderRelevanceStatus): Promise<void>;
+  /** Dedupe by (brand, category, name); verificationStatus preserved on update. */
+  upsertSupplierDocument(d: NewSupplierDocument): Promise<{ document: SupplierDocument; created: boolean }>;
+  listSupplierDocuments(brandId: string, opts?: { expiringWithinDays?: number }): Promise<SupplierDocument[]>;
+  /** On existing rows refreshes eligibility data only; status + humanDecisionAt preserved. */
+  upsertRegistrationApplication(a: NewSupplierRegistrationApplication): Promise<{ application: SupplierRegistrationApplication; created: boolean }>;
+  /** Human workflow transition: sets humanDecisionAt + logs an event. */
+  setApplicationStatus(brandId: string, applicationId: string, status: RegistrationApplicationStatus): Promise<void>;
+  listRegistrationOpportunities(q: RegistrationListQuery): Promise<{ items: RegistrationListItem[]; total: number }>;
+  getRegistrationRequirements(opportunityId: string): Promise<SupplierRegistrationRequirement[]>;
+  upsertDocumentCoverage(c: Omit<DocumentCoverage, "createdAt" | "updatedAt">): Promise<DocumentCoverage>;
+  listDocumentCoverage(applicationId: string): Promise<DocumentCoverage[]>;
+  listRegistrationEvents(opts: { opportunityId?: string; applicationId?: string; brandId?: string; limit?: number }): Promise<SupplierRegistrationEvent[]>;
+
   close?(): void;
 }
 
@@ -695,4 +718,156 @@ export interface TenderListQuery {
   closingAfter?: string;
   limit?: number;
   offset?: number;
+}
+
+// ── Phase F: supplier registration intelligence (worldwide) ──
+
+export type RegistrationRegion =
+  | "africa" | "asia" | "europe" | "north_america" | "south_america"
+  | "middle_east" | "oceania" | "multilateral";
+export type RegistrationJurisdiction =
+  | "national" | "state_province" | "municipal" | "soe" | "institutional" | "multilateral";
+export type RegistrationEligibilityClass =
+  | "international_accepted" | "international_conditional"
+  | "local_incorporation_mandatory" | "local_representative_mandatory" | "unknown";
+export type RegistrationModel =
+  | "open" | "periodic" | "tender_specific" | "invitation_only" | "closed" | "unavailable";
+export type RegistrationVerification = "verified" | "needs_verification" | "unverifiable";
+export type RegistrationApplicationStatus =
+  | "researching" | "preparing" | "ready" | "submitted_manually" | "approved" | "rejected" | "expired";
+export type RegistrationEligibilityStatus =
+  | "eligible" | "potentially_eligible" | "ineligible" | "unknown";
+export type SupplierDocumentStatus = "uploaded" | "verified" | "expired" | "rejected";
+export type DocumentCoverageState = "missing" | "covered" | "expired" | "needs_renewal";
+export type RegistrationRequirementType = "document" | "eligibility" | "certification" | "financial" | "legal";
+
+export interface SupplierRegistrationOpportunity {
+  id: string;
+  countryCode: string; // ISO-3166 alpha-2; 'XX' = multilateral
+  region: RegistrationRegion | null;
+  jurisdiction: RegistrationJurisdiction | null;
+  institution: string;
+  portalName: string | null;
+  registrationUrl: string | null;
+  instructionsUrl: string | null;
+  supplierCategory: string; // '' = general
+  commodityCodes: string[];
+  eligibilityClass: RegistrationEligibilityClass;
+  acceptedSupplierCountries: string[] | null;
+  localIncorporationRequired: boolean | null;
+  localRepresentativeRequired: boolean | null;
+  localTaxRegistrationRequired: boolean | null;
+  internationalBankAccepted: boolean | null;
+  localLanguageRequired: boolean | null;
+  requiredCertifications: string[];
+  registrationFeeAmount: number | null;
+  registrationFeeCurrency: string | null;
+  registrationDuration: string | null;
+  renewalNotes: string | null;
+  registrationModel: RegistrationModel;
+  opensAt: string | null;
+  closesAt: string | null;
+  sourceId: string | null;
+  verificationStatus: RegistrationVerification;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierRegistrationOpportunity =
+  Omit<SupplierRegistrationOpportunity, "id" | "createdAt" | "updatedAt">;
+
+export interface SupplierRegistrationRequirement {
+  id: string;
+  opportunityId: string;
+  requirementType: RegistrationRequirementType;
+  name: string;
+  mandatory: boolean;
+  appliesTo: string[];
+  notes: string | null;
+  createdAt: string;
+}
+export type NewSupplierRegistrationRequirement =
+  Omit<SupplierRegistrationRequirement, "id" | "createdAt">;
+
+export interface SupplierRegistrationBrandRelevance {
+  id: string;
+  opportunityId: string;
+  brandId: string;
+  matchedCategories: string[];
+  relevance: ConfidenceLevel | null; // null = not relevant to this brand
+  explanation: string | null;
+  status: TenderRelevanceStatus; // human decision — preserved on reruns
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierRegistrationRelevance =
+  Omit<SupplierRegistrationBrandRelevance, "id" | "createdAt" | "updatedAt">;
+
+export interface SupplierDocument {
+  id: string;
+  brandId: string;
+  category: string; // company | financial | compliance | product
+  name: string;
+  storagePath: string; // brand-prefixed private key, never a public URL
+  issuedAt: string | null;
+  expiresAt: string | null;
+  verificationStatus: SupplierDocumentStatus;
+  uploadedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierDocument = Omit<SupplierDocument, "id" | "createdAt" | "updatedAt">;
+
+export interface SupplierRegistrationApplication {
+  id: string;
+  brandId: string;
+  opportunityId: string;
+  status: RegistrationApplicationStatus; // human workflow — preserved on reruns
+  eligibilityStatus: RegistrationEligibilityStatus | null;
+  missingRequirements: string[];
+  blockingRequirements: string[];
+  nextAction: string | null;
+  humanDecisionAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierRegistrationApplication =
+  Omit<SupplierRegistrationApplication, "id" | "createdAt" | "updatedAt">;
+
+export interface DocumentCoverage {
+  applicationId: string;
+  requirementId: string;
+  documentId: string | null;
+  brandId: string;
+  coverage: DocumentCoverageState;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupplierRegistrationEvent {
+  id: string;
+  opportunityId: string | null;
+  applicationId: string | null;
+  brandId: string | null; // null = opportunity-level (shared)
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+  createdAt: string;
+}
+
+export interface RegistrationListQuery {
+  brandId?: string;
+  region?: RegistrationRegion;
+  countryCode?: string;
+  eligibilityClass?: RegistrationEligibilityClass;
+  registrationModel?: RegistrationModel;
+  relevanceStatus?: TenderRelevanceStatus;
+  minRelevance?: ConfidenceLevel;
+  closingBefore?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RegistrationListItem extends SupplierRegistrationOpportunity {
+  relevance: SupplierRegistrationBrandRelevance | null;
 }

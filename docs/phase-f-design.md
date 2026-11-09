@@ -1,7 +1,7 @@
 # Phase F — Supplier Registration & Government Vendor Intelligence
 ## First Deliverable v2: Audit, Research Matrix & Technical Design (Global Coverage)
 
-Date: 2026-11-09 · Branch: `feature/phase-f-supplier-registration` · Status: **design for review — no implementation code yet**
+Date: 2026-11-09 · Branch: `feature/phase-f-supplier-registration` · Status: **Block 1 implemented — migration 0006 applied live, both drivers, RLS + regression tests green**
 
 > v2 incorporates the **Global Coverage Requirement** (2026-11-09): worldwide scope, no hardcoded country whitelist, modular country adapters, manual/CSV fallback for un-adapted countries. The ten African countries are initial research **priorities, not restrictions**.
 
@@ -111,7 +111,12 @@ supplier_registration_opportunities (
   source_id uuid references sources,
   verification_status text default 'needs_verification',
   last_checked_at timestamptz,
-  unique(country_code, institution, coalesce(supplier_category,'')) )
+  -- implemented: supplier_category text not null default '' (plain composite UNIQUE;
+  -- Postgres forbids expressions in table-level UNIQUE constraints)
+  unique(country_code, institution, supplier_category),
+  -- implemented CHECK sro_verified_needs_evidence:
+  -- verification_status='verified' requires source_id is not null and last_checked_at is not null
+  )
 
 supplier_registration_requirements (
   id uuid pk, opportunity_id uuid references … on delete cascade,
@@ -128,9 +133,10 @@ supplier_registration_brand_relevance (    -- mirrors tender_brand_relevance
 supplier_document_library (                -- per-brand confidential documents
   id uuid pk, brand_id uuid references brands not null,
   category text, name text not null, storage_path text not null,
+  -- implemented CHECK sdl_path_brand_prefixed: storage_path must start with '<brand_id>/'
   issued_at date, expires_at date,
   verification_status text default 'uploaded', -- uploaded | verified | expired | rejected
-  uploaded_by uuid, unique(brand_id, category, name) )
+  uploaded_by uuid, unique(brand_id, category, name), unique(id, brand_id) )
 
 supplier_registration_applications (       -- tracking only; NO auto-submission
   id uuid pk, brand_id uuid references brands not null,
@@ -138,17 +144,23 @@ supplier_registration_applications (       -- tracking only; NO auto-submission
   status text default 'researching',
   eligibility_status text,                 -- eligible | potentially_eligible | ineligible | unknown
   missing_requirements jsonb, blocking_requirements jsonb, next_action text,
-  human_decision_at timestamptz, unique(brand_id, opportunity_id) )
+  human_decision_at timestamptz, unique(brand_id, opportunity_id), unique(id, brand_id) )
 
 application_document_coverage (
+  -- implemented: denormalized brand_id + composite FKs to applications(id,brand_id)
+  -- and supplier_document_library(id,brand_id) so a coverage row can never cross brands
+  brand_id uuid references brands not null,
   application_id uuid references … on delete cascade,
   requirement_id uuid references …, document_id uuid references supplier_document_library,
   coverage text default 'missing', primary key (application_id, requirement_id) )
 
 supplier_registration_events (             -- lifecycle log, mirrors tender_events
-  id uuid pk, opportunity_id uuid, application_id uuid,
+  -- implemented: brand_id uuid null (null = shared-opportunity event, visible to all members)
+  id uuid pk, brand_id uuid, opportunity_id uuid, application_id uuid,
   field text, old_value text, new_value text, created_at timestamptz )
 ```
+
+> **Implemented table count: 7** (opportunities, requirements, brand_relevance, document_library, applications, application_document_coverage, events). Applied to the live project as migration `0006_supplier_registration` on 2026-11-09; RLS enabled on all seven; mirrored in `migrations-sqlite.ts` with identical CHECK semantics. Live RLS suite `rls-phase-f.supabase.test.ts` (6 tests) and SQLite regression suite `supplier-registration.test.ts` (7 tests) pass alongside all pre-existing suites.
 
 **RLS**: opportunities + requirements readable by `is_any_brand_member()` (shared market intelligence, like `tenders`); relevance/library/applications/coverage strictly `is_brand_member(brand_id)`; writes service-role except brand-admin application status. SQLite mirror appended to `migrations-sqlite.ts`, identical semantics.
 
