@@ -241,6 +241,157 @@ export interface NewCompany {
   buyingSignal: string | null;
 }
 
+// ── Phase C: commercial intelligence ─────────────────────────
+
+export type ConfidenceLevel = "low" | "medium" | "high";
+export type SignalStatus = "active" | "expired" | "dismissed";
+export type EmailStatus = "unknown" | "found" | "verified" | "invalid";
+export type ContactReviewStatus = "pending" | "approved" | "rejected";
+
+export const SIGNAL_CATEGORIES = [
+  "infrastructure_project", "factory_construction", "manufacturing_expansion",
+  "government_tender", "private_procurement", "equipment_replacement",
+  "retail_expansion", "product_launch", "distribution_agreement",
+  "import_sourcing", "new_brand_development", "supplier_registration",
+] as const;
+export type SignalCategory = (typeof SIGNAL_CATEGORIES)[number];
+
+export interface IcpSegment {
+  id: string;
+  brandId: string;
+  name: string;
+  description: string | null;
+  isActive: boolean;
+  countries: string[];
+  industries: string[];
+  subIndustries: string[];
+  companyTypes: string[];
+  companySizes: string[];
+  buyerProfiles: string[];
+  productCategories: string[];
+  exclusionCriteria: string[];
+  /** Null = inherit the brand-level scoringConfig weights. */
+  scoringWeights: ScoringWeights | null;
+  createdBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewIcpSegment = Omit<IcpSegment, "id" | "createdAt" | "updatedAt">;
+
+export interface DocumentedProject {
+  title: string;
+  url?: string | null;
+  date?: string | null;
+  note?: string | null;
+}
+
+/**
+ * Structured account research, 1:1 with a brand-company relationship.
+ * Unknown fields stay null — never filled with guesses. Field-level
+ * evidence linkage is enforced in application code, not by the database.
+ */
+export interface AccountProfile {
+  brandId: string;
+  companyId: string;
+  businessModel: string | null;
+  purchasingRelevance: string | null;
+  documentedProjects: DocumentedProject[];
+  expansionActivity: string | null;
+  procurementActivity: string | null;
+  sourcingInfo: string | null;
+  competitorInfo: string | null;
+  confidence: ConfidenceLevel | null;
+  researchedAt: string | null;
+  dataFreshnessAt: string | null;
+  researchedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewAccountProfile = Omit<AccountProfile, "createdAt" | "updatedAt">;
+
+export interface Signal {
+  id: string;
+  brandId: string;
+  companyId: string;
+  icpSegmentId: string | null;
+  category: SignalCategory;
+  description: string;
+  sourceId: string;
+  publishedAt: string | null;
+  detectedAt: string;
+  confidence: ConfidenceLevel | null;
+  commercialRelevance: string | null;
+  recommendedAction: string | null;
+  status: SignalStatus;
+  expiresAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewSignal = Omit<Signal, "id" | "status" | "detectedAt" | "createdAt" | "updatedAt"> & {
+  detectedAt?: string;
+};
+
+export interface SignalListItem extends Signal {
+  companyName: string | null;
+  sourceUrl: string | null;
+}
+
+export interface Contact {
+  id: string;
+  brandId: string;
+  companyId: string;
+  fullName: string;
+  role: string | null;
+  department: string | null;
+  profileUrl: string | null;
+  email: string | null;
+  emailStatus: EmailStatus;
+  emailSourceId: string | null;
+  verificationProvider: string | null;
+  verifiedAt: string | null;
+  influence: string | null;
+  confidence: ConfidenceLevel | null;
+  sourceId: string;
+  reviewStatus: ContactReviewStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt">;
+export type ContactPatch = Partial<
+  Pick<Contact, "fullName" | "role" | "department" | "profileUrl" | "email" | "emailStatus" |
+    "emailSourceId" | "verificationProvider" | "verifiedAt" | "influence" | "confidence">
+>;
+
+export interface ContactListItem extends Contact {
+  companyName: string | null;
+}
+
+export interface QualificationScore {
+  id: string;
+  brandId: string;
+  companyId: string;
+  icpSegmentId: string | null;
+  icpFit: number | null;
+  productRelevance: number | null;
+  buyingIntent: number | null;
+  contactQuality: number | null;
+  evidenceConfidence: number | null;
+  commercialPotential: number | null;
+  composite: number | null;
+  explanations: Record<string, unknown>;
+  model: string;
+  scoringVersion: string;
+  computedAt: string;
+}
+
+export type NewQualificationScore = Omit<QualificationScore, "id" | "computedAt"> & {
+  computedAt?: string;
+};
+
 export interface Repository {
   readonly driver: "sqlite" | "supabase";
 
@@ -290,6 +441,40 @@ export interface Repository {
   insertAuditEvent(e: { actorId: string | null; brandId: string | null; entity: string; entityId: string | null; action: string; metadata?: Record<string, unknown> }): Promise<void>;
   getDashboardStats(brandId: string): Promise<DashboardStats>;
   recordProviderUsage(provider: string, calls: number): Promise<void>;
+
+  // ── ICP segments (Phase C) ─────────────────────────────────
+  listIcpSegments(brandId: string, opts?: { includeInactive?: boolean }): Promise<IcpSegment[]>;
+  getIcpSegment(brandId: string, segmentId: string): Promise<IcpSegment | null>;
+  /** Throws on duplicate (brandId, name). */
+  createIcpSegment(seg: NewIcpSegment): Promise<IcpSegment>;
+  updateIcpSegment(brandId: string, segmentId: string, patch: Partial<Omit<NewIcpSegment, "brandId" | "createdBy">>): Promise<IcpSegment | null>;
+  setIcpSegmentActive(brandId: string, segmentId: string, active: boolean): Promise<void>;
+
+  // ── account profiles (Phase C) ─────────────────────────────
+  getAccountProfile(brandId: string, companyId: string): Promise<AccountProfile | null>;
+  upsertAccountProfile(p: NewAccountProfile): Promise<AccountProfile>;
+  listAccountProfiles(brandId: string, opts?: { limit?: number; offset?: number }): Promise<{ items: (AccountProfile & { companyName: string | null })[]; total: number }>;
+
+  // ── signals (Phase C) ──────────────────────────────────────
+  /** Idempotent: same brand+company+source+category returns the existing row with created=false. */
+  createSignal(s: NewSignal): Promise<{ signal: Signal; created: boolean }>;
+  updateSignalStatus(brandId: string, signalId: string, status: SignalStatus): Promise<void>;
+  listSignals(brandId: string, opts?: { status?: SignalStatus; companyId?: string; limit?: number; offset?: number }): Promise<{ items: SignalListItem[]; total: number }>;
+  /** Marks active signals whose expires_at has passed as 'expired'. Returns the count. */
+  expireStaleSignals(at?: string): Promise<number>;
+
+  // ── contacts (Phase C) ─────────────────────────────────────
+  /** Throws on duplicate normalized (brandId, companyId, fullName). */
+  createContact(c: NewContact): Promise<Contact>;
+  updateContact(brandId: string, contactId: string, patch: ContactPatch): Promise<Contact | null>;
+  listContacts(brandId: string, opts?: { companyId?: string; reviewStatus?: ContactReviewStatus; limit?: number; offset?: number }): Promise<{ items: ContactListItem[]; total: number }>;
+  setContactReviewStatus(brandId: string, contactIds: string[], status: ContactReviewStatus, actorId: string | null): Promise<number>;
+
+  // ── qualification scores (Phase C) ─────────────────────────
+  /** Append-only history. Composite must be computed by the caller from present dimensions only. */
+  recordQualificationScore(q: NewQualificationScore): Promise<QualificationScore>;
+  getLatestQualificationScore(brandId: string, companyId: string): Promise<QualificationScore | null>;
+  listQualificationScores(brandId: string, companyId: string, limit?: number): Promise<QualificationScore[]>;
 
   close?(): void;
 }

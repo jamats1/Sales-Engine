@@ -71,3 +71,33 @@ test("switching workspace to Huanda isolates the company list", async ({ page })
   // Huanda has no companies in the smoke fixture: Soley rows must not leak.
   await expect(page.getByText("E2E Industrial Co")).toHaveCount(0);
 });
+
+// ── Phase C: commercial intelligence surfaces ────────────────
+
+test("ICP segments page renders with the admin create form", async ({ page }) => {
+  await page.goto("/segments");
+  await expect(page.getByRole("heading", { name: /ICP Segments — Soley B2B/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Create segment/i })).toBeVisible();
+});
+
+test("signals page renders with the record form", async ({ page }) => {
+  await page.goto("/signals");
+  await expect(page.getByRole("heading", { name: /Buying Signals — Soley B2B/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Record signal/i })).toBeVisible();
+});
+
+test("contacts page renders with the approval-queue form", async ({ page }) => {
+  await page.goto("/contacts");
+  await expect(page.getByRole("heading", { name: /Contacts — Soley B2B/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Add to review queue/i })).toBeVisible();
+});
+
+test("company detail shows account research and six-dimension qualification", async ({ page }) => {
+  await page.goto("/companies");
+  await page.locator("table tbody tr a").first().click();
+  await expect(page).toHaveURL(/\/companies\//);
+  await expect(page.getByText("Account research profile")).toBeVisible();
+  await expect(page.getByText("Qualification — six dimensions")).toBeVisible();
+  await expect(page.getByText(/^Contacts \(/)).toBeVisible();
+  await expect(page.getByText(/^Signals \(/)).toBeVisible();
+});

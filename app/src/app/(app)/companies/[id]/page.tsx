@@ -10,6 +10,7 @@ import { countryName } from "@/lib/countries";
 import { formatDate } from "@/lib/utils";
 import { CompanyEditForm } from "./edit-form";
 import { NotesForm } from "./notes-form";
+import { AccountProfileForm } from "./account-profile-form";
 
 export const dynamic = "force-dynamic";
 
@@ -17,9 +18,17 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
   const ctx = await requireAppContext();
   const { id } = await params;
   const repo = getRepository();
-  const detail = await repo.getCompanyDetail(ctx.brand.id, id);
+  const [detail, profile, latestQual, qualHistory, companyContacts, companySignals] = await Promise.all([
+    repo.getCompanyDetail(ctx.brand.id, id),
+    repo.getAccountProfile(ctx.brand.id, id),
+    repo.getLatestQualificationScore(ctx.brand.id, id),
+    repo.listQualificationScores(ctx.brand.id, id, 10),
+    repo.listContacts(ctx.brand.id, { companyId: id, limit: 50 }),
+    repo.listSignals(ctx.brand.id, { companyId: id, limit: 50 }),
+  ]);
   if (!detail) notFound();
   const ex = detail.brand.scoreExplanation;
+  const canEdit = ctx.brand.role !== "sales";
 
   async function statusAction(status: string) {
     "use server";
@@ -122,6 +131,119 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
               <div className="mb-2 font-medium">Researcher notes</div>
               <NotesForm companyId={detail.id} initialNotes={detail.brand.notes ?? ""} saveAction={saveCompanyNotesAction} />
             </div>
+          </CardContent>
+        </Card>
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Account research profile</CardTitle>
+          <CardDescription>
+            Structured commercial intelligence. Empty fields mean unknown — they are never filled
+            with guesses. Link a source URL so claims stay traceable.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <AccountProfileForm companyId={id} initial={profile} canEdit={canEdit} />
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Qualification — six dimensions</CardTitle>
+          <CardDescription>
+            {latestQual
+              ? `Latest: ${latestQual.model} (${latestQual.scoringVersion}), ${formatDate(latestQual.computedAt)} · ${qualHistory.length} record(s) in history. "—" = not yet assessed; the composite never includes missing dimensions.`
+              : "No qualification recorded yet. Run a re-score from Settings or wait for the next discovery job."}
+          </CardDescription>
+        </CardHeader>
+        {latestQual && (
+          <CardContent className="space-y-3 text-sm">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+              {([
+                ["ICP fit", latestQual.icpFit],
+                ["Product relevance", latestQual.productRelevance],
+                ["Buying intent", latestQual.buyingIntent],
+                ["Contact quality", latestQual.contactQuality],
+                ["Evidence confidence", latestQual.evidenceConfidence],
+                ["Commercial potential", latestQual.commercialPotential],
+              ] as const).map(([label, value]) => (
+                <div key={label} className="rounded-md border p-2 text-center">
+                  <div className="text-xs text-muted-foreground">{label}</div>
+                  <div className="text-lg font-semibold">{value ?? "—"}</div>
+                </div>
+              ))}
+            </div>
+            <div className="flex items-center justify-between border-t pt-3">
+              <span className="text-muted-foreground">Composite (gated fit-1.1.0 total)</span>
+              <span className="text-lg font-semibold">{latestQual.composite ?? "—"} / 100</span>
+            </div>
+            {Array.isArray(latestQual.explanations?.missingDimensions) &&
+              (latestQual.explanations.missingDimensions as string[]).length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Not yet assessed: {(latestQual.explanations.missingDimensions as string[]).join(", ")}
+              </p>
+            )}
+          </CardContent>
+        )}
+      </Card>
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle>Contacts ({companyContacts.total})</CardTitle>
+            <CardDescription>Decision-makers found for this account — approval queue on the Contacts page</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {companyContacts.items.length === 0 ? (
+              <p className="text-muted-foreground">No contacts recorded for this company yet.</p>
+            ) : (
+              companyContacts.items.map((c) => (
+                <div key={c.id} className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="font-medium">{c.fullName}</span>
+                    {c.role && <span className="text-muted-foreground"> · {c.role}</span>}
+                  </div>
+                  <div className="flex gap-1">
+                    <Badge variant={c.emailStatus === "verified" ? "success" : "secondary"}>{c.emailStatus}</Badge>
+                    <Badge variant={c.reviewStatus === "approved" ? "success" : c.reviewStatus === "rejected" ? "destructive" : "warning"}>
+                      {c.reviewStatus}
+                    </Badge>
+                  </div>
+                </div>
+              ))
+            )}
+            <Link href="/contacts" className="block pt-1 text-xs text-primary hover:underline">Open contacts →</Link>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Signals ({companySignals.total})</CardTitle>
+            <CardDescription>Sourced buying signals linked to this account</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {companySignals.items.length === 0 ? (
+              <p className="text-muted-foreground">No signals recorded for this company yet.</p>
+            ) : (
+              companySignals.items.map((s) => (
+                <div key={s.id} className="flex items-start justify-between gap-2">
+                  <div>
+                    <div>{s.description}</div>
+                    <div className="text-xs text-muted-foreground">
+                      {s.category.replace(/_/g, " ")} · detected {formatDate(s.detectedAt)}
+                      {s.sourceUrl && (
+                        <> · <a href={s.sourceUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">source ↗</a></>
+                      )}
+                    </div>
+                  </div>
+                  <Badge variant={s.status === "active" ? "success" : s.status === "expired" ? "warning" : "secondary"}>
+                    {s.status}
+                  </Badge>
+                </div>
+              ))
+            )}
+            <Link href="/signals" className="block pt-1 text-xs text-primary hover:underline">Open signals →</Link>
           </CardContent>
         </Card>
       </div>

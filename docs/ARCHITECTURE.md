@@ -103,6 +103,72 @@ erDiagram
   }
 ```
 
+### Phase C additions (migration 0002, additive)
+
+All five tables are brand-scoped with RLS (members read own brand; editors
+= admin+researcher write research data; segments are admin-managed; sales is
+read-only) and reference `brand_companies(brand_id, company_id)` with
+composite foreign keys — no record can point at a company outside its brand.
+
+```mermaid
+erDiagram
+  brand_companies ||--o| account_profiles : "1:1 research"
+  brand_companies ||--o{ signals : "sourced signals"
+  brand_companies ||--o{ contacts : "decision-makers"
+  brand_companies ||--o{ qualification_scores : "score history"
+  brands ||--o{ icp_segments : "configurable ICPs"
+
+  icp_segments {
+    uuid id PK
+    uuid brand_id FK
+    text name "unique per brand"
+    bool is_active
+    jsonb countries, industries, company_types "…8 criterion lists"
+    jsonb scoring_weights "null = inherit brand"
+  }
+  account_profiles {
+    uuid brand_id PK,FK
+    uuid company_id PK,FK
+    text business_model "null = unknown"
+    jsonb documented_projects
+    text confidence "low|medium|high"
+    timestamptz researched_at, data_freshness_at
+  }
+  signals {
+    uuid id PK
+    text category "12 allowed values"
+    uuid source_id FK "NOT NULL — every signal is sourced"
+    text status "active|expired|dismissed"
+    timestamptz published_at, expires_at
+    "unique (brand, company, source, category) — idempotent"
+  }
+  contacts {
+    uuid id PK
+    text full_name "normalized_name generated for dedupe"
+    text email_status "unknown|found|verified|invalid"
+    text review_status "pending|approved|rejected"
+    uuid source_id FK "NOT NULL"
+  }
+  qualification_scores {
+    uuid id PK
+    int icp_fit, product_relevance, buying_intent "0-100 or NULL"
+    int contact_quality, evidence_confidence, commercial_potential
+    int composite "from present dimensions only"
+    text model, scoring_version
+  }
+```
+
+The deterministic fit-1.1.0 engine is unchanged; `server/scoring/
+qualification.ts` maps its breakdown into the six dimensions
+(industry+buyerRole+geography → icp_fit, sourcing → product_relevance,
+signal → buying_intent, confidence → evidence_confidence; contact_quality
+and commercial_potential stay NULL). Rescore and the discovery pipeline
+append a `qualification_scores` history row per company.
+
+SQLite parity: `server/db/migrations-sqlite.ts` applies the same tables via
+a versioned `schema_migrations` mechanism (baseline CREATE IF NOT EXISTS is
+not enough for existing dev databases).
+
 ## Discovery pipeline (idempotent)
 
 ```mermaid
