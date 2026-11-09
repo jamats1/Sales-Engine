@@ -245,7 +245,13 @@ export interface NewCompany {
 
 export type ConfidenceLevel = "low" | "medium" | "high";
 export type SignalStatus = "active" | "expired" | "dismissed";
-export type EmailStatus = "unknown" | "found" | "verified" | "invalid";
+/**
+ * Email integrity states (PERMA §5). `found` = discovered on a real source;
+ * `generated` = pattern candidate (never auto-verified); `verified` = only a
+ * real verification-provider response; `accept_all` = domain accepts any
+ * mailbox, so ownership is unproven; `unknown` = no evidence either way.
+ */
+export type EmailStatus = "unknown" | "found" | "generated" | "verified" | "accept_all" | "invalid";
 export type ContactReviewStatus = "pending" | "approved" | "rejected";
 
 export const SIGNAL_CATEGORIES = [
@@ -356,14 +362,20 @@ export interface Contact {
   confidence: ConfidenceLevel | null;
   sourceId: string;
   reviewStatus: ContactReviewStatus;
+  phone: string | null;
+  /** Which provider surfaced this contact (provenance). */
+  discoveredBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt">;
+export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt" | "phone" | "discoveredBy"> & {
+  phone?: string | null;
+  discoveredBy?: string | null;
+};
 export type ContactPatch = Partial<
   Pick<Contact, "fullName" | "role" | "department" | "profileUrl" | "email" | "emailStatus" |
-    "emailSourceId" | "verificationProvider" | "verifiedAt" | "influence" | "confidence">
+    "emailSourceId" | "verificationProvider" | "verifiedAt" | "influence" | "confidence" | "phone">
 >;
 
 export interface ContactListItem extends Contact {
@@ -391,6 +403,91 @@ export interface QualificationScore {
 export type NewQualificationScore = Omit<QualificationScore, "id" | "computedAt"> & {
   computedAt?: string;
 };
+
+// ── Phase D: provider engine (PERMA free-first architecture) ──
+
+export type ProviderKind = "discovery" | "contact" | "verification" | "ai";
+export type CostTier = "free" | "paid";
+export type ProviderOperation = "search" | "contact_discovery" | "email_verification" | "ai_extract";
+export type AttemptStatus = "success" | "failed" | "skipped";
+
+export interface ProviderSettings {
+  provider: string;
+  label: string;
+  kind: ProviderKind;
+  costTier: CostTier;
+  enabled: boolean;
+  costPerCallCents: number;
+  monthlyLimitCents: number | null;
+  dailyCallLimit: number | null;
+  /** Lower = preferred by the router. */
+  priority: number;
+  notes: string | null;
+  updatedAt: string;
+}
+
+export type ProviderSettingsPatch = Partial<
+  Pick<ProviderSettings, "enabled" | "costPerCallCents" | "monthlyLimitCents" | "dailyCallLimit" | "priority" | "notes">
+>;
+
+export interface BudgetSettings {
+  /** PERMA default true: paid providers never run in free-only mode. */
+  freeOnly: boolean;
+  /** PERMA default 0: no paid spend without explicit admin approval. */
+  monthlyBudgetCents: number;
+  dailyCallLimit: number | null;
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export interface ProviderAttempt {
+  id: string;
+  brandId: string | null;
+  companyId: string | null;
+  provider: string;
+  operation: ProviderOperation;
+  status: AttemptStatus;
+  error: string | null;
+  calls: number;
+  costCents: number;
+  results: number;
+  durationMs: number | null;
+  detail: Record<string, unknown>;
+  createdAt: string;
+}
+
+export type NewProviderAttempt = Omit<ProviderAttempt, "id" | "createdAt">;
+
+/** Measured provider performance (PERMA §7) — real numbers, no marketing. */
+export interface ProviderPerformance {
+  provider: string;
+  attempts: number;
+  successes: number;
+  failures: number;
+  results: number;
+  costCents: number;
+  contactsDiscovered: number;
+  contactsApproved: number;
+  emailsVerified: number;
+  successRate: number | null; // null when no attempts
+  approvalRate: number | null; // null when no contacts
+  costPerApprovedContactCents: number | null;
+}
+
+/** Result of a real email verification call — the ONLY path to `verified`. */
+export interface EmailVerificationResult {
+  status: "verified" | "invalid" | "accept_all" | "unknown";
+  provider: string;
+  detail?: string | null;
+}
+
+/** A brand company eligible for contact enrichment. */
+export interface EnrichmentCandidate {
+  companyId: string;
+  displayName: string;
+  normalizedDomain: string | null;
+  website: string | null;
+}
 
 export interface Repository {
   readonly driver: "sqlite" | "supabase";
@@ -469,6 +566,32 @@ export interface Repository {
   updateContact(brandId: string, contactId: string, patch: ContactPatch): Promise<Contact | null>;
   listContacts(brandId: string, opts?: { companyId?: string; reviewStatus?: ContactReviewStatus; limit?: number; offset?: number }): Promise<{ items: ContactListItem[]; total: number }>;
   setContactReviewStatus(brandId: string, contactIds: string[], status: ContactReviewStatus, actorId: string | null): Promise<number>;
+
+  // ── provider engine (Phase D, PERMA) ───────────────────────
+  listProviderSettings(): Promise<ProviderSettings[]>;
+  updateProviderSettings(provider: string, patch: ProviderSettingsPatch): Promise<ProviderSettings | null>;
+  getBudgetSettings(): Promise<BudgetSettings>;
+  updateBudgetSettings(patch: Partial<Pick<BudgetSettings, "freeOnly" | "monthlyBudgetCents" | "dailyCallLimit">>, actorId: string | null): Promise<BudgetSettings>;
+  /** Append-only usage log. Every provider call is recorded. */
+  recordProviderAttempt(a: NewProviderAttempt): Promise<void>;
+  listProviderAttempts(brandId: string, opts?: { provider?: string; limit?: number; offset?: number }): Promise<{ items: ProviderAttempt[]; total: number }>;
+  /** Measured per-provider performance for one brand (PERMA §7). */
+  getProviderPerformance(brandId: string): Promise<ProviderPerformance[]>;
+  /** Monthly paid spend in cents for the current calendar month (optionally one provider). */
+  getMonthlySpendCents(provider?: string): Promise<number>;
+  /** Calls made today, optionally scoped to one provider. */
+  getDailyCalls(provider?: string): Promise<number>;
+  /** Dedupe: find an existing contact by email within a brand. */
+  findContactByEmail(brandId: string, email: string): Promise<Contact | null>;
+  /** Companies with a website/domain that have no successful contact_discovery attempt within cooldownDays. */
+  listEnrichmentCandidates(brandId: string, opts?: { limit?: number; cooldownDays?: number }): Promise<EnrichmentCandidate[]>;
+  /** Recent attempt for one provider+company (cooldown / duplicate-enrichment check). */
+  hasRecentAttempt(brandId: string, provider: string, companyId: string, operation: ProviderOperation, withinDays: number): Promise<boolean>;
+  /**
+   * The ONLY way an email becomes `verified`: a real verification result
+   * from a configured verifier. `verifiedAt` is set only on status=verified.
+   */
+  applyEmailVerification(brandId: string, contactId: string, result: EmailVerificationResult): Promise<Contact | null>;
 
   // ── qualification scores (Phase C) ─────────────────────────
   /** Append-only history. Composite must be computed by the caller from present dimensions only. */

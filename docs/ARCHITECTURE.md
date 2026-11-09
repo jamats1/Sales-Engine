@@ -169,6 +169,32 @@ SQLite parity: `server/db/migrations-sqlite.ts` applies the same tables via
 a versioned `schema_migrations` mechanism (baseline CREATE IF NOT EXISTS is
 not enough for existing dev databases).
 
+### Phase D additions (migration 0003, additive) — provider engine
+
+PERMA architecture: **free mode is the permanent foundation; paid providers
+are optional upgrades.** Three platform-level tables plus contact extensions:
+
+- `provider_settings` (one row per adapter: kind, free/paid tier, enabled,
+  per-call cost, monthly/daily caps, priority) — platform-level, members read,
+  any-brand admins write.
+- `budget_settings` (singleton: `free_only` default true,
+  `monthly_budget_cents` default 0, optional daily paid-call cap).
+- `provider_attempts` (append-only usage log: provider, operation, status,
+  error, calls, cost, results, duration) — brand-scoped, RLS-isolated.
+- `contacts`: `email_status` widened to
+  `unknown|found|generated|verified|accept_all|invalid`, plus `phone` and
+  `discovered_by`; partial unique index `unique (brand_id, lower(email))`
+  enforces one address per brand across providers.
+
+Router (`server/contacts/router.ts`) selects eligible providers (enabled ∧
+configured ∧ budget/quota checks), records every outcome, falls through on
+failure, and enforces a per-provider cooldown. Free contact providers:
+`team_page` (robots-aware website extraction), `google_cse_contact`
+(free-tier snippets), `email_pattern` (internal candidate generation — always
+`email_status='generated'`). Paid adapters (Hunter.io) ship disabled and
+require an admin-approved budget. Email `verified` is reachable only via
+`applyEmailVerification` with a genuine verifier response.
+
 ## Discovery pipeline (idempotent)
 
 ```mermaid
