@@ -789,7 +789,8 @@ export type RegistrationRegion =
   | "africa" | "asia" | "europe" | "north_america" | "south_america"
   | "middle_east" | "oceania" | "multilateral";
 export type RegistrationJurisdiction =
-  | "national" | "state_province" | "municipal" | "soe" | "institutional" | "multilateral";
+  | "national" | "state_province" | "municipal" | "soe" | "institutional"
+  | "multilateral" | "corporate";
 export type RegistrationEligibilityClass =
   | "international_accepted" | "international_conditional"
   | "local_incorporation_mandatory" | "local_representative_mandatory" | "unknown";

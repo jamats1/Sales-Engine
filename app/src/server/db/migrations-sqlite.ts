@@ -802,6 +802,76 @@ CREATE TABLE IF NOT EXISTS quotations (
 CREATE INDEX IF NOT EXISTS idx_quotations_opportunity ON quotations (opportunity_id);
 `,
   },
+  {
+    version: "0010_corporate_registration",
+    sql: `
+-- Stage 3c: extend jurisdiction with 'corporate' (table rebuild; runner
+-- disables FK enforcement around migrations so children are preserved).
+CREATE TABLE IF NOT EXISTS sro_v10 (
+  id TEXT PRIMARY KEY,
+  country_code TEXT NOT NULL
+    CHECK (length(country_code) = 2 AND country_code = upper(country_code)),
+  region TEXT CHECK (region IN ('africa','asia','europe','north_america','south_america','middle_east','oceania','multilateral')),
+  jurisdiction TEXT CHECK (jurisdiction IN ('national','state_province','municipal','soe','institutional','multilateral','corporate')),
+  institution TEXT NOT NULL,
+  portal_name TEXT,
+  registration_url TEXT,
+  instructions_url TEXT,
+  supplier_category TEXT NOT NULL DEFAULT '',
+  commodity_codes TEXT NOT NULL DEFAULT '[]',
+  eligibility_class TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (eligibility_class IN ('international_accepted','international_conditional',
+      'local_incorporation_mandatory','local_representative_mandatory','unknown')),
+  accepted_supplier_countries TEXT,
+  local_incorporation_required INTEGER,
+  local_representative_required INTEGER,
+  local_tax_registration_required INTEGER,
+  international_bank_accepted INTEGER,
+  local_language_required INTEGER,
+  required_certifications TEXT NOT NULL DEFAULT '[]',
+  registration_fee_amount REAL,
+  registration_fee_currency TEXT,
+  registration_duration TEXT,
+  renewal_notes TEXT,
+  registration_model TEXT NOT NULL DEFAULT 'unavailable'
+    CHECK (registration_model IN ('open','periodic','tender_specific','invitation_only','closed','unavailable')),
+  opens_at TEXT,
+  closes_at TEXT,
+  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  verification_status TEXT NOT NULL DEFAULT 'needs_verification'
+    CHECK (verification_status IN ('verified','needs_verification','unverifiable')),
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (country_code, institution, supplier_category),
+  CHECK (verification_status <> 'verified' OR (source_id IS NOT NULL AND last_checked_at IS NOT NULL))
+);
+INSERT INTO sro_v10 (id, country_code, region, jurisdiction, institution,
+  portal_name, registration_url, instructions_url, supplier_category,
+  commodity_codes, eligibility_class, accepted_supplier_countries,
+  local_incorporation_required, local_representative_required,
+  local_tax_registration_required, international_bank_accepted,
+  local_language_required, required_certifications, registration_fee_amount,
+  registration_fee_currency, registration_duration, renewal_notes,
+  registration_model, opens_at, closes_at, source_id, verification_status,
+  last_checked_at, created_at, updated_at)
+SELECT id, country_code, region, jurisdiction, institution,
+  portal_name, registration_url, instructions_url, supplier_category,
+  commodity_codes, eligibility_class, accepted_supplier_countries,
+  local_incorporation_required, local_representative_required,
+  local_tax_registration_required, international_bank_accepted,
+  local_language_required, required_certifications, registration_fee_amount,
+  registration_fee_currency, registration_duration, renewal_notes,
+  registration_model, opens_at, closes_at, source_id, verification_status,
+  last_checked_at, created_at, updated_at
+FROM supplier_registration_opportunities;
+DROP TABLE supplier_registration_opportunities;
+ALTER TABLE sro_v10 RENAME TO supplier_registration_opportunities;
+CREATE INDEX IF NOT EXISTS idx_sro_country ON supplier_registration_opportunities (country_code, region);
+CREATE INDEX IF NOT EXISTS idx_sro_model ON supplier_registration_opportunities (registration_model, closes_at);
+CREATE INDEX IF NOT EXISTS idx_sro_eligibility ON supplier_registration_opportunities (eligibility_class);
+`,
+  },
 ];
 
 /**
@@ -817,6 +887,11 @@ export function applySqliteMigrations(exec: (sql: string) => void, has: (version
   const applied: string[] = [];
   for (const m of SQLITE_MIGRATIONS) {
     if (has(m.version)) continue;
+    // FK enforcement OFF around each migration: some migrations rebuild a
+    // parent table (0003 contacts, 0007 coverage, 0010 opportunities) and a
+    // naive DROP would cascade into child rows. Enforcement is restored
+    // immediately after — runtime behaviour is unchanged.
+    exec("PRAGMA foreign_keys=OFF");
     exec("BEGIN");
     try {
       exec(m.sql);
@@ -824,8 +899,10 @@ export function applySqliteMigrations(exec: (sql: string) => void, has: (version
       exec("COMMIT");
     } catch (err) {
       exec("ROLLBACK");
+      exec("PRAGMA foreign_keys=ON");
       throw err;
     }
+    exec("PRAGMA foreign_keys=ON");
     applied.push(m.version);
   }
   return applied;
