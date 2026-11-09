@@ -4,6 +4,7 @@ import type {
 import { getContactProviders } from "./registry";
 import type { ContactCandidate, ContactProvider, ContactDiscoveryContext } from "./types";
 import { generateEmailCandidates } from "./email-patterns";
+import { classifyDomainRelationship } from "./domain-attribution";
 
 /**
  * Intelligent provider router (PERMA §2). Central policy:
@@ -85,6 +86,8 @@ export interface EnrichmentRunOptions {
 export interface EnrichmentSummary {
   companiesProcessed: number;
   contactsCreated: number;
+  /** Contacts reassigned to the real owner of a third-party email domain. */
+  reassigned: number;
   duplicates: number;
   errors: number;
   providersUsed: string[];
@@ -114,7 +117,7 @@ async function persistCandidate(
   company: EnrichmentCandidate,
   cand: ContactCandidate,
   providerName: string,
-): Promise<"created" | "duplicate"> {
+): Promise<"created" | "duplicate" | "reassigned"> {
   // Email-level dedupe across providers (PERMA §10.7).
   if (cand.email && (await repo.findContactByEmail(brand.id, cand.email))) return "duplicate";
 
@@ -128,10 +131,60 @@ async function persistCandidate(
       : "public page / public API response",
     jobId: null,
   });
+
+  // ── Domain attribution (Phase 1A) ──
+  let targetCompanyId = company.companyId;
+  const flags: string[] = [];
+  let confidence = cand.confidence;
+  if (cand.email) {
+    const emailDomain = cand.email.split("@")[1]!.toLowerCase();
+    const hostDomain = company.normalizedDomain ?? safeDomain(company.website ?? "");
+    const rel = classifyDomainRelationship(emailDomain, hostDomain);
+    if (rel === "group_candidate") {
+      flags.push("group_domain_uncertain");
+      confidence = "low"; // human confirms the group relationship
+    } else if (rel === "unrelated") {
+      // NEVER attach a third party's email to the host company. Find or
+      // create the real domain owner as a research candidate instead.
+      let owner = await repo.findCompanyByDomain(emailDomain);
+      if (!owner) {
+        owner = await repo.insertCompany({
+          canonicalName: emailDomain, displayName: emailDomain,
+          normalizedDomain: emailDomain, website: `https://${emailDomain}`,
+          countryCode: null, industry: null, description: null, buyerType: null, buyingSignal: null,
+        });
+      }
+      const bc = await repo.getBrandCompany(brand.id, owner.id);
+      if (!bc) {
+        await repo.upsertBrandCompany({
+          brandId: brand.id, companyId: owner.id, status: "needs_review",
+          fitScore: null, confidence: null, scoreExplanation: null,
+          flags: ["third_party_email_domain"], notes: null,
+        });
+      }
+      // Evidence is never discarded: the reassignment itself is recorded
+      // with the original page as its source.
+      await repo.insertEvidence({
+        companyId: owner.id, sourceId: source.id,
+        claimType: "third_party_email_domain",
+        claimText: `Email ${cand.email} was published on ${company.website ?? company.normalizedDomain} but belongs to ${emailDomain}; reassigned to the domain owner.`,
+        excerpt: cand.excerpt, observedAt: new Date().toISOString(), confidence: 80,
+      });
+      await repo.insertAuditEvent({
+        actorId: null, brandId: brand.id, entity: "company", entityId: owner.id,
+        action: "attribution_reassign",
+        metadata: { email: cand.email, fromCompany: company.companyId, toCompany: owner.id, emailDomain },
+      });
+      targetCompanyId = owner.id;
+      flags.push("third_party_domain_reassigned");
+      confidence = "low";
+    }
+  }
+
   try {
     await repo.createContact({
       brandId: brand.id,
-      companyId: company.companyId,
+      companyId: targetCompanyId,
       fullName: cand.fullName,
       role: cand.role,
       department: cand.department,
@@ -142,13 +195,14 @@ async function persistCandidate(
       verificationProvider: null,
       verifiedAt: null,
       influence: null,
-      confidence: cand.confidence,
+      confidence,
       sourceId: source.id,
       reviewStatus: "pending", // PERMA §8: no automatic approval
       phone: cand.phone,
       discoveredBy: providerName,
+      flags,
     });
-    return "created";
+    return flags.includes("third_party_domain_reassigned") ? "reassigned" : "created";
   } catch (err) {
     // Unique (brand, company, normalized_name) or (brand, lower(email)).
     if (err instanceof Error && /unique|duplicate/i.test(err.message)) return "duplicate";
@@ -173,7 +227,7 @@ export async function runContactEnrichment(
   const providers = opts.providers ?? getContactProviders();
 
   const summary: EnrichmentSummary = {
-    companiesProcessed: 0, contactsCreated: 0, duplicates: 0, errors: 0,
+    companiesProcessed: 0, contactsCreated: 0, reassigned: 0, duplicates: 0, errors: 0,
     providersUsed: [], providersSkipped: [], patternEmailsGenerated: 0,
   };
 
@@ -214,6 +268,7 @@ export async function runContactEnrichment(
           if (createdForCompany >= perCompanyLimit) break;
           const r = await persistCandidate(repo, brand, company, cand, provider.name);
           if (r === "created") { createdForCompany += 1; summary.contactsCreated += 1; }
+          else if (r === "reassigned") summary.reassigned += 1;
           else summary.duplicates += 1;
         }
       } catch (err) {

@@ -248,6 +248,13 @@ INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabl
   ('hunter_verify',      'Hunter.io email verifier',            'verification', 'paid', 0, 10, 50, 'Only a real verifier response may set email_status=verified.');
 `,
   },
+  {
+    // Mirrors supabase/migrations/0004_contact_attribution.sql.
+    version: "0004_contact_attribution",
+    sql: `
+ALTER TABLE contacts ADD COLUMN flags TEXT NOT NULL DEFAULT '[]';
+`,
+  },
 ];
 
 /**

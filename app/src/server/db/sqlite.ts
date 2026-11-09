@@ -640,11 +640,12 @@ export class SqliteRepository implements Repository {
     this.q(
       `INSERT INTO contacts (id, brand_id, company_id, full_name, role, department, profile_url, email,
         email_status, email_source_id, verification_provider, verified_at, influence, confidence,
-        source_id, review_status, phone, discovered_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        source_id, review_status, phone, discovered_by, flags)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, c.brandId, c.companyId, fullName, c.role, c.department, c.profileUrl, c.email,
       c.emailStatus, c.emailSourceId, c.verificationProvider, c.verifiedAt, c.influence, c.confidence,
-      c.sourceId, c.reviewStatus ?? "pending", c.phone ?? null, c.discoveredBy ?? null);
+      c.sourceId, c.reviewStatus ?? "pending", c.phone ?? null, c.discoveredBy ?? null,
+      JSON.stringify(c.flags ?? []));
     return (await this.getContactById(c.brandId, id))!;
   }
 
@@ -1013,6 +1014,7 @@ function contactFromRow(r: any): Contact {
     verifiedAt: r.verified_at ?? null, influence: r.influence ?? null, confidence: r.confidence ?? null,
     sourceId: r.source_id, reviewStatus: r.review_status,
     phone: r.phone ?? null, discoveredBy: r.discovered_by ?? null,
+    flags: parseJson<string[]>(r.flags, []),
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
