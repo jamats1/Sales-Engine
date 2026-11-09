@@ -255,6 +255,86 @@ INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabl
 ALTER TABLE contacts ADD COLUMN flags TEXT NOT NULL DEFAULT '[]';
 `,
   },
+  {
+    // Mirrors supabase/migrations/0005_procurement_intelligence.sql.
+    version: "0005_procurement_intelligence",
+    sql: `
+CREATE TABLE IF NOT EXISTS tenders (
+  id TEXT PRIMARY KEY,
+  portal TEXT NOT NULL,
+  portal_tender_id TEXT NOT NULL,
+  tender_ref TEXT,
+  ocid TEXT,
+  title TEXT NOT NULL,
+  description TEXT,
+  procuring_entity TEXT NOT NULL,
+  company_id TEXT REFERENCES companies(id) ON DELETE SET NULL,
+  country_code TEXT,
+  province TEXT,
+  category TEXT,
+  procurement_type TEXT,
+  status TEXT NOT NULL DEFAULT 'published',
+  published_at TEXT,
+  closing_at TEXT,
+  estimated_value REAL,
+  currency TEXT,
+  tender_url TEXT,
+  contact_name TEXT,
+  contact_email TEXT,
+  contact_phone TEXT,
+  raw TEXT NOT NULL DEFAULT '{}',
+  first_seen_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  last_seen_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS tenders_portal_id_uniq ON tenders (portal, portal_tender_id);
+CREATE UNIQUE INDEX IF NOT EXISTS tenders_ref_org_uniq
+  ON tenders (portal, trim(tender_ref), trim(procuring_entity))
+  WHERE tender_ref IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_tenders_closing ON tenders (closing_at);
+CREATE INDEX IF NOT EXISTS idx_tenders_company ON tenders (company_id);
+
+CREATE TABLE IF NOT EXISTS tender_documents (
+  id TEXT PRIMARY KEY,
+  tender_id TEXT NOT NULL REFERENCES tenders(id) ON DELETE CASCADE,
+  file_name TEXT,
+  url TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (tender_id, url)
+);
+
+CREATE TABLE IF NOT EXISTS tender_events (
+  id TEXT PRIMARY KEY,
+  tender_id TEXT NOT NULL REFERENCES tenders(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  observed_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_tender_events_tender ON tender_events (tender_id);
+
+CREATE TABLE IF NOT EXISTS tender_brand_relevance (
+  id TEXT PRIMARY KEY,
+  tender_id TEXT NOT NULL REFERENCES tenders(id) ON DELETE CASCADE,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  matched_categories TEXT NOT NULL DEFAULT '[]',
+  matched_keywords TEXT NOT NULL DEFAULT '[]',
+  relevance TEXT CHECK (relevance IN ('low','medium','high')),
+  explanation TEXT,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','reviewed','dismissed','accepted')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (tender_id, brand_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tbr_brand ON tender_brand_relevance (brand_id, status);
+
+INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabled, cost_per_call_cents, priority, notes) VALUES
+  ('etenders_za', 'eTenders South Africa (National Treasury)', 'discovery', 'free', 1, 0, 15, 'Public JSON endpoints powering etenders.gov.za; paginated, no key.'),
+  ('tenders_ke',  'PPIP Kenya (tenders.go.ke)',                'discovery', 'free', 1, 0, 16, 'Public /api/active-tenders; throttled — backoff on 429.'),
+  ('gdelt',       'GDELT 2.0 news events',                     'discovery', 'free', 1, 0, 60, 'Free DOC API, no key; max 1 request per 5s per terms.');
+`,
+  },
 ];
 
 /**

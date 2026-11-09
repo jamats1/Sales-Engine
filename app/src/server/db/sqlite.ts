@@ -11,9 +11,11 @@ import type {
   ContactPatch, ContactReviewStatus, DashboardStats, DiscoveryFilters, DiscoveryJob, DocumentedProject,
   EmailStatus, EmailVerificationResult, EnrichmentCandidate,
   Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCompany,
-  NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, ProviderAttempt,
+  NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, NewTender,
+  NewTenderRelevance, ProviderAttempt,
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
   ScoringConfig, ScoringWeights, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
+  Tender, TenderBrandRelevance, TenderDocument, TenderListItem, TenderListQuery, TenderRelevanceStatus,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -954,6 +956,151 @@ export class SqliteRepository implements Repository {
     return rows.map(qualificationFromRow);
   }
 
+  // ── tenders (Phase E) ──────────────────────────────────────
+  async upsertTender(t: NewTender): Promise<{ tender: Tender; created: boolean }> {
+    // Identity: (portal, portal_tender_id), then (portal, ref, entity).
+    let existing = this.q(
+      "SELECT * FROM tenders WHERE portal = ? AND portal_tender_id = ?",
+    ).get(t.portal, t.portalTenderId) as any;
+    if (!existing && t.tenderRef) {
+      existing = this.q(
+        "SELECT * FROM tenders WHERE portal = ? AND trim(tender_ref) = trim(?) AND trim(procuring_entity) = trim(?)",
+      ).get(t.portal, t.tenderRef, t.procuringEntity) as any;
+    }
+    if (!existing) {
+      const id = uuid();
+      this.q(
+        `INSERT INTO tenders (id, portal, portal_tender_id, tender_ref, ocid, title, description,
+          procuring_entity, company_id, country_code, province, category, procurement_type, status,
+          published_at, closing_at, estimated_value, currency, tender_url,
+          contact_name, contact_email, contact_phone, raw)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).run(id, t.portal, t.portalTenderId, t.tenderRef, t.ocid, t.title, t.description,
+        t.procuringEntity, t.companyId, t.countryCode, t.province, t.category, t.procurementType,
+        t.status, t.publishedAt, t.closingAt, t.estimatedValue, t.currency, t.tenderUrl,
+        t.contactName, t.contactEmail, t.contactPhone, JSON.stringify({}));
+      return { tender: (await this.getTenderById(id))!, created: true };
+    }
+    // Refresh: record lifecycle changes in tender_events, then update.
+    const tracked: [string, string | null, string | null][] = [
+      ["status", existing.status, t.status],
+      ["closing_at", existing.closing_at, t.closingAt],
+      ["published_at", existing.published_at, t.publishedAt],
+    ];
+    for (const [field, oldV, newV] of tracked) {
+      if ((oldV ?? null) !== (newV ?? null) && newV != null) {
+        this.q(
+          "INSERT INTO tender_events (id, tender_id, field, old_value, new_value) VALUES (?, ?, ?, ?, ?)",
+        ).run(uuid(), existing.id, field, oldV ?? null, newV);
+      }
+    }
+    this.q(
+      `UPDATE tenders SET tender_ref = ?, ocid = ?, title = ?, description = ?, company_id = ?,
+        country_code = ?, province = ?, category = ?, procurement_type = ?, status = ?,
+        published_at = ?, closing_at = ?, estimated_value = ?, currency = ?, tender_url = ?,
+        contact_name = ?, contact_email = ?, contact_phone = ?, last_seen_at = ?, updated_at = ?
+       WHERE id = ?`,
+    ).run(t.tenderRef, t.ocid, t.title, t.description, t.companyId, t.countryCode, t.province,
+      t.category, t.procurementType, t.status, t.publishedAt, t.closingAt, t.estimatedValue,
+      t.currency, t.tenderUrl, t.contactName, t.contactEmail, t.contactPhone, now(), now(), existing.id);
+    return { tender: (await this.getTenderById(existing.id))!, created: false };
+  }
+
+  private async getTenderById(id: string): Promise<Tender | null> {
+    const r = this.q("SELECT * FROM tenders WHERE id = ?").get(id) as any;
+    return r ? tenderFromRow(r) : null;
+  }
+
+  async insertTenderDocument(d: { tenderId: string; fileName: string | null; url: string }): Promise<void> {
+    this.q(
+      "INSERT OR IGNORE INTO tender_documents (id, tender_id, file_name, url) VALUES (?, ?, ?, ?)",
+    ).run(uuid(), d.tenderId, d.fileName, d.url);
+  }
+
+  async upsertTenderRelevance(r: NewTenderRelevance): Promise<TenderBrandRelevance> {
+    const existing = this.q(
+      "SELECT * FROM tender_brand_relevance WHERE tender_id = ? AND brand_id = ?",
+    ).get(r.tenderId, r.brandId) as any;
+    if (existing) {
+      this.q(
+        `UPDATE tender_brand_relevance SET matched_categories = ?, matched_keywords = ?,
+          relevance = ?, explanation = ?, updated_at = ? WHERE id = ?`,
+      ).run(JSON.stringify(r.matchedCategories), JSON.stringify(r.matchedKeywords),
+        r.relevance, r.explanation, now(), existing.id);
+      return tenderRelevanceFromRow(this.q("SELECT * FROM tender_brand_relevance WHERE id = ?").get(existing.id));
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO tender_brand_relevance (id, tender_id, brand_id, matched_categories, matched_keywords,
+        relevance, explanation, status) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, r.tenderId, r.brandId, JSON.stringify(r.matchedCategories),
+      JSON.stringify(r.matchedKeywords), r.relevance, r.explanation, r.status ?? "new");
+    return tenderRelevanceFromRow(this.q("SELECT * FROM tender_brand_relevance WHERE id = ?").get(id));
+  }
+
+  async setTenderRelevanceStatus(brandId: string, relevanceId: string, status: TenderRelevanceStatus): Promise<void> {
+    this.q(
+      "UPDATE tender_brand_relevance SET status = ?, updated_at = ? WHERE id = ? AND brand_id = ?",
+    ).run(status, now(), relevanceId, brandId);
+  }
+
+  async listTenders(opts: TenderListQuery): Promise<{ items: TenderListItem[]; total: number }> {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts.brandId) { where.push("br.brand_id = ?"); params.push(opts.brandId); }
+    if (opts.status) { where.push("t.status = ?"); params.push(opts.status); }
+    if (opts.relevanceStatus) { where.push("br.status = ?"); params.push(opts.relevanceStatus); }
+    if (opts.minRelevance) {
+      const order = { low: 1, medium: 2, high: 3 } as const;
+      where.push(`CASE br.relevance WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 ELSE 0 END >= ${order[opts.minRelevance]}`);
+    }
+    if (opts.countryCode) { where.push("t.country_code = ?"); params.push(opts.countryCode); }
+    if (opts.category) { where.push("(t.category LIKE ? OR t.title LIKE ?)"); params.push(`%${opts.category}%`, `%${opts.category}%`); }
+    if (opts.publishedAfter) { where.push("t.published_at >= ?"); params.push(opts.publishedAfter); }
+    if (opts.closingBefore) { where.push("t.closing_at <= ?"); params.push(opts.closingBefore); }
+    if (opts.closingAfter) { where.push("t.closing_at >= ?"); params.push(opts.closingAfter); }
+    const join = opts.brandId || opts.relevanceStatus || opts.minRelevance
+      ? "JOIN tender_brand_relevance br ON br.tender_id = t.id"
+      : "LEFT JOIN tender_brand_relevance br ON br.tender_id = t.id AND 1 = 0";
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const limit = Math.min(opts.limit ?? 50, 500);
+    const offset = opts.offset ?? 0;
+    const countRow = this.q(`SELECT COUNT(*) AS n FROM tenders t ${join} ${whereSql}`).get(...params) as any;
+    const rows = this.q(
+      `SELECT t.*, br.id AS br_id, br.brand_id AS br_brand_id, br.matched_categories AS br_matched_categories,
+              br.matched_keywords AS br_matched_keywords, br.relevance AS br_relevance,
+              br.explanation AS br_explanation, br.status AS br_status,
+              br.created_at AS br_created_at, br.updated_at AS br_updated_at
+       FROM tenders t ${join} ${whereSql}
+       ORDER BY t.closing_at ASC NULLS LAST, t.published_at DESC NULLS LAST
+       LIMIT ? OFFSET ?`,
+    ).all(...params, limit, offset) as any[];
+    const items: TenderListItem[] = [];
+    for (const r of rows) {
+      const docs = this.q("SELECT * FROM tender_documents WHERE tender_id = ?").all(r.id) as any[];
+      const company = r.company_id
+        ? (this.q("SELECT display_name FROM companies WHERE id = ?").get(r.company_id) as any)
+        : null;
+      items.push({
+        ...tenderFromRow(r),
+        documents: docs.map(tenderDocFromRow),
+        relevance: r.br_id ? tenderRelevanceFromRow({
+          id: r.br_id, tender_id: r.id, brand_id: r.br_brand_id,
+          matched_categories: r.br_matched_categories, matched_keywords: r.br_matched_keywords,
+          relevance: r.br_relevance, explanation: r.br_explanation, status: r.br_status,
+          created_at: r.br_created_at, updated_at: r.br_updated_at,
+        }) : null,
+        companyName: company?.display_name ?? null,
+      });
+    }
+    return { items, total: Number(countRow?.n ?? 0) };
+  }
+
+  async findSourceByUrl(url: string): Promise<Source | null> {
+    const r = this.q("SELECT * FROM sources WHERE source_url = ?").get(url) as any;
+    return r ? sourceFromRow(r) : null;
+  }
+
   close() {
     this.db.close();
   }
@@ -1046,5 +1193,44 @@ function qualificationFromRow(r: any): QualificationScore {
     evidenceConfidence: r.evidence_confidence ?? null, commercialPotential: r.commercial_potential ?? null,
     composite: r.composite ?? null, explanations: parseJson<Record<string, unknown>>(r.explanations, {}),
     model: r.model, scoringVersion: r.scoring_version, computedAt: r.computed_at,
+  };
+}
+
+function sourceFromRow(r: any): Source {
+  return {
+    id: r.id, provider: r.provider, sourceUrl: r.source_url ?? null,
+    accessedAt: r.accessed_at, title: r.title ?? null, sourceType: r.source_type,
+    usageRights: r.usage_rights ?? null, jobId: r.job_id ?? null,
+  };
+}
+
+function tenderFromRow(r: any): Tender {
+  return {
+    id: r.id, portal: r.portal, portalTenderId: r.portal_tender_id,
+    tenderRef: r.tender_ref ?? null, ocid: r.ocid ?? null, title: r.title,
+    description: r.description ?? null, procuringEntity: r.procuring_entity,
+    companyId: r.company_id ?? null, countryCode: r.country_code ?? null,
+    province: r.province ?? null, category: r.category ?? null,
+    procurementType: r.procurement_type ?? null, status: r.status,
+    publishedAt: r.published_at ?? null, closingAt: r.closing_at ?? null,
+    estimatedValue: r.estimated_value ?? null, currency: r.currency ?? null,
+    tenderUrl: r.tender_url ?? null, contactName: r.contact_name ?? null,
+    contactEmail: r.contact_email ?? null, contactPhone: r.contact_phone ?? null,
+    firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function tenderDocFromRow(r: any): TenderDocument {
+  return { id: r.id, tenderId: r.tender_id, fileName: r.file_name ?? null, url: r.url, createdAt: r.created_at };
+}
+
+function tenderRelevanceFromRow(r: any): TenderBrandRelevance {
+  return {
+    id: r.id, tenderId: r.tender_id, brandId: r.brand_id,
+    matchedCategories: parseJson<string[]>(r.matched_categories, []),
+    matchedKeywords: parseJson<string[]>(r.matched_keywords, []),
+    relevance: r.relevance ?? null, explanation: r.explanation ?? null,
+    status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
