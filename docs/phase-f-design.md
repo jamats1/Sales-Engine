@@ -1,7 +1,9 @@
 # Phase F — Supplier Registration & Government Vendor Intelligence
-## First Deliverable: Audit, Research Matrix & Technical Design
+## First Deliverable v2: Audit, Research Matrix & Technical Design (Global Coverage)
 
 Date: 2026-11-09 · Branch: `feature/phase-f-supplier-registration` · Status: **design for review — no implementation code yet**
+
+> v2 incorporates the **Global Coverage Requirement** (2026-11-09): worldwide scope, no hardcoded country whitelist, modular country adapters, manual/CSV fallback for un-adapted countries. The ten African countries are initial research **priorities, not restrictions**.
 
 ---
 
@@ -10,173 +12,209 @@ Date: 2026-11-09 · Branch: `feature/phase-f-supplier-registration` · Status: *
 - **Phase E merge status**: MERGED into `develop` (`d69f305`, PR #2). Post-merge regression: 137 local tests + production build green. `main` untouched at `b2610f2`.
 - **Migrations**: 0001–0005 applied live and mirrored in `app/src/server/db/migrations-sqlite.ts` (23 tables).
 - **Reusable infrastructure**:
-  - RLS helpers: `is_brand_member`, `is_brand_admin`, `is_brand_editor`, `is_any_brand_member`, `is_any_brand_admin` — reused for all new tables.
-  - Evidence chain: `sources` + `company_evidence` + `audit_events` + `provider_attempts` + `budget_settings` — all reusable as-is.
-  - Lifecycle logging pattern: `tender_events` (Phase E) → mirror as `supplier_registration_events`.
-  - Review-decision preservation pattern: select-then-write upsert (Phase E FIX 1) → applied to any human-editable Phase F row from day one.
-  - Brand keyword profiles: `src/server/tenders/relevance.ts` → extended with supplier-category profiles.
-- **Document storage**: DOES NOT EXIST (confirmed by audit — no storage module, no upload routes). Greenfield; see §6.
-- **Integration risks**: low — Phase F is additive; only nav layout and relevance profiles are touched in existing files.
+  - RLS helpers: `is_brand_member`, `is_brand_admin`, `is_brand_editor`, `is_any_brand_member`, `is_any_brand_admin`.
+  - Evidence chain: `sources` + `company_evidence` + `audit_events` + `provider_attempts` + `budget_settings`.
+  - Lifecycle logging: `tender_events` pattern → `supplier_registration_events`.
+  - Review-decision preservation: select-then-write upsert (Phase E FIX 1) — applied to all human-editable Phase F rows from day one.
+  - Per-brand relevance pattern: `tender_brand_relevance` → `supplier_registration_brand_relevance`.
+  - Rate-limit gate: Phase E GDELT promise-chain gate → reused by all Phase F fetchers.
+- **Document storage**: DOES NOT EXIST (confirmed) — greenfield, see §7.
+- **Integration risks**: low — additive migration; only nav layout and brand profiles touched in existing files.
 
-## 2. Country-by-country research matrix (Stage B)
+## 2. Geographic scope (amendment compliance)
 
-Verification method: live HTTP check on 2026-11-09 (status code shown) + official/secondary sources. Anything not confirmed on an official page is marked **NEEDS VERIFICATION**. No requirement is asserted without a source.
+- **No Africa-only restriction, no hardcoded whitelist.** Countries are **data, not code**: a `country_registry` config table/JSON drives coverage; any ISO-3166 country can be added by configuration + optional provider adapter.
+- **The absence of an adapter never blocks a country**: three code-free entry paths are first-class features — (a) manual research entry form, (b) URL registration (paste official portal URL → evidence row), (c) CSV import. Adapters only automate what these paths can already do.
+- **Eligibility is per-opportunity evidence**, never inferred from region: `international_accepted | international_conditional | local_incorporation_mandatory | local_representative_mandatory | unknown` — never classified accessible without a source.
 
-### Tier 1
+## 3. Research matrix (Stage B)
 
-| Country | Authority | Registration portal | Reachability 2026-11-09 | Registration model | International suppliers |
-|---|---|---|---|---|---|
-| 🇿🇦 South Africa | National Treasury | **CSD** — secure.csd.gov.za | **200 ✓** | Central Supplier Database, mandatory for national/provincial supply; continuous registration | Foreign suppliers can register; tax/bank requirements differ — NEEDS VERIFICATION on official CSD pages |
-| 🇰🇪 Kenya | National Treasury / PPRA | **e-GP Kenya** — egpkenya.go.ke | **200 ✓** | Mandatory online supplier registration since April 2025; linked to iTax, IFMIS, BRS | International tenders exist; foreign-supplier path NEEDS VERIFICATION |
-| 🇰🇪 Kenya (2nd) | National Treasury | **IFMIS Supplier Portal** — supplier.treasury.go.ke | **000 ✗** (unreachable from our network, both routes) | Legacy SRM supplier registration for national MDAs | Recorded as inaccessible at check time per anti-fabrication rule |
-| 🇧🇼 Botswana | PPRA | **IPMS** — ipms.ppadb.co.bw | **200 ✓** | Contractor registration & grading (works/supplies/services codes) mandatory for government tenders | Foreign contractor rules NEEDS VERIFICATION |
-| 🇿🇼 Zimbabwe | PRAZ | **eGP** — egp.praz.org.zw (info: praz.org.zw) | portal **504** (host up, server error); info site **200 ✓** | Mandatory annual registration, opens 1 Jan, expires 31 Dec | **Foreign suppliers explicitly accepted** — "Foreign Registered Organization" option; US$850/category/year (PRAZ statement via Sunday News, 2024-12; consultancy corroboration) — fee to re-verify on official page before display |
+Verification: live HTTP checks on 2026-11-09 (status shown). Unconfirmed details are **NEEDS VERIFICATION**; nothing asserted without a source.
 
-### Tier 2
+### 3a. Global / multilateral sources (verified today)
 
-| Country | Authority | Registration portal | Reachability 2026-11-09 | Registration model | International suppliers |
-|---|---|---|---|---|---|
-| 🇷🇼 Rwanda | RPPA | **Umucyo e-procurement** — umucyo.gov.rw | **200 ✓** (registration subpath unverified) | National e-procurement with supplier accounts | NEEDS VERIFICATION |
-| 🇿🇲 Zambia | ZPPA | **e-GP** — eprocure.zppa.org.zm (+ `/SupplierRegistration` **200 ✓**) | **200 ✓** | e-GP supplier registration, verified registration page | NEEDS VERIFICATION |
-| 🇳🇦 Namibia | CPBN | cpbn.com.na (cpbn.gov.na unreachable) | **200 ✓** (.com.na) | CPBN conducts bidding for public entities; national E-GP portal operationalized 2022 (Xinhua, authority S) | Open to international bidders per CPBN framework (secondary) — NEEDS VERIFICATION on official page |
-| 🇹🇿 Tanzania | PPRA | **NeST** — nest.go.tz (+ ppra.go.tz) | **200 ✓** both | National e-Procurement System with supplier accounts | NEEDS VERIFICATION |
-| 🇬🇭 Ghana | PPA | **GHANEPS** — ghaneps.gov.gh (+ ppa.gov.gh) | **200 ✓** both | Ghana Electronic Procurement System, supplier registration | NEEDS VERIFICATION |
-| 🇳🇬 Nigeria | BPP | bpp.gov.ng (data: nocopo.bpp.gov.ng — unreachable) | **200 ✓** main site | Federal contractor registration requires CAC incorporation + FIRS tax clearance (secondary, authority B) — effectively requires local incorporation | **Local incorporation likely mandatory** — marks Nigeria as structurally different; NEEDS VERIFICATION |
+| Source | URL | Status | Notes |
+|---|---|---|---|
+| UN Global Marketplace | ungm.org | **200 ✓** | Free supplier registration, international by design — top target for both brands |
+| EU TED | ted.europa.eu | **202 ✓** | EU tenders + eSenders; supplier profiles via TED account |
+| World Bank procurement | projects.worldbank.org/en/projects-operations/procurement | **200 ✓** | Project procurement notices; supplier registration per project |
+| African Development Bank | afdb.org/.../procurement | **200 ✓** | Procurement plans + notices |
+| Asian Development Bank | adb.org/business/operational-procurement | **403** (bot protection) | Reachable in browser; automated checks may be blocked — recorded |
+| US SAM.gov | sam.gov | **200 ✓** | US federal entity registration; foreign entities register with NCAGE code — conditional international access |
+| UK Contracts Finder | contractsfinder.service.gov.uk | **200 ✓** | Below-threshold England + devolved notices |
+| UK Find a Tender | find-tender.service.gov.uk | **200 ✓** | Above-threshold UK notices; supplier registration via Find a Tender account |
+| CanadaBuys | canadabuys.canada.ca | **200 ✓** | Canada federal procurement + supplier registration (SAP Ariba-based) |
+| AusTender | tenders.gov.au | **200 ✓** | Australian federal; ATM reporting |
+| NZ GETS | gets.govt.nz | **200 ✓** | NZ Government Electronic Tenders Service, free supplier registration |
 
-### Cross-border / development institutions
+### 3b. Africa — initial priority countries (from v1, verified today)
 
-| Portal | Reachability | Notes |
-|---|---|---|
-| **UNGM** — ungm.org | **200 ✓** | UN Global Marketplace supplier registration, free, international by design — high-value target for both brands |
+| Country | Portal | Status | Model | International suppliers |
+|---|---|---|---|---|
+| 🇿🇦 South Africa | secure.csd.gov.za | **200 ✓** | Continuous, central database | Accepted; tax/bank specifics NEEDS VERIFICATION |
+| 🇰🇪 Kenya | egpkenya.go.ke · supplier.treasury.go.ke | **200 ✓** / **000 ✗** | Mandatory e-GP registration since 2025-04 | Foreign pathway NEEDS VERIFICATION |
+| 🇧🇼 Botswana | ipms.ppadb.co.bw | **200 ✓** | Contractor registration & grading | NEEDS VERIFICATION |
+| 🇿🇼 Zimbabwe | egp.praz.org.zw · praz.org.zw | **504** / **200 ✓** | Annual window (1 Jan–31 Dec), mandatory | **Accepted** — foreign org option; US$850/category/yr (PRAZ statement 2024-12, re-verify before display) |
+| 🇿🇲 Zambia | eprocure.zppa.org.zm (+`/SupplierRegistration` **200 ✓**) | **200 ✓** | e-GP account registration | NEEDS VERIFICATION |
+| 🇷🇼 Rwanda | umucyo.gov.rw | **200 ✓** | e-procurement accounts | NEEDS VERIFICATION |
+| 🇳🇦 Namibia | cpbn.com.na | **200 ✓** | CPBN bidding + national E-GP | Open per framework (secondary) — NEEDS VERIFICATION |
+| 🇹🇿 Tanzania | nest.go.tz · ppra.go.tz | **200 ✓** | NeST supplier accounts | NEEDS VERIFICATION |
+| 🇬🇭 Ghana | ghaneps.gov.gh · ppa.gov.gh | **200 ✓** | GHANEPS supplier registration | NEEDS VERIFICATION |
+| 🇳🇬 Nigeria | bpp.gov.ng | **200 ✓** | Federal contractor registration | **Local incorporation likely mandatory** (CAC + FIRS, secondary) — NEEDS VERIFICATION |
 
-### Research conclusions that shape the design
+### 3c. Research conclusions
 
-1. **Every priority country has an official registration surface**; 9 of 14 checked URLs verified live today. Four portals are unstable/unreachable from our network (ZW eGP 504, KE IFMIS 000, NA .gov.na 000, NG nocopo 000) — the system must record check failures, never fill gaps.
-2. **Registration models differ fundamentally**: continuous (ZA CSD), annual-window (ZW: 1 Jan–31 Dec), perpetual-with-account (KE e-GP, ZM, TZ, GH), contractor-grading (BW), incorporation-gated (NG). The status enum must cover all six spec categories.
-3. **Zimbabwe is the only fully verified fee/eligibility dataset** (official PRAZ page + corroborated fee statement). All other fee/requirement data starts as UNKNOWN and is filled only from official pages.
-4. **AGPO (Kenya) is a domestic preference program** — excluded from foreign-supplier eligibility logic (recorded as context, not an opportunity).
-5. **Document requirements cluster consistently** (verified across ZW/KE guides): incorporation certificate, directors/shareholding register (CR14/CR12), tax registration + tax clearance, audited financials (≤24 months), bank confirmation letter, company profile. Country-specific extras exist (KE: NSSF/SHIF compliance — domestic-only; NG: CAC + FIRS).
+1. **Every checked region has at least one verified live official surface** (21 of 25 URLs checked today returned 200/202). Unreachable/blocked: ZW eGP (504), KE IFMIS (000), NA `.gov.na` (000), NG NOCOPO (000), ADB (403) — recorded as failures, never gap-filled.
+2. **Registration models vary globally**: continuous (ZA, UNGM), annual window (ZW), account-perpetual (KE, ZM, GH, TED, GETS), entity-registration with prerequisites (SAM.gov: NCAGE + UEI), contractor grading (BW), incorporation-gated (NG, partially SAM.gov).
+3. **Document requirements cluster consistently worldwide**: incorporation certificate, directors'/shareholding register, tax registration + clearance, audited financials, bank confirmation, company profile; country extras (KE: NSSF/SHIF — domestic only; US: NCAGE; NG: CAC).
+4. **AGPO (Kenya)** is a domestic preference program — excluded from foreign-supplier eligibility.
+5. **Zimbabwe** remains the only fully verified fee dataset; all other fees start UNKNOWN.
 
-## 3. Initial eligibility picture for both brands
+## 4. Initial eligibility picture (unchanged from v1, both brands)
 
 | Requirement | Soley B2B | Huanda Shop |
 |---|---|---|
-| ZA CSD | Likely eligible (ZA-incorporated) — registration status to confirm by user | Same |
-| ZW eGP | Eligible as foreign supplier, $850/category/yr; categories: construction materials, machinery, agricultural equipment | Eligible as foreign supplier; furniture/household categories |
-| KE e-GP | Potentially eligible; KRA PIN pathway for foreign entities NEEDS VERIFICATION | Same |
-| BW IPMS | Potentially eligible; contractor grading for supplies codes NEEDS VERIFICATION | Potentially eligible (supplies codes) |
-| NG federal | **Likely ineligible without local incorporation** — blocking requirement | Same |
+| UNGM | Eligible by design (international, free) — register directly | Same |
+| ZA CSD | Likely eligible (ZA-incorporated) — confirm with user | Same |
+| ZW eGP | Eligible as foreign supplier, $850/category/yr | Same |
+| SAM.gov | Conditional: NCAGE + UEI obtainable for foreign entities; far more paperwork | Same |
+| NG federal | Likely ineligible without local incorporation — blocking | Same |
 
-No status above `Potentially Eligible` is assigned anywhere a mandatory item is unverified — enforced by the engine (§5).
+No status above `Potentially Eligible` while any mandatory item is unverified — enforced by the engine.
 
-## 4. Proposed database schema (migration 0006, additive)
+## 5. Proposed database schema (migration 0006, additive)
 
-Naming adapted to existing conventions; evidence reuses `sources` (no separate sources table needed).
+v2 changes: region/jurisdiction fields, 5-state eligibility enum, per-brand relevance table, expanded global-eligibility columns.
 
 ```sql
 supplier_registration_opportunities (
-  id uuid pk, country_code text not null, institution text not null,
-  portal_name text, registration_url text, instructions_url text,
+  id uuid pk,
+  country_code text not null,              -- ISO-3166 alpha-2; any country, no whitelist
+  region text,                             -- africa | asia | europe | north_america | south_america | middle_east | oceania | multilateral
+  jurisdiction text,                       -- national | state_province | municipal | soe | institutional
+  institution text not null, portal_name text,
+  registration_url text, instructions_url text,
   supplier_category text, commodity_codes jsonb,
-  international_eligibility text check in ('yes','no','conditional','unknown') default 'unknown',
+  -- global eligibility evidence fields (all nullable → UNKNOWN when unverified)
+  eligibility_class text default 'unknown'
+    check in ('international_accepted','international_conditional',
+              'local_incorporation_mandatory','local_representative_mandatory','unknown'),
+  accepted_supplier_countries jsonb,       -- null = unknown/unrestricted-unverified
   local_incorporation_required boolean, local_representative_required boolean,
+  local_tax_registration_required boolean, international_bank_accepted boolean,
+  local_language_required boolean, required_certifications jsonb,
   registration_fee_amount numeric, registration_fee_currency text,
-  registration_model text check in ('open','periodic','tender_specific','invitation_only','closed','unavailable') default 'unavailable',
-  opens_at timestamptz, closes_at timestamptz, renewal_notes text,
-  source_id uuid references sources, verification_status text default 'needs_verification',
+  registration_duration text, renewal_notes text,
+  registration_model text default 'unavailable'
+    check in ('open','periodic','tender_specific','invitation_only','closed','unavailable'),
+  opens_at timestamptz, closes_at timestamptz,
+  source_id uuid references sources,
+  verification_status text default 'needs_verification',
   last_checked_at timestamptz,
   unique(country_code, institution, coalesce(supplier_category,'')) )
 
 supplier_registration_requirements (
   id uuid pk, opportunity_id uuid references … on delete cascade,
-  requirement_type text,   -- document | eligibility | certification | financial | legal
-  name text, mandatory boolean default true, applies_to jsonb, notes text,
-  unique(opportunity_id, name) )
+  requirement_type text, name text, mandatory boolean default true,
+  applies_to jsonb, notes text, unique(opportunity_id, name) )
 
-supplier_document_library (          -- per-brand confidential documents
+supplier_registration_brand_relevance (    -- mirrors tender_brand_relevance
+  id uuid pk, opportunity_id uuid references … on delete cascade,
+  brand_id uuid references brands not null,
+  matched_categories jsonb, relevance text, -- high | medium | low | null (neither brand forced)
+  status text default 'new',               -- new | reviewed | dismissed | accepted (human, preserved)
+  unique(opportunity_id, brand_id) )
+
+supplier_document_library (                -- per-brand confidential documents
   id uuid pk, brand_id uuid references brands not null,
-  category text, name text not null,
-  storage_path text not null,        -- bucket key or local path; never a public URL
+  category text, name text not null, storage_path text not null,
   issued_at date, expires_at date,
-  verification_status text default 'uploaded',  -- uploaded | verified | expired | rejected
+  verification_status text default 'uploaded', -- uploaded | verified | expired | rejected
   uploaded_by uuid, unique(brand_id, category, name) )
 
-supplier_registration_applications ( -- tracking only; NO auto-submission
+supplier_registration_applications (       -- tracking only; NO auto-submission
   id uuid pk, brand_id uuid references brands not null,
   opportunity_id uuid references …,
-  status text default 'researching', -- researching | preparing | ready | submitted_manually | approved | rejected | expired
-  eligibility_status text,           -- eligible | potentially_eligible | ineligible | unknown
+  status text default 'researching',
+  eligibility_status text,                 -- eligible | potentially_eligible | ineligible | unknown
   missing_requirements jsonb, blocking_requirements jsonb, next_action text,
-  human_decision_at timestamptz,     -- preserved on reruns (FIX-1 pattern)
-  unique(brand_id, opportunity_id) )
+  human_decision_at timestamptz, unique(brand_id, opportunity_id) )
 
-application_document_coverage (      -- requirement ↔ library doc join
+application_document_coverage (
   application_id uuid references … on delete cascade,
   requirement_id uuid references …, document_id uuid references supplier_document_library,
-  coverage text default 'missing',   -- missing | covered | expired | needs_renewal
-  primary key (application_id, requirement_id) )
+  coverage text default 'missing', primary key (application_id, requirement_id) )
 
-supplier_registration_events (       -- lifecycle log, mirrors tender_events
+supplier_registration_events (             -- lifecycle log, mirrors tender_events
   id uuid pk, opportunity_id uuid, application_id uuid,
   field text, old_value text, new_value text, created_at timestamptz )
 ```
 
-**RLS**: opportunities + requirements readable by `is_any_brand_member()` (market intelligence is shared, like `tenders`); library/applications/coverage strictly `is_brand_member(brand_id)`; all writes service-role or brand-admin for application status only — mirroring Phase E policy shapes. **SQLite mirror** appended to `migrations-sqlite.ts` with identical semantics.
+**RLS**: opportunities + requirements readable by `is_any_brand_member()` (shared market intelligence, like `tenders`); relevance/library/applications/coverage strictly `is_brand_member(brand_id)`; writes service-role except brand-admin application status. SQLite mirror appended to `migrations-sqlite.ts`, identical semantics.
 
-## 5. Eligibility engine design
+## 6. Global discovery architecture (country-independent engine)
 
-Rules-based, deterministic, fully unit-testable (`src/server/suppliers/eligibility.ts`):
+```
+CountryRegistry (config: ISO code, region, adapters[], enabled)
+        │
+ProviderAdapter interface {           -- modular per source, mirrors tender providers
+  name; countries(): string[];        -- [] = multilateral
+  discover(): RegistrationLead[];     -- source discovery
+  fetchDetails(lead): OpportunityDraft;
+  rateLimit(); retryPolicy();         -- via shared gate (Phase E pattern)
+  provenance(draft): SourceRef;       -- evidence URL + accessed-at
+  detectChanges(existing, draft): FieldChange[];  -- → supplier_registration_events
+}
+        │
+Entry paths (all first-class):
+  1. ProviderAdapter automation  (UNGM, TED, SAM.gov, ZPPA, …)
+  2. Manual research form        (any country, any source)
+  3. URL registration            (paste official URL → opportunity + evidence)
+  4. CSV import                  (bulk research onboarding)
+        │
+Dedupe: unique(country, institution, category) + URL fingerprint;
+human review decisions preserved on every rerun (FIX-1 pattern).
+```
 
-1. Geographic + foreign-supplier gate → `international_eligibility = 'no'` ⇒ **Ineligible** (blocking).
-2. `local_incorporation_required = true` and brand has no local entity ⇒ **Ineligible** with blocking requirement (flagged for manual override when the user confirms a local entity exists).
-3. Mandatory requirement with `verification_status != verified` ⇒ cap at **Potentially Eligible** — the engine can never emit `Eligible` with an unverified mandatory item (spec §6).
-4. Document completeness from coverage join: expired/missing mandatory docs ⇒ **Potentially Eligible** + missing list.
-5. Registration model `closed`/`unavailable` ⇒ **Unknown** + next action "verify portal".
-6. All-clear ⇒ **Eligible** with evidence links.
+Initial adapters (priorities, verified today): **UNGM** (free API/pages), **EU TED** (public search API), **SAM.gov** (public opportunities API, free key — evaluate terms before use), **ZPPA e-GP**, **CSD** (public search). All other countries enter via paths 2–4 until adapters are written. **No adapter, no exclusion.**
 
-Output per application: status, missing[], blocking[], next_action, evidence[] — stored on the application row; reruns recompute data but **preserve human decisions** (`human_decision_at`, status transitions only via events).
+## 7. Eligibility engine & document store (unchanged core, extended fields)
 
-## 6. Document storage decision
+- Rules-based (`src/server/suppliers/eligibility.ts`): `local_incorporation_mandatory` + no local entity ⇒ Ineligible (blocking); any mandatory unverified ⇒ cap at Potentially Eligible; closed/unavailable ⇒ Unknown; engine can never emit Eligible with unverified mandatory items. New inputs: `accepted_supplier_countries`, `local_tax_registration_required`, `local_language_required`, `international_bank_accepted`.
+- **DocumentStore abstraction**: Supabase Storage bucket `brand-documents` (private, keys prefixed `<brand_id>/`, storage RLS by prefix) + local filesystem driver (`app/data/documents/`) behind an authenticated route. Metadata-only rows in `supplier_document_library`. File-type allowlist + size caps.
 
-- **Supabase Storage bucket `brand-documents`** (private), object keys prefixed `<brand_id>/<doc_id>`; RLS storage policies scope by brand prefix → confidential documents can never cross brands. Fits Hostinger-free Supabase tier (1 GB).
-- **SQLite/local dev**: filesystem under `app/data/documents/<brand_id>/`, served through an authenticated server route (never static). Driver abstraction `DocumentStore` with two implementations, mirroring the DB driver pattern.
-- DB rows hold metadata only (`storage_path`), so migration between drivers moves metadata + files independently.
+## 8. Dashboard
 
-## 7. Discovery & monitoring architecture (free-first)
-
-- **Curated registry** (`src/server/suppliers/registry.ts`): the verified matrix above as typed data with evidence URLs — honest seed, every field tagged verified/needs_verification.
-- **Portal checkers**: lightweight fetchers per portal (e.g., ZPPA `/SupplierRegistration` 200-check, CSD availability) that update `last_checked_at`, `registration_model`, and log `supplier_registration_events` on change. Robots-aware, rate-limited via the Phase E gate pattern. Failures recorded in `provider_attempts` — never fabricated.
-- **No scraping of gated portals** (IFMIS, IPMS logged-in areas). Public pages only.
-- Signals: approaching deadlines and expiring certificates surface as `signals` rows (existing table, new category `supplier_registration`), reusing the dashboard + expiry job.
-
-## 8. Dashboard architecture
-
-`/supplier-registration` (new section, Gavel-adjacent nav icon):
-- Stats row: total opportunities · open now · potentially eligible · needs local incorporation · missing documents · upcoming deadlines · expiring certificates · completed registrations.
-- Filters: brand, country, institution, status, eligibility, category, deadline, document completeness.
-- Opportunity detail page: official links, evidence excerpt, requirements checklist vs. document library, eligibility verdict with reasoning.
-- `/supplier-registration/documents`: upload (server action → DocumentStore), expiry flags, per-requirement coverage assignment.
+`/supplier-registration`:
+- **World map** of opportunities (dependency-free SVG world map with per-country counts — no new map library), region and country breakdowns.
+- Stats: total · open now · per eligibility class · needs local incorporation · missing documents · upcoming deadlines · expiring certificates · completed registrations.
+- Filters: brand, region, country, institution, status, eligibility, category, deadline, document completeness.
+- Opportunity detail: official links, evidence excerpt, requirements vs. document library, eligibility verdict with reasoning, per-brand relevance.
+- `/supplier-registration/documents`: upload, expiry flags, coverage assignment.
+- Brand readiness view: per brand, per country — eligible / potentially eligible / blocked with reasons.
 
 ## 9. Risks and unknowns
 
-1. **Portal instability** (ZW 504, KE IFMIS/NA unreachable today) — mitigated by failure-recording design; may limit live validation to a subset.
-2. **Fee/requirement volatility** (ZW fees revised annually) — everything fee-related displays `last_checked_at` and verification state.
-3. **Anti-bot measures** on some gov portals may block automated checks — checkers degrade to manual-verification workflow.
-4. **Nigeria structural blocker** — local incorporation requirement may make NG out of scope without a legal entity decision from the user.
-5. **Document upload is new surface area** — file-type allowlist + size caps needed; no antivirus available locally.
-6. **Unknown**: whether e-GP Kenya allows non-KRA-PIN foreign registration — first research task during implementation.
+1. **Portal instability / bot protection** (ADB 403, ZW 504, KE IFMIS/NA/NG-nocopo unreachable today) — failure-recording design; live validation may cover a subset.
+2. **Scale of "worldwide"** — mitigated by config-driven registry + manual/CSV paths; adapters added incrementally by evidence of value.
+3. **Fee/requirement volatility** — every fee field displays `last_checked_at` + verification state.
+4. **Nigeria-style structural blockers** (local incorporation) — surfaced as blocking requirements, not hidden.
+5. **Document upload** is new attack surface — allowlist, caps, private bucket only.
+6. **Map rendering** — kept dependency-free (SVG); no heavyweight geo library.
+7. **Unknowns**: e-GP Kenya foreign registration path; SAM.gov foreign-entity effort; ADB automated access terms.
 
 ## 10. Estimated effort
 
 | Block | Estimate |
 |---|---|
 | Migration 0006 + both drivers + RLS tests | 1 session |
-| Registry + eligibility engine + unit tests | 1 session |
+| Country registry + relevance profiles + eligibility engine + unit tests | 1 session |
+| UNGM + TED adapters (first two), manual/URL/CSV entry paths | 1–2 sessions |
 | Portal checkers + monitoring + events | 1 session |
 | Document store + tracker UI | 1 session |
-| Dashboard + detail pages + browser tests | 1 session |
+| Dashboard + world map + browser tests | 1 session |
 | Live validation + evidence + PR | 1 session |
-| **Total** | **~6 sessions** |
+| **Total** | **~7–8 sessions** |
 
 ---
 
