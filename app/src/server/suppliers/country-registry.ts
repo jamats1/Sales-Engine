@@ -52,7 +52,50 @@ export interface CountryRegistryEntry {
   notes: string | null;
 }
 
-const ISO_RE = /^[A-Z]{2}$/;
+/**
+ * Complete ISO 3166-1 alpha-2 officially assigned codes (249 entries).
+ * Membership — not formatting — decides validity. Application-specific code
+ * "XX" (multilateral institutions) is handled separately below; it is NOT an
+ * ISO code. Exceptionally/transitionally reserved codes (e.g. UK, AN, EU)
+ * are NOT officially assigned and are rejected.
+ */
+export const ISO3166_ALPHA2: ReadonlySet<string> = new Set([
+  "AD", "AE", "AF", "AG", "AI", "AL", "AM", "AO", "AQ", "AR", "AS", "AT", "AU", "AW", "AX", "AZ",
+  "BA", "BB", "BD", "BE", "BF", "BG", "BH", "BI", "BJ", "BL", "BM", "BN", "BO", "BQ", "BR", "BS", "BT", "BV", "BW", "BY", "BZ",
+  "CA", "CC", "CD", "CF", "CG", "CH", "CI", "CK", "CL", "CM", "CN", "CO", "CR", "CU", "CV", "CW", "CX", "CY", "CZ",
+  "DE", "DJ", "DK", "DM", "DO", "DZ",
+  "EC", "EE", "EG", "EH", "ER", "ES", "ET",
+  "FI", "FJ", "FK", "FM", "FO", "FR",
+  "GA", "GB", "GD", "GE", "GF", "GG", "GH", "GI", "GL", "GM", "GN", "GP", "GQ", "GR", "GS", "GT", "GU", "GW", "GY",
+  "HK", "HM", "HN", "HR", "HT", "HU",
+  "ID", "IE", "IL", "IM", "IN", "IO", "IQ", "IR", "IS", "IT",
+  "JE", "JM", "JO", "JP",
+  "KE", "KG", "KH", "KI", "KM", "KN", "KP", "KR", "KW", "KY", "KZ",
+  "LA", "LB", "LC", "LI", "LK", "LR", "LS", "LT", "LU", "LV", "LY",
+  "MA", "MC", "MD", "ME", "MF", "MG", "MH", "MK", "ML", "MM", "MN", "MO", "MP", "MQ", "MR", "MS", "MT", "MU", "MV", "MW", "MX", "MY", "MZ",
+  "NA", "NC", "NE", "NF", "NG", "NI", "NL", "NO", "NP", "NR", "NU", "NZ",
+  "OM",
+  "PA", "PE", "PF", "PG", "PH", "PK", "PL", "PM", "PN", "PR", "PS", "PT", "PW", "PY",
+  "QA",
+  "RE", "RO", "RS", "RU", "RW",
+  "SA", "SB", "SC", "SD", "SE", "SG", "SH", "SI", "SJ", "SK", "SL", "SM", "SN", "SO", "SR", "SS", "ST", "SV", "SX", "SY", "SZ",
+  "TC", "TD", "TF", "TG", "TH", "TJ", "TK", "TL", "TM", "TN", "TO", "TR", "TT", "TV", "TW", "TZ",
+  "UA", "UG", "UM", "US", "UY", "UZ",
+  "VA", "VC", "VE", "VG", "VI", "VN", "VU",
+  "WF", "WS",
+  "YE", "YT",
+  "ZA", "ZM", "ZW",
+]);
+
+/** Application-specific identifier for multilateral institutions (not ISO). */
+export const MULTILATERAL_CODE = "XX";
+
+/** True when the code is a valid registry key: an assigned ISO-3166 alpha-2
+ *  code, or the application-specific multilateral identifier. */
+export function isValidRegistryCode(isoCode: string): boolean {
+  const code = isoCode.trim().toUpperCase();
+  return code === MULTILATERAL_CODE || ISO3166_ALPHA2.has(code);
+}
 
 /** Curated entries. Facts are null (unknown) until verified — only identity,
  *  structure and research starting points are curated. */
@@ -312,16 +355,17 @@ export function listCountryRegistry(): CountryRegistryEntry[] {
 }
 
 /**
- * Resolve any ISO-3166 alpha-2 code to a registry entry.
+ * Resolve any valid registry code to an entry.
  *  - Curated country → its entry.
- *  - Valid code without curated data → synthesized "unresearched" entry with
- *    every fact null. Worldwide coverage: configuration + manual research can
- *    support ANY country without a provider adapter.
- *  - Invalid format → null (caller must reject the input).
+ *  - Valid assigned ISO code without curated data → synthesized "unresearched"
+ *    entry with every fact null. Worldwide coverage: configuration + manual
+ *    research can support ANY country without a provider adapter.
+ *  - "XX" → the multilateral entry (application-specific, not an ISO code).
+ *  - Unassigned/invalid codes → null (caller must reject the input).
  */
 export function getCountryEntry(isoCode: string): CountryRegistryEntry | null {
   const code = isoCode.trim().toUpperCase();
-  if (!ISO_RE.test(code)) return null;
+  if (!isValidRegistryCode(code)) return null;
   const curated = BY_CODE.get(code);
   if (curated) return curated;
   return {
@@ -337,4 +381,9 @@ export function getCountryEntry(isoCode: string): CountryRegistryEntry | null {
 /** True when the country has curated research data (vs. synthesized fallback). */
 export function isCountryCurated(isoCode: string): boolean {
   return BY_CODE.has(isoCode.trim().toUpperCase());
+}
+
+/** Count sanity guard: ISO 3166-1 currently has 249 officially assigned alpha-2 codes. */
+if (ISO3166_ALPHA2.size !== 249) {
+  throw new Error(`ISO-3166 registry corrupted: expected 249 codes, got ${ISO3166_ALPHA2.size}`);
 }

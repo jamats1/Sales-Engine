@@ -91,17 +91,61 @@ describe("eligibility: unknown foreign-supplier eligibility never produces eligi
     expect(r.explanation).toMatch(/unknown/i);
   });
 
-  it("unknown class + verified source → potentially_eligible at best", () => {
+  it("unknown class stays unknown even with a verified source — verified evidence must REPLACE the class", () => {
     const r = assessEligibility(input({}, { eligibilityClass: "unknown", verificationStatus: "verified" }));
-    expect(r.status).toBe("potentially_eligible");
+    expect(r.status).toBe("unknown");
   });
 
-  it("unknown class + everything else perfect → still not eligible", () => {
+  it("unknown class + everything else perfect → still unknown, never eligible", () => {
     const r = assessEligibility(input(
       { requirements: [req("Company profile", true)], satisfiedRequirements: ["Company profile"] },
       { eligibilityClass: "unknown", verificationStatus: "verified" },
     ));
-    expect(r.status).not.toBe("eligible");
+    expect(r.status).toBe("unknown");
+  });
+});
+
+describe("eligibility: verified-evidence gate for positive acceptance claims", () => {
+  it("international_accepted + needs_verification → never eligible", () => {
+    const r = assessEligibility(input({}, { verificationStatus: "needs_verification", sourceId: null }));
+    expect(r.status).toBe("potentially_eligible");
+    expect(r.explanation).not.toMatch(/verified against an official source/i);
+    expect(r.evidence.some((e) => e.fact === "verification_status")).toBe(true);
+  });
+
+  it("international_accepted + unverifiable → unknown", () => {
+    const r = assessEligibility(input({}, { verificationStatus: "unverifiable", sourceId: null }));
+    expect(r.status).toBe("unknown");
+  });
+
+  it("international_accepted + verified but NO source → never eligible", () => {
+    const r = assessEligibility(input({}, { verificationStatus: "verified", sourceId: null }));
+    expect(r.status).toBe("potentially_eligible");
+    expect(r.evidence.some((e) => e.fact === "source")).toBe(true);
+    expect(r.explanation).not.toMatch(/verified against/i);
+  });
+
+  it("international_accepted + verified + source but NO timestamp → never eligible", () => {
+    const r = assessEligibility(input({}, { verificationStatus: "verified", sourceId: "src-1", lastCheckedAt: null }));
+    expect(r.status).toBe("potentially_eligible");
+    expect(r.evidence.some((e) => e.fact === "last_checked_at")).toBe(true);
+  });
+
+  it("fully verified eligible verdict names its official evidence", () => {
+    const r = assessEligibility(input({
+      requirements: [req("Audited financials", true)],
+      satisfiedRequirements: ["Audited financials"],
+    }));
+    expect(r.status).toBe("eligible");
+    const va = r.evidence.find((e) => e.fact === "verified_acceptance");
+    expect(va).toBeTruthy();
+    expect(va!.detail).toContain("src-1");               // traceable source
+    expect(va!.detail).toContain("2026-11-09");          // verification timestamp
+    expect(r.explanation).toMatch(/official source/i);
+    // satisfied mandatory requirements are evidenced too
+    expect(r.evidence.some((e) => e.fact === "mandatory_requirement" && e.detail.includes("satisfied"))).toBe(true);
+    expect(r.blockingRequirements).toHaveLength(0);
+    expect(r.missingRequirements).toHaveLength(0);
   });
 });
 
@@ -188,7 +232,7 @@ describe("eligibility: conditional acceptance and full happy path", () => {
   it("verified international_accepted, nothing outstanding → eligible", () => {
     const r = assessEligibility(input());
     expect(r.status).toBe("eligible");
-    expect(r.explanation).toMatch(/verified evidence/i);
+    expect(r.explanation).toMatch(/official source/i);
     expect(r.missingRequirements).toHaveLength(0);
     expect(r.blockingRequirements).toHaveLength(0);
   });

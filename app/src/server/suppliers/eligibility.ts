@@ -8,9 +8,13 @@
  *  1. Local incorporation mandatory + no qualifying local entity → INELIGIBLE.
  *  2. Any mandatory unverified requirement → at best POTENTIALLY ELIGIBLE.
  *  3. Closed or unavailable registration → UNKNOWN.
- *  4. Unknown foreign-supplier eligibility NEVER produces ELIGIBLE.
+ *  4. Unknown foreign-supplier eligibility NEVER produces ELIGIBLE — and
+ *     stays UNKNOWN until verified evidence replaces the class.
  *  5. Missing mandatory certifications block full eligibility.
  *  6. Every classification carries an explanation + supporting evidence.
+ *  7. ELIGIBLE additionally requires verified status, a traceable source and
+ *     a verification timestamp on the acceptance claim (enforced here, not
+ *     just by the DB CHECK constraint).
  *
  * Never invents eligibility: null facts keep ceilings low; only verified,
  * positive evidence can raise a classification to ELIGIBLE. The engine is a
@@ -164,17 +168,16 @@ export function assessEligibility(input: EligibilityInput): EligibilityResult {
     }
   }
 
-  // ── Rule 4: unknown foreign-supplier eligibility → never ELIGIBLE ─────
+  // ── Rule 4: unknown foreign-supplier eligibility → UNKNOWN ────────────
+  // Unknown stays unknown until verified evidence REPLACES the class with a
+  // positive classification. A verified source that still reports "unknown"
+  // does not resolve eligibility.
   if (o.eligibilityClass === "unknown") {
     evidence.push({
       fact: "eligibility_class", source: "opportunity",
-      detail: `foreign-supplier eligibility is unverified (verification status: ${o.verificationStatus})`,
+      detail: `foreign-supplier eligibility is unknown (verification status: ${o.verificationStatus})`,
     });
-    if (o.verificationStatus !== "verified") {
-      setCeiling("unknown", "foreign-supplier eligibility is unknown and unverified");
-    } else {
-      setCeiling("potentially_eligible", "foreign-supplier eligibility could not be confirmed even from a verified source");
-    }
+    setCeiling("unknown", "foreign-supplier eligibility is unknown — no verified evidence resolves it");
   } else if (o.eligibilityClass === "international_conditional") {
     evidence.push({
       fact: "eligibility_class", source: "opportunity",
@@ -237,6 +240,11 @@ export function assessEligibility(input: EligibilityInput): EligibilityResult {
       });
       missing.push(req.name);
       unsatisfiedMandatory++;
+    } else {
+      evidence.push({
+        fact: "mandatory_requirement", source: "brand_profile",
+        detail: `mandatory ${req.requirementType} requirement satisfied: "${req.name}"`,
+      });
     }
   }
   if (unsatisfiedMandatory > 0) {
@@ -252,8 +260,43 @@ export function assessEligibility(input: EligibilityInput): EligibilityResult {
     });
     missing.push(cert);
   }
+  for (const cert of o.requiredCertifications.filter((c) => isSatisfied(c))) {
+    evidence.push({
+      fact: "required_certification", source: "brand_profile",
+      detail: `required certification held/verified: "${cert}"`,
+    });
+  }
   if (missingCerts.length > 0) {
     setCeiling("potentially_eligible", `missing mandatory certifications: ${missingCerts.join(", ")}`);
+  }
+
+  // ── Verified-evidence gate: ELIGIBLE requires verified, traceable proof ──
+  // Enforced in the engine (not just the DB CHECK): a positive acceptance
+  // claim without verified status, a traceable source and a verification
+  // timestamp can never produce ELIGIBLE.
+  if (ceiling === "eligible") {
+    if (o.verificationStatus !== "verified") {
+      evidence.push({
+        fact: "verification_status", source: "opportunity",
+        detail: `foreign-supplier acceptance claim (${o.eligibilityClass}) is not verified (status: ${o.verificationStatus})`,
+      });
+      setCeiling(
+        o.verificationStatus === "unverifiable" ? "unknown" : "potentially_eligible",
+        `foreign-supplier acceptance is recorded as "${o.eligibilityClass}" but is not verified`,
+      );
+    } else if (o.sourceId === null) {
+      evidence.push({
+        fact: "source", source: "opportunity",
+        detail: "acceptance is marked verified but no traceable source is linked",
+      });
+      setCeiling("potentially_eligible", "acceptance is marked verified but has no traceable source");
+    } else if (o.lastCheckedAt === null) {
+      evidence.push({
+        fact: "last_checked_at", source: "opportunity",
+        detail: "acceptance is marked verified but has no verification timestamp",
+      });
+      setCeiling("potentially_eligible", "acceptance is marked verified but has no verification timestamp");
+    }
   }
 
   // ── Final classification ───────────────────────────────────────────────
@@ -262,7 +305,12 @@ export function assessEligibility(input: EligibilityInput): EligibilityResult {
   let explanation: string;
   let nextAction: string | null;
   if (status === "eligible") {
-    explanation = `Foreign suppliers are accepted by ${o.institution} and all mandatory requirements and certifications are satisfied. Eligibility is based on verified evidence.`;
+    // Positive verdict: name the official evidence explicitly.
+    evidence.push({
+      fact: "verified_acceptance", source: "opportunity",
+      detail: `foreign-supplier acceptance verified via source ${o.sourceId} (checked ${o.lastCheckedAt})`,
+    });
+    explanation = `Foreign suppliers are accepted by ${o.institution}, verified against an official source (checked ${o.lastCheckedAt}), and all mandatory requirements and certifications are satisfied.`;
     nextAction = "Proceed with registration preparation.";
   } else if (status === "potentially_eligible") {
     explanation = `Potentially eligible: ${reasons.join("; ")}. Outstanding: ${dedupedMissing.slice(0, 5).join("; ") || "verification of conditions"}.`;

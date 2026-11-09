@@ -18,6 +18,7 @@ process.env.SQLITE_PATH = ":memory:";
 let repo: SqliteRepository;
 let soley: Brand;
 let huanda: Brand;
+let verifiedSourceId: string;
 
 const OPP = (over: Partial<NewSupplierRegistrationOpportunity>): NewSupplierRegistrationOpportunity => ({
   countryCode: "ZW", region: "africa", jurisdiction: "national",
@@ -42,6 +43,12 @@ beforeAll(async () => {
   const ids = await seedBrands(repo);
   soley = (await repo.getBrand(ids.soleyId))!;
   huanda = (await repo.getBrand(ids.huandaId))!;
+  const src = await repo.insertSource({
+    provider: "manual", sourceUrl: "https://assess.example/official-terms",
+    title: "Official registration terms", sourceType: "supplier_portal",
+    usageRights: null, jobId: null,
+  });
+  verifiedSourceId = src.id;
 });
 
 afterAll(() => repo.close());
@@ -51,6 +58,8 @@ describe("assessRegistrationOpportunity", () => {
     const { opportunity } = await repo.upsertRegistrationOpportunity(OPP({
       institution: "Cement Board", supplierCategory: "cement and construction materials",
       countryCode: "ZA",
+      // fully verified evidence → the only path to an ELIGIBLE verdict
+      sourceId: verifiedSourceId, verificationStatus: "verified",
     }));
     const summary = await assessRegistrationOpportunity(repo, opportunity);
     expect(summary.results).toHaveLength(2);
@@ -67,6 +76,20 @@ describe("assessRegistrationOpportunity", () => {
     // but a relevance row exists for BOTH brands (explicit "not relevant")
     expect(h.relevanceRecord.relevance).toBeNull();
     expect(h.relevanceRecord.brandId).toBe(huanda.id);
+  });
+
+  it("unverified acceptance claims never yield ELIGIBLE (engine gate, not just DB CHECK)", async () => {
+    const { opportunity } = await repo.upsertRegistrationOpportunity(OPP({
+      institution: "Unverified Acceptance Authority", supplierCategory: "industrial machinery",
+      countryCode: "DE", region: "europe",
+      // international_accepted but needs_verification + no source → capped
+    }));
+    const summary = await assessRegistrationOpportunity(repo, opportunity);
+    const s = summary.results.find((r) => r.brandSlug === "soley-b2b")!;
+    expect(s.match.relevance).toBe("high");
+    expect(s.eligibility?.status).toBe("potentially_eligible");
+    expect(s.eligibility?.explanation).not.toMatch(/verified against an official source/i);
+    expect(s.application!.eligibilityStatus).toBe("potentially_eligible");
   });
 
   it("records relevance for both brands when categories overlap", async () => {
@@ -120,6 +143,7 @@ describe("assessRegistrationOpportunity", () => {
     const { opportunity } = await repo.upsertRegistrationOpportunity(OPP({
       institution: "Preservation Authority", supplierCategory: "solar equipment and inverters",
       countryCode: "KE",
+      sourceId: verifiedSourceId, verificationStatus: "verified",
     }));
     const first = await assessRegistrationOpportunity(repo, opportunity);
     const s1 = first.results.find((r) => r.brandSlug === "soley-b2b")!;

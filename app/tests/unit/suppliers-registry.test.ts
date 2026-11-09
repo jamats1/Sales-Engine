@@ -3,7 +3,7 @@
  * hardcoded whitelist; unknown facts are null, never guessed.
  */
 import { describe, expect, it } from "vitest";
-import { getCountryEntry, isCountryCurated, listCountryRegistry } from "@/server/suppliers/country-registry";
+import { getCountryEntry, isCountryCurated, isValidRegistryCode, ISO3166_ALPHA2, listCountryRegistry } from "@/server/suppliers/country-registry";
 
 describe("country registry: worldwide coverage", () => {
   it("resolves curated countries with identity + research sources", () => {
@@ -42,6 +42,30 @@ describe("country registry: worldwide coverage", () => {
     expect(getCountryEntry("ZZZ")).toBeNull();
     expect(getCountryEntry("")).toBeNull();
     expect(getCountryEntry(" z")).toBeNull();
+  });
+
+  it("rejects unassigned and exceptionally-reserved codes (real ISO membership, not format)", () => {
+    // Format-valid but NOT officially assigned ISO-3166 alpha-2 codes
+    for (const bad of ["ZZ", "UK", "AN", "EU", "XK", "QQ"]) {
+      expect(getCountryEntry(bad), bad).toBeNull();
+    }
+  });
+
+  it("accepts valid assigned codes without curated data (worldwide, no whitelist)", () => {
+    for (const code of ["FJ", "LI", "MC", "VU", "TL", "IS"]) {
+      const entry = getCountryEntry(code)!;
+      expect(entry).not.toBeNull();
+      expect(entry.isoCode).toBe(code);
+      expect(entry.foreignSupplierEligible).toBeNull(); // facts never guessed
+    }
+  });
+
+  it("handles multilateral XX as an application-specific identifier, not an ISO code", () => {
+    expect(isValidRegistryCode("XX")).toBe(true);
+    expect(ISO3166_ALPHA2.has("XX")).toBe(false);
+    expect(getCountryEntry("XX")!.region).toBe("multilateral");
+    // The ISO set itself is complete
+    expect(ISO3166_ALPHA2.size).toBe(249);
   });
 
   it("provides the multilateral XX entry", () => {
