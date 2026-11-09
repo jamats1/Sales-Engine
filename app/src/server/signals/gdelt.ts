@@ -8,8 +8,11 @@
  * a signal category from its title. Articles that match no category are
  * discarded — no signals from unsupported assumptions.
  *
- * Dedupe: the article URL is the signal's source; an existing source row
- * with that URL means the article was already processed.
+ * Dedupe: the article URL is the signal's source. Source rows are GLOBAL —
+ * an existing row is reused, never re-inserted. Duplicate detection is per
+ * (brand, company, source, category) via createSignal, so Soley and Huanda
+ * each receive their own signal from the same article while reruns within
+ * one brand stay idempotent.
  * Expiry: signals expire 90 days after detection (news staleness), or on
  * the tender closing date for tender signals (handled in the tender router).
  */
@@ -17,10 +20,30 @@ import type { Brand, Repository, SignalCategory } from "@/server/db/types";
 import type { FetchJson } from "@/server/tenders/types";
 
 const GDELT_DOC_API = "https://api.gdeltproject.org/api/v2/doc/doc";
-const DELAY_MS = 6000;
+const MIN_INTERVAL_MS = 6000; // GDELT fair-use: ≤1 request per 5s
 const SIGNAL_TTL_DAYS = 90;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Process-wide GDELT request gate: a promise chain serializes every fetch
+ * and enforces the minimum start-to-start interval, so two monitor runs
+ * executing concurrently in this process cannot bypass the provider's
+ * rate limit. (Cross-process limiting is the scheduler's responsibility.)
+ */
+let gdeltChain: Promise<unknown> = Promise.resolve();
+let gdeltLastStart = 0;
+
+export function gdeltRateLimited<T>(fn: () => Promise<T>, minIntervalMs = MIN_INTERVAL_MS): Promise<T> {
+  const run = gdeltChain.then(async () => {
+    const wait = minIntervalMs - (Date.now() - gdeltLastStart);
+    if (wait > 0) await sleep(wait);
+    gdeltLastStart = Date.now();
+    return fn();
+  });
+  gdeltChain = run.catch(() => undefined);
+  return run;
+}
 
 const QUERY_THEMES =
   '(expansion OR "new factory" OR "new plant" OR "new branch" OR "distribution center" OR investment OR "contract award" OR tender OR procurement OR sourcing OR import)';
@@ -68,6 +91,8 @@ export interface GdeltMonitorOptions {
   /** Max companies to monitor this run (each costs one API request). */
   companyLimit?: number;
   maxArticlesPerCompany?: number;
+  /** Override the minimum request interval (tests only; production default 6s). */
+  minIntervalMs?: number;
 }
 
 export interface GdeltMonitorSummary {
@@ -98,22 +123,23 @@ export async function runGdeltMonitor(
   const { items: companies } = await repo.listBrandCompanies(brand.id, {
     sort: "fit", dir: "desc", limit: companyLimit, offset: 0,
   });
-  const t0 = Date.now();
-
   for (const company of companies) {
     const query = `"${company.displayName.replace(/"/g, "")}" ${QUERY_THEMES}`;
-    const url = `${GDELT_DOC_API}?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=${maxArticles}&format=json&format=json`;
+    const url = `${GDELT_DOC_API}?query=${encodeURIComponent(query)}&mode=artlist&maxrecords=${maxArticles}&format=json`;
+    const tCall = Date.now();
     try {
-      const res = (await fetchJson(url)) as { articles?: GdeltArticle[] };
+      const res = (await gdeltRateLimited(() => fetchJson(url), opts.minIntervalMs)) as { articles?: GdeltArticle[] };
       summary.companiesMonitored += 1;
       for (const article of res.articles ?? []) {
         if (!article.url || !article.title) continue;
         summary.articlesSeen += 1;
         const category = classifyArticle(article.title);
         if (!category) { summary.unclassified += 1; continue; }
-        if (await repo.findSourceByUrl(article.url)) { summary.duplicatesSkipped += 1; continue; }
 
-        const source = await repo.insertSource({
+        // Source rows are global: reuse an existing one (another brand may
+        // have processed this article) — duplicate detection happens per
+        // (brand, company, source, category) in createSignal below.
+        const source = (await repo.findSourceByUrl(article.url)) ?? await repo.insertSource({
           provider: "gdelt",
           sourceUrl: article.url,
           title: article.title,
@@ -139,17 +165,16 @@ export async function runGdeltMonitor(
       await repo.recordProviderAttempt({
         brandId: brand.id, companyId: company.id, provider: "gdelt", operation: "search",
         status: "success", error: null, calls: 1, costCents: 0,
-        results: res.articles?.length ?? 0, durationMs: Date.now() - t0, detail: {},
+        results: res.articles?.length ?? 0, durationMs: Date.now() - tCall, detail: {},
       });
     } catch (err) {
       summary.errors += 1;
       await repo.recordProviderAttempt({
         brandId: brand.id, companyId: company.id, provider: "gdelt", operation: "search",
         status: "failed", error: err instanceof Error ? err.message.slice(0, 300) : String(err),
-        calls: 1, costCents: 0, results: 0, durationMs: Date.now() - t0, detail: {},
+        calls: 1, costCents: 0, results: 0, durationMs: Date.now() - tCall, detail: {},
       });
     }
-    await sleep(DELAY_MS); // GDELT fair-use: ≤1 request per 5s
   }
 
   await repo.expireStaleSignals();

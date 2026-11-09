@@ -196,12 +196,12 @@ describe("GDELT monitor: signals, dedupe, expiry", () => {
       ],
     };
     const fetchJson = async () => articles;
-    const first = await runGdeltMonitor(repo, soley, { fetchJson, companyLimit: 5 });
+    const first = await runGdeltMonitor(repo, soley, { fetchJson, companyLimit: 5, minIntervalMs: 0 });
     expect(first.companiesMonitored).toBeGreaterThan(0);
     expect(first.unclassified).toBeGreaterThanOrEqual(1); // weather article discarded
     const created = first.signalsCreated;
 
-    const second = await runGdeltMonitor(repo, soley, { fetchJson, companyLimit: 5 });
+    const second = await runGdeltMonitor(repo, soley, { fetchJson, companyLimit: 5, minIntervalMs: 0 });
     expect(second.signalsCreated).toBe(0); // article URLs already known
     expect(second.duplicatesSkipped).toBeGreaterThan(0);
 
@@ -230,5 +230,155 @@ describe("GDELT monitor: signals, dedupe, expiry", () => {
     expect(expired).toBeGreaterThanOrEqual(1);
     const signals = await repo.listSignals(soley.id, { status: "expired" });
     expect(signals.items.some((s) => s.sourceUrl === "https://news.example/old-signal")).toBe(true);
+  });
+});
+
+// ── Review corrections (acceptance review blockers) ─────────
+
+describe("FIX 1: human review decisions survive reruns", () => {
+  const mkTender = async (n: string) => (await repo.upsertTender({
+    portal: "fixture", portalTenderId: `fix1-${n}`, tenderRef: `FIX1/${n}`,
+    ocid: null, title: `Fixture tender ${n}`, description: null,
+    procuringEntity: "Fixture Municipality", companyId: null,
+    countryCode: "ZA", province: null, category: "Construction",
+    procurementType: null, status: "published",
+    publishedAt: "2026-11-01T00:00:00", closingAt: null,
+    estimatedValue: null, currency: null, tenderUrl: null,
+    contactName: null, contactEmail: null, contactPhone: null,
+  })).tender;
+
+  it("upsertTenderRelevance preserves accepted, dismissed and reviewed; only inserts default to new", async () => {
+    const statuses = ["accepted", "dismissed", "reviewed"] as const;
+    for (const [i, status] of statuses.entries()) {
+      const tender = await mkTender(`status-${i}`);
+      const rel = await repo.upsertTenderRelevance({
+        tenderId: tender.id, brandId: soley.id,
+        matchedCategories: ["Construction"], matchedKeywords: ["cement (title)"],
+        relevance: "high", explanation: "first pass", status: "new",
+      });
+      expect(rel.status).toBe("new");
+      await repo.setTenderRelevanceStatus(soley.id, rel.id, status);
+
+      // A rerun refreshes match data but must NOT touch the human decision.
+      const again = await repo.upsertTenderRelevance({
+        tenderId: tender.id, brandId: soley.id,
+        matchedCategories: ["Construction", "Water"], matchedKeywords: ["cement (title)", "pipe (body)"],
+        relevance: "medium", explanation: "second pass", status: "new",
+      });
+      expect(again.id).toBe(rel.id);
+      expect(again.status).toBe(status); // decision preserved
+      expect(again.matchedKeywords).toEqual(["cement (title)", "pipe (body)"]); // data refreshed
+      expect(again.relevance).toBe("medium");
+      expect(again.explanation).toBe("second pass");
+    }
+  });
+
+  it("full tender discovery rerun after human acceptance keeps the accepted status", async () => {
+    const provider = staticProvider("etenders_za", [CEMENT_TENDER]);
+    await runTenderDiscovery(repo, soley, { providers: [provider] });
+    const listed = await repo.listTenders({ brandId: soley.id, category: "Construction" });
+    const row = listed.items.find((t) => t.tenderRef === "2027/013 A")!;
+    await repo.setTenderRelevanceStatus(soley.id, row.relevance!.id, "accepted");
+
+    await runTenderDiscovery(repo, soley, { providers: [provider] }); // rerun
+    const after = await repo.listTenders({ brandId: soley.id, category: "Construction" });
+    const rel = after.items.find((t) => t.tenderRef === "2027/013 A")!.relevance!;
+    expect(rel.status).toBe("accepted"); // not reset to "new"
+    expect(rel.relevance).toBe("high");   // match data still refreshed
+  });
+});
+
+describe("FIX 2: GDELT cross-brand dedupe", () => {
+  it("same article yields independent Soley + Huanda signals; reruns dedupe per brand; source reused globally", async () => {
+    // One company present in BOTH brands.
+    const company = await repo.insertCompany({
+      canonicalName: "crossbrand fixtures pty ltd", displayName: "Crossbrand Fixtures Pty Ltd",
+      normalizedDomain: "crossbrand.example", website: "https://crossbrand.example",
+      countryCode: "ZA", industry: "construction", description: null,
+      buyerType: null, buyingSignal: null,
+    });
+    for (const brand of [soley, huanda]) {
+      await repo.upsertBrandCompany({
+        brandId: brand.id, companyId: company.id, status: "approved",
+        fitScore: 90, confidence: 90, scoreExplanation: null, flags: [], notes: null,
+      });
+    }
+
+    const articles = {
+      articles: [
+        { url: "https://news.example/crossbrand-expansion", title: "Crossbrand Fixtures announces plant expansion", seendate: "20261108T080000Z", domain: "news.example" },
+      ],
+    };
+    const fetchJson = async () => articles;
+
+    // Soley processes the article first.
+    const s1 = await runGdeltMonitor(repo, soley, { fetchJson, companyLimit: 50, minIntervalMs: 0 });
+    expect(s1.signalsCreated).toBeGreaterThanOrEqual(1);
+
+    // Huanda must STILL get its own signal from the same article
+    // (previously skipped entirely by the global source check).
+    const h1 = await runGdeltMonitor(repo, huanda, { fetchJson, companyLimit: 50, minIntervalMs: 0 });
+    expect(h1.signalsCreated).toBeGreaterThanOrEqual(1);
+
+    const sSignals = await repo.listSignals(soley.id, { companyId: company.id });
+    const hSignals = await repo.listSignals(huanda.id, { companyId: company.id });
+    expect(sSignals.items.some((s) => s.sourceUrl === "https://news.example/crossbrand-expansion")).toBe(true);
+    expect(hSignals.items.some((s) => s.sourceUrl === "https://news.example/crossbrand-expansion")).toBe(true);
+    // Brand isolation: each brand sees only its own signal.
+    expect(sSignals.items.every((s) => s.companyId === company.id)).toBe(true);
+
+    // Reruns: no duplicate signals within either brand.
+    const s2 = await runGdeltMonitor(repo, soley, { fetchJson, companyLimit: 50, minIntervalMs: 0 });
+    const h2 = await runGdeltMonitor(repo, huanda, { fetchJson, companyLimit: 50, minIntervalMs: 0 });
+    expect(s2.signalsCreated).toBe(0);
+    expect(h2.signalsCreated).toBe(0);
+    expect(s2.duplicatesSkipped).toBeGreaterThan(0);
+    expect(h2.duplicatesSkipped).toBeGreaterThan(0);
+
+    // The article's source row is global: exactly one row, reused.
+    const source = await repo.findSourceByUrl("https://news.example/crossbrand-expansion");
+    expect(source).toBeTruthy();
+    const sAgain = await repo.listSignals(soley.id, { companyId: company.id });
+    const hAgain = await repo.listSignals(huanda.id, { companyId: company.id });
+    const sForArticle = sAgain.items.filter((s) => s.sourceUrl === source!.sourceUrl);
+    const hForArticle = hAgain.items.filter((s) => s.sourceUrl === source!.sourceUrl);
+    expect(sForArticle).toHaveLength(1);
+    expect(hForArticle).toHaveLength(1);
+  });
+});
+
+describe("FIX 3: GDELT operational reliability", () => {
+  it("request URL carries exactly one format=json", async () => {
+    const seen: string[] = [];
+    const fetchJson = async (url: string) => { seen.push(url); return { articles: [] }; };
+    await runGdeltMonitor(repo, soley, { fetchJson, companyLimit: 1, minIntervalMs: 0 });
+    expect(seen.length).toBeGreaterThan(0);
+    for (const url of seen) {
+      expect(url.match(/format=json/g)).toHaveLength(1);
+    }
+  });
+
+  it("rate gate serializes concurrent runs and enforces spacing", async () => {
+    const { gdeltRateLimited } = await import("@/server/signals/gdelt");
+    const starts: number[] = [];
+    const job = () => gdeltRateLimited(async () => { starts.push(Date.now()); }, 120);
+    await Promise.all([job(), job(), job()]); // three "concurrent" calls
+    expect(starts).toHaveLength(3);
+    const sorted = [...starts].sort((a, b) => a - b);
+    for (let i = 1; i < sorted.length; i++) {
+      expect(sorted[i]! - sorted[i - 1]!).toBeGreaterThanOrEqual(119);
+    }
+  });
+
+  it("per-company attempt durations are measured individually", async () => {
+    const fetchJson = async () => ({ articles: [] });
+    const before = Date.now();
+    await runGdeltMonitor(repo, soley, { fetchJson, companyLimit: 2, minIntervalMs: 0 });
+    const attempts = await repo.listProviderAttempts(soley.id, { provider: "gdelt", limit: 10 });
+    const fresh = attempts.items.filter((a) => a.createdAt >= new Date(before - 1000).toISOString());
+    expect(fresh.length).toBeGreaterThanOrEqual(1);
+    for (const a of fresh) {
+      expect(a.durationMs).toBeLessThan(30000); // not cumulative across the whole run
+    }
   });
 });

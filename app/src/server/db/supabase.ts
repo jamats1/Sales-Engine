@@ -1029,14 +1029,32 @@ export class SupabaseRepository implements Repository {
   }
 
   async upsertTenderRelevance(r: NewTenderRelevance): Promise<TenderBrandRelevance> {
+    // Select-then-write (mirrors the SQLite driver): on existing rows only the
+    // match data is refreshed — a human review decision (accepted / dismissed /
+    // reviewed) is NEVER reset by a discovery rerun. Only inserts default to "new".
+    const found = await this.sb.from("tender_brand_relevance")
+      .select("*").eq("tender_id", r.tenderId).eq("brand_id", r.brandId).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      const row = this.must(
+        await this.sb.from("tender_brand_relevance")
+          .update({
+            matched_categories: r.matchedCategories, matched_keywords: r.matchedKeywords,
+            relevance: r.relevance, explanation: r.explanation, updated_at: now(),
+          })
+          .eq("id", (found.data as any).id)
+          .select("*").single(),
+      ) as any;
+      return tenderRelevanceFromRow(row);
+    }
     const row = this.must(
       await this.sb.from("tender_brand_relevance")
-        .upsert({
+        .insert({
           tender_id: r.tenderId, brand_id: r.brandId,
           matched_categories: r.matchedCategories, matched_keywords: r.matchedKeywords,
           relevance: r.relevance, explanation: r.explanation,
-          status: r.status ?? "new", updated_at: now(),
-        }, { onConflict: "tender_id,brand_id" })
+          status: r.status ?? "new",
+        })
         .select("*").single(),
     ) as any;
     return tenderRelevanceFromRow(row);

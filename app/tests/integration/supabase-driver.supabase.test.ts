@@ -86,3 +86,62 @@ describe.skipIf(!ready)("SupabaseRepository.listContacts (live project)", () => 
     for (const c of h.items) expect(c.brandId).toBe(huanda.id);
   }, 60000);
 });
+
+describe.skipIf(!ready)("SupabaseRepository.upsertTenderRelevance (live, FIX 1)", () => {
+  let repo: SupabaseRepository;
+  let soley: Brand;
+  let setupError: string | null = null;
+  const tag = `fix1-${Date.now().toString(36)}`;
+
+  beforeAll(async () => {
+    try {
+      repo = new SupabaseRepository(URL, SERVICE);
+      const s = await repo.getBrand("soley-b2b");
+      if (!s) throw new Error("seed brand missing");
+      soley = s;
+    } catch (err) {
+      setupError = err instanceof Error ? err.message.slice(0, 300) : String(err);
+      console.warn(`[fix1-live] skipping — setup failed: ${setupError}`);
+    }
+  }, 60000);
+
+  it("preserves accepted, dismissed and reviewed on rerun; only inserts default to new", async ({ skip }) => {
+    if (setupError) skip();
+    const statuses = ["accepted", "dismissed", "reviewed"] as const;
+    for (const [i, status] of statuses.entries()) {
+      const { tender } = await repo.upsertTender({
+        portal: "fixture", portalTenderId: `${tag}-${i}`, tenderRef: `${tag}/${i}`,
+        ocid: null, title: `FIX1 live fixture ${i}`, description: null,
+        procuringEntity: "FIX1 Fixture Entity", companyId: null,
+        countryCode: "ZA", province: null, category: "Fixture",
+        procurementType: null, status: "published",
+        publishedAt: null, closingAt: null, estimatedValue: null, currency: null,
+        tenderUrl: null, contactName: null, contactEmail: null, contactPhone: null,
+      });
+      const rel = await repo.upsertTenderRelevance({
+        tenderId: tender.id, brandId: soley.id,
+        matchedCategories: ["Fixture"], matchedKeywords: ["k1"],
+        relevance: "high", explanation: "first", status: "new",
+      });
+      expect(rel.status).toBe("new");
+      await repo.setTenderRelevanceStatus(soley.id, rel.id, status);
+
+      // The exact call a discovery rerun makes — previously reset status to "new".
+      const again = await repo.upsertTenderRelevance({
+        tenderId: tender.id, brandId: soley.id,
+        matchedCategories: ["Fixture", "Second"], matchedKeywords: ["k1", "k2"],
+        relevance: "medium", explanation: "second", status: "new",
+      });
+      expect(again.id).toBe(rel.id);
+      expect(again.status).toBe(status); // human decision preserved
+      expect(again.matchedKeywords).toEqual(["k1", "k2"]);
+      expect(again.relevance).toBe("medium");
+
+      // Cleanup this fixture (service role bypasses RLS).
+      const { createClient } = await import("@supabase/supabase-js");
+      const sb = createClient(URL, SERVICE, { auth: { persistSession: false } });
+      await sb.from("tender_brand_relevance").delete().eq("id", rel.id);
+      await sb.from("tenders").delete().eq("id", tender.id);
+    }
+  }, 90000);
+});
