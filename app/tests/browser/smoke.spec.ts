@@ -101,3 +101,19 @@ test("company detail shows account research and six-dimension qualification", as
   await expect(page.getByText(/^Contacts \(/)).toBeVisible();
   await expect(page.getByText(/^Signals \(/)).toBeVisible();
 });
+
+// ── Phase D: provider engine (PERMA) ─────────────────────────
+
+test("providers & budget page renders with free-first defaults", async ({ page }) => {
+  await page.goto("/settings/providers");
+  await expect(page.getByRole("heading", { name: /Providers & Budget/ })).toBeVisible();
+  await expect(page.getByText(/Free-only mode/)).toBeVisible();
+  await expect(page.getByText("Company website team/contact pages")).toBeVisible();
+  await expect(page.getByText("Hunter.io", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /Save budget/i })).toBeVisible();
+});
+
+test("contact enrichment can be triggered from the providers page", async ({ page }) => {
+  await page.goto("/settings/providers");
+  await expect(page.getByRole("button", { name: /Run contact enrichment/i })).toBeVisible();
+});

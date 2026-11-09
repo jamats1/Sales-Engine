@@ -71,6 +71,59 @@ async function throttleHost(url: string): Promise<void> {
   hostLastFetch.set(host, Date.now());
 }
 
+export interface FetchHtmlResult {
+  ok: boolean;
+  status: number | null;
+  finalUrl: string;
+  html: string | null;
+  blockedByRobots: boolean;
+  error: string | null;
+  fetchedAt: string;
+}
+
+/**
+ * Fetch raw HTML for contact extraction (Phase D). Same politeness rules as
+ * politeFetch: robots.txt, honest UA, timeouts, per-host throttling.
+ */
+export async function politeFetchHtml(url: string): Promise<FetchHtmlResult> {
+  const env = getEnv();
+  const base: FetchHtmlResult = {
+    ok: false, status: null, finalUrl: url, html: null,
+    blockedByRobots: false, error: null, fetchedAt: new Date().toISOString(),
+  };
+  if (!(await robotsAllow(url))) {
+    return { ...base, blockedByRobots: true, error: "Blocked by robots.txt" };
+  }
+  await throttleHost(url);
+  try {
+    const res = await fetch(url, {
+      headers: {
+        "user-agent": env.DISCOVERY_USER_AGENT,
+        accept: "text/html,application/xhtml+xml",
+      },
+      signal: AbortSignal.timeout(env.JOB_FETCH_TIMEOUT_MS),
+      redirect: "follow",
+    });
+    base.status = res.status;
+    base.finalUrl = res.url;
+    if (!res.ok) {
+      base.error = `HTTP ${res.status}`;
+      return base;
+    }
+    const ctype = res.headers.get("content-type") ?? "";
+    if (!ctype.includes("text/html") && !ctype.includes("application/xhtml")) {
+      base.error = `Non-HTML content (${ctype.split(";")[0]})`;
+      return base;
+    }
+    base.html = (await res.text()).slice(0, 500_000);
+    base.ok = true;
+    return base;
+  } catch (err) {
+    base.error = err instanceof Error ? err.message.slice(0, 200) : "fetch failed";
+    return base;
+  }
+}
+
 /** Fetch a public page and extract title/meta/text snippet for evidence. */
 export async function politeFetch(url: string): Promise<FetchResult> {
   const env = getEnv();

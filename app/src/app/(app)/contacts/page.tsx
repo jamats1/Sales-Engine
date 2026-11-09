@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
-import { setContactReviewAction } from "@/server/actions";
+import { setContactReviewAction, verifyContactEmailAction } from "@/server/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -9,6 +9,14 @@ import { formatDate } from "@/lib/utils";
 import { ContactForm } from "./contact-form";
 
 export const dynamic = "force-dynamic";
+
+function emailBadgeVariant(s: string): "success" | "destructive" | "secondary" | "warning" | "outline" {
+  if (s === "verified") return "success";
+  if (s === "invalid") return "destructive";
+  if (s === "accept_all") return "warning";
+  if (s === "generated") return "outline";
+  return "secondary";
+}
 
 export default async function ContactsPage({ searchParams }: { searchParams: Promise<{ review?: string }> }) {
   const ctx = await requireAppContext();
@@ -19,11 +27,14 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
   const repo = getRepository();
   const canEdit = ctx.brand.role !== "sales";
 
-  const [{ items, total }, pendingQueue, companies] = await Promise.all([
+  const [{ items, total }, pendingQueue, companies, providerSettings, budget] = await Promise.all([
     repo.listContacts(ctx.brand.id, { reviewStatus: filter, limit: 200 }),
     repo.listContacts(ctx.brand.id, { reviewStatus: "pending", limit: 1 }),
     repo.listBrandCompanies(ctx.brand.id, { limit: 1000, sort: "name", dir: "asc" }),
+    repo.listProviderSettings(),
+    repo.getBudgetSettings(),
   ]);
+  const canVerify = !budget.freeOnly && !!providerSettings.find((s) => s.provider === "hunter_verify")?.enabled;
 
   async function reviewAction(contactId: string, status: string) {
     "use server";
@@ -31,6 +42,13 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
     fd.append("contactIds", contactId);
     fd.set("status", status);
     await setContactReviewAction(fd);
+  }
+
+  async function verifyAction(contactId: string) {
+    "use server";
+    const fd = new FormData();
+    fd.set("contactId", contactId);
+    await verifyContactEmailAction(fd);
   }
 
   return (
@@ -108,9 +126,10 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
                     </td>
                     <td className="pr-3 text-xs">{c.email ?? "—"}</td>
                     <td className="pr-3">
-                      <Badge variant={c.emailStatus === "verified" ? "success" : c.emailStatus === "invalid" ? "destructive" : "secondary"}>
-                        {c.emailStatus}
-                      </Badge>
+                      <Badge variant={emailBadgeVariant(c.emailStatus)}>{c.emailStatus}</Badge>
+                      {c.discoveredBy && (
+                        <div className="mt-0.5 text-[10px] text-muted-foreground">via {c.discoveredBy}</div>
+                      )}
                     </td>
                     <td className="pr-3 text-xs">{c.confidence ?? "—"}</td>
                     <td className="pr-3">
@@ -121,16 +140,23 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
                     <td className="whitespace-nowrap pr-3 text-xs">{formatDate(c.createdAt)}</td>
                     {canEdit && (
                       <td className="whitespace-nowrap pr-6">
-                        {c.reviewStatus === "pending" && (
-                          <div className="flex gap-1">
-                            <form action={reviewAction.bind(null, c.id, "approved")}>
-                              <Button size="sm" variant="outline">Approve</Button>
+                        <div className="flex gap-1">
+                          {c.reviewStatus === "pending" && (
+                            <>
+                              <form action={reviewAction.bind(null, c.id, "approved")}>
+                                <Button size="sm" variant="outline">Approve</Button>
+                              </form>
+                              <form action={reviewAction.bind(null, c.id, "rejected")}>
+                                <Button size="sm" variant="ghost">Reject</Button>
+                              </form>
+                            </>
+                          )}
+                          {canVerify && c.email && (c.emailStatus === "found" || c.emailStatus === "generated") && (
+                            <form action={verifyAction.bind(null, c.id)}>
+                              <Button size="sm" variant="ghost">Verify</Button>
                             </form>
-                            <form action={reviewAction.bind(null, c.id, "rejected")}>
-                              <Button size="sm" variant="ghost">Reject</Button>
-                            </form>
-                          </div>
-                        )}
+                          )}
+                        </div>
                       </td>
                     )}
                   </tr>

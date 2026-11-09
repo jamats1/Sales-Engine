@@ -1,11 +1,13 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { normalizePersonName } from "@/server/normalize/name";
 import type {
-  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, Company,
+  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, Company,
   CompanyDetail, CompanyListItem, CompanyListQuery, CompanyStatus, Contact, ContactListItem,
   ContactPatch, ContactReviewStatus, DashboardStats, DiscoveryFilters, DiscoveryJob,
+  EmailVerificationResult, EnrichmentCandidate,
   Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCompany,
-  NewContact, NewIcpSegment, NewQualificationScore, NewSignal, QualificationScore, Repository,
+  NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, ProviderAttempt,
+  ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
   ScoringConfig, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
 } from "./types";
 
@@ -101,7 +103,27 @@ function contactFromRow(r: any): Contact {
     profileUrl: r.profile_url ?? null, email: r.email ?? null, emailStatus: r.email_status,
     emailSourceId: r.email_source_id ?? null, verificationProvider: r.verification_provider ?? null,
     verifiedAt: r.verified_at ?? null, influence: r.influence ?? null, confidence: r.confidence ?? null,
-    sourceId: r.source_id, reviewStatus: r.review_status, createdAt: r.created_at, updatedAt: r.updated_at,
+    sourceId: r.source_id, reviewStatus: r.review_status,
+    phone: r.phone ?? null, discoveredBy: r.discovered_by ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function providerSettingsFromRow(r: any): ProviderSettings {
+  return {
+    provider: r.provider, label: r.label, kind: r.kind, costTier: r.cost_tier,
+    enabled: !!r.enabled, costPerCallCents: r.cost_per_call_cents,
+    monthlyLimitCents: r.monthly_limit_cents ?? null, dailyCallLimit: r.daily_call_limit ?? null,
+    priority: r.priority, notes: r.notes ?? null, updatedAt: r.updated_at,
+  };
+}
+
+function attemptFromRow(r: any): ProviderAttempt {
+  return {
+    id: r.id, brandId: r.brand_id ?? null, companyId: r.company_id ?? null,
+    provider: r.provider, operation: r.operation, status: r.status,
+    error: r.error ?? null, calls: r.calls, costCents: r.cost_cents, results: r.results,
+    durationMs: r.duration_ms ?? null, detail: r.detail ?? {}, createdAt: r.created_at,
   };
 }
 
@@ -651,7 +673,7 @@ export class SupabaseRepository implements Repository {
       email_status: c.emailStatus, email_source_id: c.emailSourceId,
       verification_provider: c.verificationProvider, verified_at: c.verifiedAt,
       influence: c.influence, confidence: c.confidence, source_id: c.sourceId,
-      review_status: c.reviewStatus,
+      review_status: c.reviewStatus, phone: c.phone ?? null, discovered_by: c.discoveredBy ?? null,
     }).select("*").single());
     return contactFromRow(r);
   }
@@ -672,7 +694,7 @@ export class SupabaseRepository implements Repository {
       fullName: "full_name", role: "role", department: "department", profileUrl: "profile_url",
       email: "email", emailStatus: "email_status", emailSourceId: "email_source_id",
       verificationProvider: "verification_provider", verifiedAt: "verified_at",
-      influence: "influence", confidence: "confidence",
+      influence: "influence", confidence: "confidence", phone: "phone",
     };
     const row: any = {};
     for (const [k, col] of Object.entries(map)) {
@@ -716,6 +738,197 @@ export class SupabaseRepository implements Repository {
       await this.insertAuditEvent({ actorId, brandId, entity: "contact", entityId: id, action: `review:${status}`, metadata: {} });
     }
     return contactIds.length;
+  }
+
+  // ── provider engine (Phase D, PERMA) ───────────────────────
+  async listProviderSettings(): Promise<ProviderSettings[]> {
+    const rows = this.must(await this.sb.from("provider_settings").select("*")
+      .order("priority", { ascending: true }).order("provider", { ascending: true })) as any[];
+    return rows.map(providerSettingsFromRow);
+  }
+
+  async updateProviderSettings(provider: string, patch: ProviderSettingsPatch): Promise<ProviderSettings | null> {
+    const map: Record<string, string> = {
+      enabled: "enabled", costPerCallCents: "cost_per_call_cents",
+      monthlyLimitCents: "monthly_limit_cents", dailyCallLimit: "daily_call_limit",
+      priority: "priority", notes: "notes",
+    };
+    const row: any = {};
+    for (const [k, col] of Object.entries(map)) {
+      if (!(k in patch)) continue;
+      row[col] = (patch as any)[k];
+    }
+    if (Object.keys(row).length > 0) {
+      row.updated_at = now();
+      const r = this.must(await this.sb.from("provider_settings").update(row)
+        .eq("provider", provider).select("*").maybeSingle());
+      return r ? providerSettingsFromRow(r) : null;
+    }
+    const cur = this.must(await this.sb.from("provider_settings").select("*").eq("provider", provider).maybeSingle());
+    return cur ? providerSettingsFromRow(cur) : null;
+  }
+
+  async getBudgetSettings(): Promise<BudgetSettings> {
+    // Service role: ensure the singleton exists (migration already seeds it).
+    await this.sb.from("budget_settings").upsert({ id: true }, { onConflict: "id" });
+    const r = this.must(await this.sb.from("budget_settings").select("*").eq("id", true).single()) as any;
+    return {
+      freeOnly: !!r.free_only, monthlyBudgetCents: r.monthly_budget_cents,
+      dailyCallLimit: r.daily_call_limit ?? null, updatedBy: r.updated_by ?? null, updatedAt: r.updated_at,
+    };
+  }
+
+  async updateBudgetSettings(
+    patch: Partial<Pick<BudgetSettings, "freeOnly" | "monthlyBudgetCents" | "dailyCallLimit">>,
+    actorId: string | null,
+  ): Promise<BudgetSettings> {
+    await this.getBudgetSettings();
+    const row: any = { updated_by: actorId, updated_at: now() };
+    if ("freeOnly" in patch) row.free_only = patch.freeOnly;
+    if ("monthlyBudgetCents" in patch) row.monthly_budget_cents = patch.monthlyBudgetCents;
+    if ("dailyCallLimit" in patch) row.daily_call_limit = patch.dailyCallLimit;
+    this.must(await this.sb.from("budget_settings").update(row).eq("id", true));
+    return this.getBudgetSettings();
+  }
+
+  async recordProviderAttempt(a: NewProviderAttempt): Promise<void> {
+    this.must(await this.sb.from("provider_attempts").insert({
+      brand_id: a.brandId, company_id: a.companyId, provider: a.provider,
+      operation: a.operation, status: a.status, error: a.error, calls: a.calls,
+      cost_cents: a.costCents, results: a.results, duration_ms: a.durationMs, detail: a.detail ?? {},
+    }));
+  }
+
+  async listProviderAttempts(brandId: string, opts?: { provider?: string; limit?: number; offset?: number }) {
+    let q = this.sb.from("provider_attempts").select("*", { count: "exact" })
+      .eq("brand_id", brandId).order("created_at", { ascending: false });
+    if (opts?.provider) q = q.eq("provider", opts.provider);
+    const limit = Math.min(opts?.limit ?? 100, 1000);
+    const offset = opts?.offset ?? 0;
+    q = q.range(offset, offset + limit - 1);
+    const res = await q;
+    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
+    return { total: res.count ?? 0, items: (res.data as any[]).map(attemptFromRow) };
+  }
+
+  async getProviderPerformance(brandId: string): Promise<ProviderPerformance[]> {
+    // Aggregated in application code; attempt/contact volumes per brand are
+    // small by design (bounded enrichment runs).
+    const attempts = this.must(await this.sb.from("provider_attempts")
+      .select("provider, status, results, cost_cents").eq("brand_id", brandId).limit(10000)) as any[];
+    const contacts = this.must(await this.sb.from("contacts")
+      .select("discovered_by, review_status, email_status, sources(provider)")
+      .eq("brand_id", brandId).limit(10000)) as any[];
+    const stats = new Map<string, ProviderPerformance & { provider: string }>();
+    const entry = (p: string) => {
+      if (!stats.has(p)) {
+        stats.set(p, {
+          provider: p, attempts: 0, successes: 0, failures: 0, results: 0, costCents: 0,
+          contactsDiscovered: 0, contactsApproved: 0, emailsVerified: 0,
+          successRate: null, approvalRate: null, costPerApprovedContactCents: null,
+        });
+      }
+      return stats.get(p)!;
+    };
+    for (const a of attempts) {
+      const e = entry(a.provider);
+      e.attempts += 1;
+      if (a.status === "success") e.successes += 1;
+      if (a.status === "failed") e.failures += 1;
+      e.results += a.results ?? 0;
+      e.costCents += a.cost_cents ?? 0;
+    }
+    for (const c of contacts) {
+      const p = c.discovered_by ?? c.sources?.provider;
+      if (!p) continue;
+      const e = entry(p);
+      e.contactsDiscovered += 1;
+      if (c.review_status === "approved") e.contactsApproved += 1;
+      if (c.email_status === "verified") e.emailsVerified += 1;
+    }
+    for (const e of stats.values()) {
+      e.successRate = e.attempts > 0 ? e.successes / e.attempts : null;
+      e.approvalRate = e.contactsDiscovered > 0 ? e.contactsApproved / e.contactsDiscovered : null;
+      e.costPerApprovedContactCents = e.contactsApproved > 0 ? Math.round(e.costCents / e.contactsApproved) : null;
+    }
+    return [...stats.values()].sort((x, y) => x.provider.localeCompare(y.provider));
+  }
+
+  async getMonthlySpendCents(provider?: string): Promise<number> {
+    const d = new Date();
+    const monthStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString();
+    let q = this.sb.from("provider_attempts")
+      .select("cost_cents").gte("created_at", monthStart).limit(100000);
+    if (provider) q = q.eq("provider", provider);
+    const rows = this.must(await q) as any[];
+    return rows.reduce((s, r) => s + (r.cost_cents ?? 0), 0);
+  }
+
+  async getDailyCalls(provider?: string): Promise<number> {
+    const d = new Date();
+    const dayStart = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())).toISOString();
+    let q = this.sb.from("provider_attempts").select("calls").gte("created_at", dayStart).limit(100000);
+    if (provider) q = q.eq("provider", provider);
+    const rows = this.must(await q) as any[];
+    return rows.reduce((s, r) => s + (r.calls ?? 0), 0);
+  }
+
+  async findContactByEmail(brandId: string, email: string): Promise<Contact | null> {
+    const r = this.must(await this.sb.from("contacts").select("*")
+      .eq("brand_id", brandId).ilike("email", email).limit(1).maybeSingle());
+    return r ? contactFromRow(r) : null;
+  }
+
+  async hasRecentAttempt(brandId: string, provider: string, companyId: string, operation: string, withinDays: number): Promise<boolean> {
+    const since = new Date(Date.now() - withinDays * 24 * 3600 * 1000).toISOString();
+    const r = this.must(await this.sb.from("provider_attempts").select("id")
+      .eq("brand_id", brandId).eq("provider", provider).eq("company_id", companyId)
+      .eq("operation", operation).eq("status", "success")
+      .gte("created_at", since).limit(1));
+    return (r as any[]).length > 0;
+  }
+
+  async listEnrichmentCandidates(brandId: string, opts?: { limit?: number; cooldownDays?: number }): Promise<EnrichmentCandidate[]> {
+    const limit = Math.min(opts?.limit ?? 10, 100);
+    const cooldownDays = opts?.cooldownDays ?? 7;
+    const rows = this.must(await this.sb.from("brand_companies")
+      .select("company_id, fit_score, status, companies(id, display_name, normalized_domain, website, created_at)")
+      .eq("brand_id", brandId).neq("status", "rejected").limit(2000)) as any[];
+    const withWeb = rows
+      .map((r) => ({ fit: r.fit_score as number | null, c: r.companies as any }))
+      .filter((x) => x.c && (x.c.normalized_domain || x.c.website));
+    if (withWeb.length === 0) return [];
+    const since = new Date(Date.now() - cooldownDays * 24 * 3600 * 1000).toISOString();
+    const recent = this.must(await this.sb.from("provider_attempts")
+      .select("company_id").eq("brand_id", brandId)
+      .eq("operation", "contact_discovery").eq("status", "success")
+      .gte("created_at", since).limit(10000)) as any[];
+    const skip = new Set(recent.map((r) => r.company_id as string));
+    return withWeb
+      .filter((x) => !skip.has(x.c.id))
+      .sort((a, b) => (b.fit ?? -1) - (a.fit ?? -1) || String(a.c.created_at).localeCompare(String(b.c.created_at)))
+      .slice(0, limit)
+      .map((x) => ({
+        companyId: x.c.id as string, displayName: x.c.display_name as string,
+        normalizedDomain: x.c.normalized_domain ?? null, website: x.c.website ?? null,
+      }));
+  }
+
+  async applyEmailVerification(brandId: string, contactId: string, result: EmailVerificationResult): Promise<Contact | null> {
+    // Email integrity (PERMA §5): verified_at is set ONLY on a genuine
+    // 'verified' result; accept_all explicitly downgrades certainty.
+    const r = this.must(await this.sb.from("contacts").update({
+      email_status: result.status,
+      verification_provider: result.provider,
+      verified_at: result.status === "verified" ? now() : null,
+      updated_at: now(),
+    }).eq("brand_id", brandId).eq("id", contactId).select("*").maybeSingle());
+    await this.insertAuditEvent({
+      actorId: null, brandId, entity: "contact", entityId: contactId,
+      action: `email_verification:${result.status}`,
+      metadata: { provider: result.provider, detail: result.detail ?? null },
+    });
+    return r ? contactFromRow(r) : null;
   }
 
   // ── qualification scores (Phase C) ─────────────────────────
