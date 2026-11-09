@@ -21,6 +21,9 @@ import type {
   SupplierRegistrationRequirement, SupplierRegistrationBrandRelevance, SupplierDocument,
   SupplierRegistrationApplication, DocumentCoverage, SupplierRegistrationEvent, RegistrationListQuery,
   RegistrationApplicationStatus,
+  ContractAward, NewContractAward, AwardLot, NewAwardLot, CompanyRole, CompanyRoleRecord,
+  ProductCategory, ProductRequirement, NewProductRequirement, DemandClass, ResearchTask,
+  ResearchTaskStatus, BuyerAuthorityClass, ConfidenceLevel,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1350,6 +1353,209 @@ export class SqliteRepository implements Repository {
     ).all(...params, opts.limit ?? 100) as any[]).map(sreFromRow);
   }
 
+  // ── Stage 3a: award & buyer intelligence ──────────────────────────────
+
+  async upsertContractAward(a: NewContractAward) {
+    const existing = this.q(
+      "SELECT * FROM contract_awards WHERE portal = ? AND identity_key = ?",
+    ).get(a.portal, a.identityKey) as any;
+    if (existing) {
+      // Repeat ingestion refreshes mutable fields + last_seen; identity immutable.
+      this.q(
+        `UPDATE contract_awards SET portal_award_id = ?, notice_ref = ?, tender_id = ?,
+          title = ?, institution = ?, country_code = ?, total_value = ?, currency = ?,
+          published_at = ?, raw = ?, last_seen_at = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(a.portalAwardId, a.noticeRef, a.tenderId, a.title, a.institution, a.countryCode,
+        a.totalValue, a.currency, a.publishedAt, JSON.stringify(a.raw), now(), now(), existing.id);
+      const row = this.q("SELECT * FROM contract_awards WHERE id = ?").get(existing.id);
+      return { award: awardFromRow(row), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO contract_awards (id, portal, identity_key, portal_award_id, notice_ref,
+        tender_id, title, institution, country_code, total_value, currency, published_at,
+        source_id, raw)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, a.portal, a.identityKey, a.portalAwardId, a.noticeRef, a.tenderId, a.title,
+      a.institution, a.countryCode, a.totalValue, a.currency, a.publishedAt, a.sourceId,
+      JSON.stringify(a.raw));
+    const row = this.q("SELECT * FROM contract_awards WHERE id = ?").get(id);
+    return { award: awardFromRow(row), created: true };
+  }
+
+  async listContractAwards(opts?: { tenderId?: string; limit?: number; offset?: number }) {
+    const where = opts?.tenderId ? "WHERE tender_id = ?" : "";
+    const params: (string | number)[] = opts?.tenderId ? [opts.tenderId] : [];
+    return (this.q(
+      `SELECT * FROM contract_awards ${where} ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...params, opts?.limit ?? 100, opts?.offset ?? 0) as any[]).map(awardFromRow);
+  }
+
+  async upsertAwardLot(l: NewAwardLot) {
+    const existing = this.q(
+      "SELECT * FROM award_lots WHERE award_id = ? AND lot_key = ?",
+    ).get(l.awardId, l.lotKey) as any;
+    if (existing) {
+      // Winner resolution is never undone by ingestion (only resolveAwardWinner changes it).
+      this.q(
+        `UPDATE award_lots SET lot_number = ?, title = ?, scope = ?, winner_name_raw = ?,
+          lot_value = ?, currency = ?, contract_duration = ?, awarded_at = ?, source_id = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(l.lotNumber, l.title, l.scope, l.winnerNameRaw, l.lotValue, l.currency,
+        l.contractDuration, l.awardedAt, l.sourceId, now(), existing.id);
+      const row = this.q("SELECT * FROM award_lots WHERE id = ?").get(existing.id);
+      return { lot: lotFromRow(row), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO award_lots (id, award_id, lot_key, lot_number, title, scope,
+        winner_company_id, winner_resolved_at, winner_name_raw, lot_value, currency, contract_duration,
+        awarded_at, source_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, l.awardId, l.lotKey, l.lotNumber, l.title, l.scope, l.winnerCompanyId,
+      l.winnerCompanyId ? now() : null,
+      l.winnerNameRaw, l.lotValue, l.currency, l.contractDuration, l.awardedAt, l.sourceId);
+    const row = this.q("SELECT * FROM award_lots WHERE id = ?").get(id);
+    return { lot: lotFromRow(row), created: true };
+  }
+
+  async listAwardLots(opts?: { awardId?: string; unresolvedOnly?: boolean; winnerCompanyId?: string; limit?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.awardId) { where.push("award_id = ?"); params.push(opts.awardId); }
+    if (opts?.winnerCompanyId) { where.push("winner_company_id = ?"); params.push(opts.winnerCompanyId); }
+    if (opts?.unresolvedOnly) { where.push("winner_company_id IS NULL"); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return (this.q(
+      `SELECT * FROM award_lots ${whereSql} ORDER BY created_at DESC LIMIT ?`,
+    ).all(...params, opts?.limit ?? 200) as any[]).map(lotFromRow);
+  }
+
+  async resolveAwardWinner(lotId: string, companyId: string | null) {
+    this.q(
+      "UPDATE award_lots SET winner_company_id = ?, winner_resolved_at = ?, updated_at = ? WHERE id = ?",
+    ).run(companyId, companyId ? now() : null, now(), lotId);
+  }
+
+  async upsertCompanyRole(r: { companyId: string; role: CompanyRole; sourceId: string }) {
+    const existing = this.q(
+      "SELECT * FROM company_roles WHERE company_id = ? AND role = ? AND source_id = ?",
+    ).get(r.companyId, r.role, r.sourceId) as any;
+    if (existing) return roleFromRow(existing);
+    const id = uuid();
+    this.q(
+      "INSERT INTO company_roles (id, company_id, role, source_id) VALUES (?, ?, ?, ?)",
+    ).run(id, r.companyId, r.role, r.sourceId);
+    return roleFromRow(this.q("SELECT * FROM company_roles WHERE id = ?").get(id));
+  }
+
+  async listCompanyRoles(companyId: string) {
+    return (this.q(
+      "SELECT * FROM company_roles WHERE company_id = ? ORDER BY created_at DESC",
+    ).all(companyId) as any[]).map(roleFromRow);
+  }
+
+  async listProductCategories(activeOnly = true) {
+    const rows = this.q(
+      `SELECT * FROM product_categories ${activeOnly ? "WHERE active = 1" : ""} ORDER BY slug`,
+    ).all() as any[];
+    return rows.map(categoryFromRow);
+  }
+
+  async upsertProductRequirement(r: NewProductRequirement) {
+    const existing = this.q(
+      "SELECT * FROM product_requirements WHERE identity_key = ?",
+    ).get(r.identityKey) as any;
+    if (existing) {
+      this.q(
+        `UPDATE product_requirements SET description = ?, specifications = ?, quantity = ?,
+          unit = ?, target_price = ?, currency = ?, target_delivery_date = ?, demand_class = ?,
+          source_id = ?, award_lot_id = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(r.description, JSON.stringify(r.specifications), r.quantity, r.unit, r.targetPrice,
+        r.currency, r.targetDeliveryDate, r.demandClass, r.sourceId, r.awardLotId, now(), existing.id);
+      const row = this.q("SELECT * FROM product_requirements WHERE id = ?").get(existing.id);
+      return { requirement: requirementFromRow(row), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO product_requirements (id, identity_key, buyer_company_id, award_lot_id,
+        category_slug, description, specifications, quantity, unit, target_price, currency,
+        target_delivery_date, demand_class, source_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, r.identityKey, r.buyerCompanyId, r.awardLotId, r.categorySlug, r.description,
+      JSON.stringify(r.specifications), r.quantity, r.unit, r.targetPrice, r.currency,
+      r.targetDeliveryDate, r.demandClass, r.sourceId);
+    const row = this.q("SELECT * FROM product_requirements WHERE id = ?").get(id);
+    return { requirement: requirementFromRow(row), created: true };
+  }
+
+  async listProductRequirements(opts?: { buyerCompanyId?: string; awardLotId?: string; demandClass?: DemandClass; limit?: number; offset?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.buyerCompanyId) { where.push("buyer_company_id = ?"); params.push(opts.buyerCompanyId); }
+    if (opts?.awardLotId) { where.push("award_lot_id = ?"); params.push(opts.awardLotId); }
+    if (opts?.demandClass) { where.push("demand_class = ?"); params.push(opts.demandClass); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return (this.q(
+      `SELECT * FROM product_requirements ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...params, opts?.limit ?? 200, opts?.offset ?? 0) as any[]).map(requirementFromRow);
+  }
+
+  async setContactAuthority(brandId: string, contactId: string, a: {
+    publishedTitle: string | null; authorityClass: BuyerAuthorityClass;
+    authorityConfidence: ConfidenceLevel | null; authoritySourceId: string; authorityClassifiedAt: string;
+  }) {
+    // DB CHECKs enforce: classification needs source + timestamp; decision_maker needs title.
+    this.q(
+      `UPDATE contacts SET published_title = ?, authority_class = ?, authority_confidence = ?,
+        authority_source_id = ?, authority_classified_at = ?, updated_at = ?
+      WHERE id = ? AND brand_id = ?`,
+    ).run(a.publishedTitle, a.authorityClass, a.authorityConfidence, a.authoritySourceId,
+      a.authorityClassifiedAt, now(), contactId, brandId);
+  }
+
+  async verifyContactAuthority(brandId: string, contactId: string, verifiedAt: string) {
+    this.q(
+      "UPDATE contacts SET authority_verified_at = ?, updated_at = ? WHERE id = ? AND brand_id = ?",
+    ).run(verifiedAt, now(), contactId, brandId);
+  }
+
+  async enqueueResearchTask(t: { kind: "award_buyer_research"; companyId: string | null; awardLotId: string; payload?: Record<string, unknown> }) {
+    const existing = this.q(
+      "SELECT * FROM research_tasks WHERE kind = ? AND award_lot_id = ?",
+    ).get(t.kind, t.awardLotId) as any;
+    if (existing) return { task: taskFromRow(existing), created: false };
+    const id = uuid();
+    this.q(
+      "INSERT INTO research_tasks (id, kind, company_id, award_lot_id, payload) VALUES (?, ?, ?, ?, ?)",
+    ).run(id, t.kind, t.companyId, t.awardLotId, JSON.stringify(t.payload ?? {}));
+    return { task: taskFromRow(this.q("SELECT * FROM research_tasks WHERE id = ?").get(id)), created: true };
+  }
+
+  async listResearchTasks(opts?: { status?: ResearchTaskStatus; kind?: string; limit?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.status) { where.push("status = ?"); params.push(opts.status); }
+    if (opts?.kind) { where.push("kind = ?"); params.push(opts.kind); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return (this.q(
+      `SELECT * FROM research_tasks ${whereSql} ORDER BY created_at DESC LIMIT ?`,
+    ).all(...params, opts?.limit ?? 100) as any[]).map(taskFromRow);
+  }
+
+  async updateResearchTask(id: string, patch: Partial<Pick<ResearchTask, "status" | "attempts" | "lastError" | "payload" | "companyId">>) {
+    const existing = this.q("SELECT * FROM research_tasks WHERE id = ?").get(id) as any;
+    if (!existing) return;
+    this.q(
+      "UPDATE research_tasks SET status = ?, attempts = ?, last_error = ?, payload = ?, company_id = ?, updated_at = ? WHERE id = ?",
+    ).run(patch.status ?? existing.status, patch.attempts ?? existing.attempts,
+      patch.lastError !== undefined ? patch.lastError : existing.last_error,
+      patch.payload ? JSON.stringify(patch.payload) : existing.payload,
+      patch.companyId !== undefined ? patch.companyId : existing.company_id, now(), id);
+  }
+
   close() {
     this.db.close();
   }
@@ -1411,6 +1617,12 @@ function contactFromRow(r: any): Contact {
     sourceId: r.source_id, reviewStatus: r.review_status,
     phone: r.phone ?? null, discoveredBy: r.discovered_by ?? null,
     flags: parseJson<string[]>(r.flags, []),
+    publishedTitle: r.published_title ?? null,
+    authorityClass: r.authority_class ?? null,
+    authorityConfidence: r.authority_confidence ?? null,
+    authoritySourceId: r.authority_source_id ?? null,
+    authorityClassifiedAt: r.authority_classified_at ?? null,
+    authorityVerifiedAt: r.authority_verified_at ?? null,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
@@ -1572,5 +1784,65 @@ function sreFromRow(r: any): SupplierRegistrationEvent {
     id: r.id, opportunityId: r.opportunity_id ?? null, applicationId: r.application_id ?? null,
     brandId: r.brand_id ?? null, field: r.field, oldValue: r.old_value ?? null,
     newValue: r.new_value ?? null, createdAt: r.created_at,
+  };
+}
+
+function awardFromRow(r: any): ContractAward {
+  return {
+    id: r.id, portal: r.portal, identityKey: r.identity_key,
+    portalAwardId: r.portal_award_id ?? null, noticeRef: r.notice_ref ?? null,
+    tenderId: r.tender_id ?? null, title: r.title, institution: r.institution,
+    countryCode: r.country_code ?? null, totalValue: r.total_value ?? null,
+    currency: r.currency ?? null, publishedAt: r.published_at ?? null,
+    sourceId: r.source_id, raw: parseJson<Record<string, unknown>>(r.raw, {}),
+    firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function lotFromRow(r: any): AwardLot {
+  return {
+    id: r.id, awardId: r.award_id, lotKey: r.lot_key, lotNumber: r.lot_number ?? null,
+    title: r.title ?? null, scope: r.scope ?? null,
+    winnerCompanyId: r.winner_company_id ?? null, winnerNameRaw: r.winner_name_raw ?? null,
+    winnerResolvedAt: r.winner_resolved_at ?? null,
+    lotValue: r.lot_value ?? null, currency: r.currency ?? null,
+    contractDuration: r.contract_duration ?? null, awardedAt: r.awarded_at ?? null,
+    sourceId: r.source_id ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function roleFromRow(r: any): CompanyRoleRecord {
+  return { id: r.id, companyId: r.company_id, role: r.role, sourceId: r.source_id, createdAt: r.created_at };
+}
+
+function categoryFromRow(r: any): ProductCategory {
+  return {
+    slug: r.slug, label: r.label,
+    brandRelevance: parseJson<Record<string, string[]>>(r.brand_relevance, {}),
+    active: !!r.active, createdAt: r.created_at,
+  };
+}
+
+function requirementFromRow(r: any): ProductRequirement {
+  return {
+    id: r.id, identityKey: r.identity_key, buyerCompanyId: r.buyer_company_id,
+    awardLotId: r.award_lot_id ?? null, categorySlug: r.category_slug,
+    description: r.description,
+    specifications: parseJson<Record<string, unknown>>(r.specifications, {}),
+    quantity: r.quantity ?? null, unit: r.unit ?? null,
+    targetPrice: r.target_price ?? null, currency: r.currency ?? null,
+    targetDeliveryDate: r.target_delivery_date ?? null,
+    demandClass: r.demand_class, sourceId: r.source_id,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function taskFromRow(r: any): ResearchTask {
+  return {
+    id: r.id, kind: r.kind, companyId: r.company_id ?? null, awardLotId: r.award_lot_id ?? null,
+    status: r.status, payload: parseJson<Record<string, unknown>>(r.payload, {}),
+    attempts: r.attempts, lastError: r.last_error ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }

@@ -513,6 +513,188 @@ DROP TABLE application_document_coverage;
 ALTER TABLE application_document_coverage_v7 RENAME TO application_document_coverage;
 `,
   },
+  {
+    // Mirrors supabase/migrations/0008_award_intelligence.sql (Stage 3a).
+    // Contacts cannot gain CHECK constraints via ALTER in SQLite, so it is
+    // rebuilt (0003 precedent) with the buyer-authority columns and the
+    // evidence CHECKs. All other tables are new.
+    version: "0008_award_intelligence",
+    sql: `
+CREATE TABLE IF NOT EXISTS contract_awards (
+  id TEXT PRIMARY KEY,
+  portal TEXT NOT NULL,
+  identity_key TEXT NOT NULL,
+  portal_award_id TEXT,
+  notice_ref TEXT,
+  tender_id TEXT REFERENCES tenders(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  institution TEXT NOT NULL,
+  country_code TEXT,
+  total_value REAL,
+  currency TEXT,
+  published_at TEXT,
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  raw TEXT NOT NULL DEFAULT '{}',
+  first_seen_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  last_seen_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (portal, identity_key)
+);
+CREATE INDEX IF NOT EXISTS idx_contract_awards_tender ON contract_awards (tender_id);
+CREATE INDEX IF NOT EXISTS idx_contract_awards_country ON contract_awards (country_code, published_at);
+
+CREATE TABLE IF NOT EXISTS award_lots (
+  id TEXT PRIMARY KEY,
+  award_id TEXT NOT NULL REFERENCES contract_awards(id) ON DELETE CASCADE,
+  lot_key TEXT NOT NULL,
+  lot_number TEXT,
+  title TEXT,
+  scope TEXT,
+  winner_company_id TEXT REFERENCES companies(id) ON DELETE SET NULL,
+  winner_name_raw TEXT,
+  winner_resolved_at TEXT,
+  lot_value REAL,
+  currency TEXT,
+  contract_duration TEXT,
+  awarded_at TEXT,
+  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (award_id, lot_key)
+);
+CREATE INDEX IF NOT EXISTS idx_award_lots_winner ON award_lots (winner_company_id);
+CREATE INDEX IF NOT EXISTS idx_award_lots_unresolved ON award_lots (award_id) WHERE winner_company_id IS NULL;
+
+CREATE TABLE IF NOT EXISTS company_roles (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN (
+    'prime_contractor','tender_winner','project_developer','distributor',
+    'importer','wholesaler','corporate_procurement','institutional_purchasing',
+    'manufacturer')),
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (company_id, role, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_company_roles_role ON company_roles (role, company_id);
+
+CREATE TABLE IF NOT EXISTS product_categories (
+  slug TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  brand_relevance TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+
+CREATE TABLE IF NOT EXISTS product_requirements (
+  id TEXT PRIMARY KEY,
+  identity_key TEXT NOT NULL UNIQUE,
+  buyer_company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  award_lot_id TEXT REFERENCES award_lots(id) ON DELETE SET NULL,
+  category_slug TEXT NOT NULL REFERENCES product_categories(slug),
+  description TEXT NOT NULL,
+  specifications TEXT NOT NULL DEFAULT '{}',
+  quantity REAL,
+  unit TEXT,
+  target_price REAL,
+  currency TEXT,
+  target_delivery_date TEXT,
+  demand_class TEXT NOT NULL CHECK (demand_class IN
+    ('confirmed','publicly_announced','inferred','potential')),
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_product_requirements_buyer ON product_requirements (buyer_company_id, demand_class);
+CREATE INDEX IF NOT EXISTS idx_product_requirements_lot ON product_requirements (award_lot_id);
+
+CREATE TABLE IF NOT EXISTS research_tasks (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('award_buyer_research')),
+  company_id TEXT REFERENCES companies(id) ON DELETE CASCADE,
+  award_lot_id TEXT REFERENCES award_lots(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed')),
+  payload TEXT NOT NULL DEFAULT '{}',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (kind, award_lot_id)
+);
+
+-- Rebuild contacts with buyer-authority columns + evidence CHECKs.
+CREATE TABLE contacts_v8 (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL,
+  company_id TEXT NOT NULL,
+  full_name TEXT NOT NULL,
+  role TEXT,
+  department TEXT,
+  profile_url TEXT,
+  email TEXT,
+  email_status TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (email_status IN ('unknown','found','generated','verified','accept_all','invalid')),
+  email_source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  verification_provider TEXT,
+  verified_at TEXT,
+  influence TEXT,
+  confidence TEXT CHECK (confidence IN ('low','medium','high')),
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending','approved','rejected')),
+  phone TEXT,
+  discovered_by TEXT,
+  flags TEXT NOT NULL DEFAULT '[]',
+  published_title TEXT,
+  authority_class TEXT CHECK (authority_class IS NULL OR authority_class IN
+    ('decision_maker','influencer','gatekeeper','generic')),
+  authority_confidence TEXT CHECK (authority_confidence IS NULL OR authority_confidence IN
+    ('low','medium','high')),
+  authority_source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  authority_classified_at TEXT,
+  authority_verified_at TEXT,
+  normalized_name TEXT GENERATED ALWAYS AS (lower(trim(full_name))) STORED,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  FOREIGN KEY (brand_id, company_id)
+    REFERENCES brand_companies(brand_id, company_id) ON DELETE CASCADE,
+  UNIQUE (brand_id, company_id, normalized_name),
+  UNIQUE (id, brand_id),
+  CHECK (authority_class IS NULL OR
+    (authority_source_id IS NOT NULL AND authority_classified_at IS NOT NULL)),
+  CHECK (authority_class IS NOT 'decision_maker' OR published_title IS NOT NULL)
+);
+INSERT INTO contacts_v8 (id, brand_id, company_id, full_name, role, department,
+  profile_url, email, email_status, email_source_id, verification_provider,
+  verified_at, influence, confidence, source_id, review_status, phone,
+  discovered_by, flags, created_at, updated_at)
+SELECT id, brand_id, company_id, full_name, role, department,
+  profile_url, email, email_status, email_source_id, verification_provider,
+  verified_at, influence, confidence, source_id, review_status, phone,
+  discovered_by, flags, created_at, updated_at
+FROM contacts;
+DROP TABLE contacts;
+ALTER TABLE contacts_v8 RENAME TO contacts;
+CREATE INDEX IF NOT EXISTS idx_contacts_brand_review ON contacts(brand_id, review_status);
+CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts(brand_id, company_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_brand_email
+  ON contacts(brand_id, lower(email)) WHERE email IS NOT NULL;
+
+INSERT OR IGNORE INTO product_categories (slug, label, brand_relevance) VALUES
+  ('industrial-machinery',        'Industrial machinery',                 '{"soley-b2b": ["machinery","machine tools","pumps","valves","compressors","generators","conveyors"]}'),
+  ('construction-materials',      'Construction materials',               '{"soley-b2b": ["cement","concrete","bricks","steel","roofing","pipes","aggregates"]}'),
+  ('agricultural-inputs',         'Agricultural machinery and inputs',    '{"soley-b2b": ["tractors","harvesters","irrigation","fertilizer","seeds","greenhouse"]}'),
+  ('solar-electrical',            'Solar and electrical equipment',       '{"soley-b2b": ["solar","pv panels","inverters","batteries","transformers","cabling"]}'),
+  ('automotive-parts-tyres',      'Automotive parts and tyres',           '{"soley-b2b": ["auto parts","spare parts","tyres","brakes","filters","batteries"]}'),
+  ('pharmaceuticals-healthcare',  'Pharmaceuticals and healthcare products','{"soley-b2b": ["pharmaceuticals","medication","vaccines","healthcare products"]}'),
+  ('medical-consumables',         'Medical consumables',                  '{"soley-b2b": ["syringes","gloves","bandages","diagnostics","laboratory consumables"]}'),
+  ('furniture-homeware',          'Furniture and homeware',               '{"huanda-shop": ["furniture","chairs","tables","homeware","bedding","kitchenware","storage"]}'),
+  ('electronics',                 'Electronics',                          '{"soley-b2b": ["electronics","electrical devices"]}'),
+  ('office-equipment',            'Office equipment',                     '{"huanda-shop": ["office furniture","desks","office chairs","filing","workstations"]}'),
+  ('hospitality-supplies',        'Hospitality supplies',                 '{"huanda-shop": ["hotel supplies","catering equipment","hospitality","guest house"]}'),
+  ('general-wholesale',           'General wholesale commodities',        '{"soley-b2b": ["industrial supplies","consumables","tools","ppe"],"huanda-shop": ["household products","cleaning materials","toiletries"]}');
+`,
+  },
 ];
 
 /**

@@ -34,6 +34,7 @@ async function main() {
     path.join(root, "supabase/migrations/0005_procurement_intelligence.sql"),
     path.join(root, "supabase/migrations/0006_supplier_registration.sql"),
     path.join(root, "supabase/migrations/0007_coverage_document_delete_fix.sql"),
+    path.join(root, "supabase/migrations/0008_award_intelligence.sql"),
     path.join(root, "supabase/seed.sql"),
   ];
   for (const f of files) {

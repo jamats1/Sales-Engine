@@ -367,11 +367,22 @@ export interface Contact {
   discoveredBy: string | null;
   /** Attribution/quality markers (migration 0004): 'group_domain_uncertain' | 'third_party_domain_reassigned' | … */
   flags: string[];
+  /** Buyer-authority evidence (migration 0008). Classification requires
+   *  authoritySourceId + authorityClassifiedAt (DB CHECK); decision_maker
+   *  additionally requires publishedTitle (DB CHECK). */
+  publishedTitle: string | null;
+  authorityClass: BuyerAuthorityClass | null;
+  authorityConfidence: ConfidenceLevel | null;
+  authoritySourceId: string | null;
+  authorityClassifiedAt: string | null;
+  authorityVerifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt" | "phone" | "discoveredBy" | "flags"> & {
+export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt" | "phone" | "discoveredBy" | "flags" |
+  "publishedTitle" | "authorityClass" | "authorityConfidence" | "authoritySourceId" |
+  "authorityClassifiedAt" | "authorityVerifiedAt"> & {
   phone?: string | null;
   discoveredBy?: string | null;
   flags?: string[];
@@ -639,6 +650,37 @@ export interface Repository {
   listDocumentCoverage(applicationId: string): Promise<DocumentCoverage[]>;
   listRegistrationEvents(opts: { opportunityId?: string; applicationId?: string; brandId?: string; limit?: number }): Promise<SupplierRegistrationEvent[]>;
 
+  // ── Stage 3a: award & buyer intelligence ──────────────────────────────
+  /** Identity: (portal, identityKey). Repeat ingestion refreshes lastSeenAt
+   *  and mutable fields; never duplicates. */
+  upsertContractAward(a: NewContractAward): Promise<{ award: ContractAward; created: boolean }>;
+  listContractAwards(opts?: { tenderId?: string; limit?: number; offset?: number }): Promise<ContractAward[]>;
+  /** Identity: (awardId, lotKey). Distinct lots never collapse. */
+  upsertAwardLot(l: NewAwardLot): Promise<{ lot: AwardLot; created: boolean }>;
+  listAwardLots(opts?: { awardId?: string; unresolvedOnly?: boolean; winnerCompanyId?: string; limit?: number }): Promise<AwardLot[]>;
+  /** Auditable winner resolution; null re-opens (unresolves). */
+  resolveAwardWinner(lotId: string, companyId: string | null): Promise<void>;
+  upsertCompanyRole(r: { companyId: string; role: CompanyRole; sourceId: string }): Promise<CompanyRoleRecord>;
+  listCompanyRoles(companyId: string): Promise<CompanyRoleRecord[]>;
+  listProductCategories(activeOnly?: boolean): Promise<ProductCategory[]>;
+  /** Identity: identityKey. Rerun-safe. */
+  upsertProductRequirement(r: NewProductRequirement): Promise<{ requirement: ProductRequirement; created: boolean }>;
+  listProductRequirements(opts?: { buyerCompanyId?: string; awardLotId?: string; demandClass?: DemandClass; limit?: number; offset?: number }): Promise<ProductRequirement[]>;
+  /** Evidence-backed authority classification (DB CHECKs enforce evidence). */
+  setContactAuthority(brandId: string, contactId: string, a: {
+    publishedTitle: string | null;
+    authorityClass: BuyerAuthorityClass;
+    authorityConfidence: ConfidenceLevel | null;
+    authoritySourceId: string;
+    authorityClassifiedAt: string;
+  }): Promise<void>;
+  /** Human verification of an existing classification. */
+  verifyContactAuthority(brandId: string, contactId: string, verifiedAt: string): Promise<void>;
+  /** One research task per (kind, awardLotId) — dedupe built in. */
+  enqueueResearchTask(t: { kind: "award_buyer_research"; companyId: string | null; awardLotId: string; payload?: Record<string, unknown> }): Promise<{ task: ResearchTask; created: boolean }>;
+  listResearchTasks(opts?: { status?: ResearchTaskStatus; kind?: string; limit?: number }): Promise<ResearchTask[]>;
+  updateResearchTask(id: string, patch: Partial<Pick<ResearchTask, "status" | "attempts" | "lastError" | "payload" | "companyId">>): Promise<void>;
+
   close?(): void;
 }
 
@@ -870,4 +912,110 @@ export interface RegistrationListQuery {
 
 export interface RegistrationListItem extends SupplierRegistrationOpportunity {
   relevance: SupplierRegistrationBrandRelevance | null;
+}
+
+// ── Stage 3a: award & buyer intelligence (migration 0008) ──
+
+export type CompanyRole =
+  | "prime_contractor" | "tender_winner" | "project_developer" | "distributor"
+  | "importer" | "wholesaler" | "corporate_procurement"
+  | "institutional_purchasing" | "manufacturer";
+export type DemandClass = "confirmed" | "publicly_announced" | "inferred" | "potential";
+export type BuyerAuthorityClass = "decision_maker" | "influencer" | "gatekeeper" | "generic";
+export type ResearchTaskStatus = "pending" | "running" | "done" | "failed";
+
+export interface ContractAward {
+  id: string;
+  portal: string;
+  /** App-computed identity: tier1 portal_award_id / tier2 notice_ref+institution / tier3 fallback hash. */
+  identityKey: string;
+  portalAwardId: string | null;
+  noticeRef: string | null;
+  tenderId: string | null;
+  title: string;
+  institution: string;
+  countryCode: string | null;
+  /** Published contract value — the buyer's contract, NEVER our revenue. */
+  totalValue: number | null;
+  currency: string | null;
+  publishedAt: string | null;
+  sourceId: string;
+  raw: Record<string, unknown>;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewContractAward = Omit<ContractAward, "id" | "firstSeenAt" | "lastSeenAt" | "createdAt" | "updatedAt">;
+
+export interface AwardLot {
+  id: string;
+  awardId: string;
+  /** App-computed: lotNumber|lower(trim(winnerNameRaw)) — distinct lots never collapse. */
+  lotKey: string;
+  lotNumber: string | null;
+  title: string | null;
+  scope: string | null;
+  /** null = winner UNRESOLVED (never guessed). */
+  winnerCompanyId: string | null;
+  winnerNameRaw: string | null;
+  winnerResolvedAt: string | null;
+  lotValue: number | null;
+  currency: string | null;
+  contractDuration: string | null;
+  awardedAt: string | null;
+  sourceId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewAwardLot = Omit<AwardLot, "id" | "winnerResolvedAt" | "createdAt" | "updatedAt">;
+
+export interface CompanyRoleRecord {
+  id: string;
+  companyId: string;
+  role: CompanyRole;
+  sourceId: string;
+  createdAt: string;
+}
+
+export interface ProductCategory {
+  slug: string;
+  label: string;
+  brandRelevance: Record<string, string[]>;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface ProductRequirement {
+  id: string;
+  /** App-computed dedupe: buyer|category|description|awardLot. */
+  identityKey: string;
+  buyerCompanyId: string;
+  awardLotId: string | null;
+  categorySlug: string;
+  description: string;
+  specifications: Record<string, unknown>;
+  quantity: number | null;      // null unless published — never invented
+  unit: string | null;
+  targetPrice: number | null;   // null unless published
+  currency: string | null;
+  targetDeliveryDate: string | null;
+  demandClass: DemandClass;
+  sourceId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewProductRequirement = Omit<ProductRequirement, "id" | "createdAt" | "updatedAt">;
+
+export interface ResearchTask {
+  id: string;
+  kind: "award_buyer_research";
+  companyId: string | null;
+  awardLotId: string | null;
+  status: ResearchTaskStatus;
+  payload: Record<string, unknown>;
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
 }
