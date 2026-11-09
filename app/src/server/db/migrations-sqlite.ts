@@ -144,6 +144,110 @@ CREATE INDEX IF NOT EXISTS idx_qual_scores_latest
   ON qualification_scores(brand_id, company_id, computed_at DESC);
 `,
   },
+  {
+    // Mirrors supabase/migrations/0003_provider_engine.sql.
+    // SQLite cannot alter a CHECK constraint, so contacts is rebuilt with
+    // the widened email_status enum plus the new provenance columns.
+    version: "0003_provider_engine",
+    sql: `
+CREATE TABLE IF NOT EXISTS provider_settings (
+  provider TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('discovery','contact','verification','ai')),
+  cost_tier TEXT NOT NULL DEFAULT 'free' CHECK (cost_tier IN ('free','paid')),
+  enabled INTEGER NOT NULL DEFAULT 1,
+  cost_per_call_cents INTEGER NOT NULL DEFAULT 0,
+  monthly_limit_cents INTEGER,
+  daily_call_limit INTEGER,
+  priority INTEGER NOT NULL DEFAULT 100,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+
+CREATE TABLE IF NOT EXISTS budget_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  free_only INTEGER NOT NULL DEFAULT 1,
+  monthly_budget_cents INTEGER NOT NULL DEFAULT 0,
+  daily_call_limit INTEGER,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+INSERT OR IGNORE INTO budget_settings (id) VALUES (1);
+
+CREATE TABLE IF NOT EXISTS provider_attempts (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT REFERENCES brands(id) ON DELETE CASCADE,
+  company_id TEXT,
+  provider TEXT NOT NULL,
+  operation TEXT NOT NULL CHECK (operation IN ('search','contact_discovery','email_verification','ai_extract')),
+  status TEXT NOT NULL CHECK (status IN ('success','failed','skipped')),
+  error TEXT,
+  calls INTEGER NOT NULL DEFAULT 1,
+  cost_cents INTEGER NOT NULL DEFAULT 0,
+  results INTEGER NOT NULL DEFAULT 0,
+  duration_ms INTEGER,
+  detail TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_provider_attempts_brand ON provider_attempts(brand_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_attempts_provider ON provider_attempts(provider, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_provider_attempts_company ON provider_attempts(provider, company_id, created_at DESC);
+
+-- Rebuild contacts: widen email_status CHECK + add phone / discovered_by.
+CREATE TABLE contacts_new (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL,
+  company_id TEXT NOT NULL,
+  full_name TEXT NOT NULL,
+  role TEXT,
+  department TEXT,
+  profile_url TEXT,
+  email TEXT,
+  email_status TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (email_status IN ('unknown','found','generated','verified','accept_all','invalid')),
+  email_source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  verification_provider TEXT,
+  verified_at TEXT,
+  influence TEXT,
+  confidence TEXT CHECK (confidence IN ('low','medium','high')),
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending','approved','rejected')),
+  phone TEXT,
+  discovered_by TEXT,
+  normalized_name TEXT GENERATED ALWAYS AS (lower(trim(full_name))) STORED,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  FOREIGN KEY (brand_id, company_id)
+    REFERENCES brand_companies(brand_id, company_id) ON DELETE CASCADE,
+  UNIQUE (brand_id, company_id, normalized_name)
+);
+INSERT INTO contacts_new (id, brand_id, company_id, full_name, role, department,
+  profile_url, email, email_status, email_source_id, verification_provider,
+  verified_at, influence, confidence, source_id, review_status, created_at, updated_at)
+SELECT id, brand_id, company_id, full_name, role, department,
+  profile_url, email, email_status, email_source_id, verification_provider,
+  verified_at, influence, confidence, source_id, review_status, created_at, updated_at
+FROM contacts;
+DROP TABLE contacts;
+ALTER TABLE contacts_new RENAME TO contacts;
+CREATE INDEX IF NOT EXISTS idx_contacts_brand_review ON contacts(brand_id, review_status);
+CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts(brand_id, company_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_brand_email
+  ON contacts(brand_id, lower(email)) WHERE email IS NOT NULL;
+
+-- Seed the provider registry (same rows as the Supabase migration).
+INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabled, cost_per_call_cents, priority, notes) VALUES
+  ('csv',                'CSV import',                          'discovery',    'free', 1, 0, 10,  'User-supplied research files.'),
+  ('wikidata',           'Wikidata (open dataset)',             'discovery',    'free', 1, 0, 20,  'Free SPARQL endpoint; no key required.'),
+  ('google_cse',         'Google Programmable Search',          'discovery',    'free', 1, 0, 30,  'Free tier 100 queries/day; requires GOOGLE_CSE_API_KEY + GOOGLE_CSE_CX.'),
+  ('team_page',          'Company website team/contact pages',  'contact',      'free', 1, 0, 10,  'Polite fetch of public pages; robots.txt honored.'),
+  ('email_pattern',      'Email pattern candidate generator',   'contact',      'free', 1, 0, 90,  'Generated candidates only — never verified automatically.'),
+  ('google_cse_contact', 'Google CSE contact snippets',         'contact',      'free', 1, 0, 40,  'Shares the google_cse credentials and daily quota.'),
+  ('hunter',             'Hunter.io',                           'contact',      'paid', 0, 10, 50, 'Optional paid adapter. Requires HUNTER_API_KEY; verify pricing before enabling.'),
+  ('hunter_verify',      'Hunter.io email verifier',            'verification', 'paid', 0, 10, 50, 'Only a real verifier response may set email_status=verified.');
+`,
+  },
 ];
 
 /**

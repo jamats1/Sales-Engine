@@ -4,7 +4,7 @@ import { logoutAction, switchBrandAction } from "@/server/actions";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Building2, Radar, Globe2, ClipboardCheck, Settings, LogOut,
-  Target, Activity, Users,
+  Target, Activity, Users, Plug,
 } from "lucide-react";
 
 const NAV = [
@@ -17,6 +17,7 @@ const NAV = [
   { href: "/sources", label: "Sources", icon: Globe2 },
   { href: "/review", label: "Review Queue", icon: ClipboardCheck },
   { href: "/settings", label: "Settings", icon: Settings },
+  { href: "/settings/providers", label: "Providers", icon: Plug },
 ];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {

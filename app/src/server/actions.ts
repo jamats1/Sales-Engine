@@ -475,3 +475,128 @@ export async function setContactReviewAction(formData: FormData) {
   await repo.setContactReviewStatus(ctx.brand.id, ids, status as never, ctx.user.id);
   revalidatePath("/contacts");
 }
+
+// ── provider engine (Phase D, PERMA) ─────────────────────────
+// Settings are platform-level: governed by users who are admin in ANY brand.
+
+function requirePlatformAdmin(ctx: Ctx): { error: string } | null {
+  if (!ctx.brands.some((b) => b.role === "admin")) {
+    return { error: "Only a brand admin can manage provider and budget settings." };
+  }
+  return null;
+}
+
+export async function updateProviderSettingsAction(_prev: { error: string | null; saved: boolean }, formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requirePlatformAdmin(ctx);
+  if (deny) return { ...deny, saved: false };
+  const provider = String(formData.get("provider") ?? "");
+  if (!provider) return { error: "Missing provider.", saved: false };
+  const num = (k: string): number | null | undefined => {
+    const v = formData.get(k);
+    if (v == null) return undefined;
+    const s = String(v).trim();
+    if (s === "") return null;
+    const n = Number(s);
+    return Number.isFinite(n) && n >= 0 ? n : undefined;
+  };
+  const repo = getRepository();
+  const updated = await repo.updateProviderSettings(provider, {
+    enabled: String(formData.get("enabled")) === "on",
+    ...(num("dailyCallLimit") !== undefined ? { dailyCallLimit: num("dailyCallLimit")! } : {}),
+    ...(num("monthlyLimitCents") !== undefined ? { monthlyLimitCents: num("monthlyLimitCents")! } : {}),
+    ...(num("priority") !== undefined ? { priority: num("priority")! } : {}),
+  });
+  if (!updated) return { error: "Unknown provider.", saved: false };
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "provider_settings", entityId: provider,
+    action: "update", metadata: { enabled: updated.enabled },
+  });
+  revalidatePath("/settings/providers");
+  return { error: null, saved: true };
+}
+
+export async function updateBudgetSettingsAction(_prev: { error: string | null; saved: boolean }, formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requirePlatformAdmin(ctx);
+  if (deny) return { ...deny, saved: false };
+  const dollars = Number(String(formData.get("monthlyBudgetDollars") ?? "0"));
+  const dailyRaw = String(formData.get("dailyCallLimit") ?? "").trim();
+  const daily = dailyRaw === "" ? null : Math.max(0, Math.floor(Number(dailyRaw)));
+  if (!Number.isFinite(dollars) || dollars < 0) return { error: "Invalid budget.", saved: false };
+  if (dailyRaw !== "" && !Number.isFinite(daily)) return { error: "Invalid daily limit.", saved: false };
+  const repo = getRepository();
+  await repo.updateBudgetSettings({
+    freeOnly: String(formData.get("freeOnly")) === "on",
+    monthlyBudgetCents: Math.round(dollars * 100),
+    dailyCallLimit: daily,
+  }, ctx.user.id);
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "budget_settings", entityId: null,
+    action: "update",
+    metadata: { freeOnly: String(formData.get("freeOnly")) === "on", monthlyBudgetDollars: dollars, dailyCallLimit: daily },
+  });
+  revalidatePath("/settings/providers");
+  return { error: null, saved: true };
+}
+
+export interface EnrichmentActionState {
+  error: string | null;
+  summary: string | null;
+}
+
+export async function runContactEnrichmentAction(_prev: EnrichmentActionState, formData: FormData): Promise<EnrichmentActionState> {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) return { error: deny.error, summary: null };
+  const companyLimit = Math.min(Math.max(1, Number(formData.get("companyLimit") ?? 5) || 5), 20);
+  const repo = getRepository();
+  const { runContactEnrichment } = await import("@/server/contacts/router");
+  const summary = await runContactEnrichment(repo, ctx.brand, { companyLimit });
+  revalidatePath("/contacts");
+  revalidatePath("/settings/providers");
+  return {
+    error: null,
+    summary: `${summary.companiesProcessed} companies processed · ${summary.contactsCreated} contacts queued for approval · ${summary.patternEmailsGenerated} pattern candidates · ${summary.duplicates} duplicates · ${summary.errors} provider errors`,
+  };
+}
+
+export async function verifyContactEmailAction(formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) throw new Error(deny.error);
+  const contactId = String(formData.get("contactId") ?? "");
+  if (!contactId) throw new Error("Missing contact");
+  const repo = getRepository();
+  const budget = await repo.getBudgetSettings();
+  const settings = await repo.listProviderSettings();
+  const verifySettings = settings.find((s) => s.provider === "hunter_verify");
+  const { HunterProvider } = await import("@/server/contacts/providers/hunter");
+  const hunter = new HunterProvider();
+  if (!verifySettings?.enabled || !hunter.isConfigured() || !hunter.verifyEmail) {
+    throw new Error("Email verification is not available: enable hunter_verify and set HUNTER_API_KEY (paid, optional). Free mode continues without it.");
+  }
+  if (budget.freeOnly) throw new Error("Free-only mode is on: paid verification is disabled.");
+  const contact = (await repo.listContacts(ctx.brand.id, { limit: 1000 })).items.find((c) => c.id === contactId);
+  if (!contact?.email) throw new Error("Contact has no email to verify.");
+  const started = Date.now();
+  try {
+    const result = await hunter.verifyEmail(contact.email);
+    await repo.recordProviderAttempt({
+      brandId: ctx.brand.id, companyId: contact.companyId, provider: "hunter_verify",
+      operation: "email_verification", status: "success", error: null,
+      calls: 1, costCents: verifySettings.costPerCallCents, results: 1,
+      durationMs: Date.now() - started, detail: { status: result.status },
+    });
+    await repo.applyEmailVerification(ctx.brand.id, contactId, result);
+  } catch (err) {
+    await repo.recordProviderAttempt({
+      brandId: ctx.brand.id, companyId: contact.companyId, provider: "hunter_verify",
+      operation: "email_verification", status: "failed",
+      error: err instanceof Error ? err.message.slice(0, 300) : "verify error",
+      calls: 1, costCents: 0, results: 0, durationMs: Date.now() - started, detail: {},
+    });
+    throw err;
+  }
+  revalidatePath("/contacts");
+}

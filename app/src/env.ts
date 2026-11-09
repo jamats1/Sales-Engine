@@ -21,6 +21,10 @@ const envSchema = z.object({
   GOOGLE_CSE_API_KEY: z.string().optional(),
   GOOGLE_CSE_CX: z.string().optional(),
 
+  // Optional paid contact-enrichment provider (Phase D). Never required:
+  // the platform runs fully in free mode without it (PERMA §9).
+  HUNTER_API_KEY: z.string().optional(),
+
   AI_PROVIDER: z.enum(["kimi", "deepseek", "none"]).default("none"),
   MOONSHOT_API_KEY: z.string().optional(),
   DEEPSEEK_API_KEY: z.string().optional(),

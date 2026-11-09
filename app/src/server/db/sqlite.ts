@@ -6,11 +6,13 @@ import { SQLITE_SCHEMA } from "./schema-sqlite";
 import { applySqliteMigrations } from "./migrations-sqlite";
 import { normalizePersonName } from "@/server/normalize/name";
 import type {
-  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, Company,
+  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, Company,
   CompanyDetail, CompanyListItem, CompanyListQuery, CompanyStatus, Contact, ContactListItem,
   ContactPatch, ContactReviewStatus, DashboardStats, DiscoveryFilters, DiscoveryJob, DocumentedProject,
+  EmailStatus, EmailVerificationResult, EnrichmentCandidate,
   Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCompany,
-  NewContact, NewIcpSegment, NewQualificationScore, NewSignal, QualificationScore, Repository,
+  NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, ProviderAttempt,
+  ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
   ScoringConfig, ScoringWeights, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
 } from "./types";
 
@@ -638,11 +640,11 @@ export class SqliteRepository implements Repository {
     this.q(
       `INSERT INTO contacts (id, brand_id, company_id, full_name, role, department, profile_url, email,
         email_status, email_source_id, verification_provider, verified_at, influence, confidence,
-        source_id, review_status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        source_id, review_status, phone, discovered_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).run(id, c.brandId, c.companyId, fullName, c.role, c.department, c.profileUrl, c.email,
       c.emailStatus, c.emailSourceId, c.verificationProvider, c.verifiedAt, c.influence, c.confidence,
-      c.sourceId, c.reviewStatus ?? "pending");
+      c.sourceId, c.reviewStatus ?? "pending", c.phone ?? null, c.discoveredBy ?? null);
     return (await this.getContactById(c.brandId, id))!;
   }
 
@@ -664,7 +666,7 @@ export class SqliteRepository implements Repository {
       fullName: "full_name", role: "role", department: "department", profileUrl: "profile_url",
       email: "email", emailStatus: "email_status", emailSourceId: "email_source_id",
       verificationProvider: "verification_provider", verifiedAt: "verified_at",
-      influence: "influence", confidence: "confidence",
+      influence: "influence", confidence: "confidence", phone: "phone",
     };
     const fields: string[] = [];
     const vals: unknown[] = [];
@@ -706,6 +708,213 @@ export class SqliteRepository implements Repository {
       await this.insertAuditEvent({ actorId, brandId, entity: "contact", entityId: id, action: `review:${status}`, metadata: {} });
     }
     return n;
+  }
+
+  // ── provider engine (Phase D, PERMA) ───────────────────────
+  async listProviderSettings(): Promise<ProviderSettings[]> {
+    const rows = this.q("SELECT * FROM provider_settings ORDER BY priority ASC, provider ASC").all() as any[];
+    return rows.map(providerSettingsFromRow);
+  }
+
+  async updateProviderSettings(provider: string, patch: ProviderSettingsPatch): Promise<ProviderSettings | null> {
+    const map: Record<string, string> = {
+      enabled: "enabled", costPerCallCents: "cost_per_call_cents",
+      monthlyLimitCents: "monthly_limit_cents", dailyCallLimit: "daily_call_limit",
+      priority: "priority", notes: "notes",
+    };
+    const fields: string[] = [];
+    const vals: unknown[] = [];
+    for (const [k, col] of Object.entries(map)) {
+      if (!(k in patch)) continue;
+      fields.push(`${col} = ?`);
+      const v = (patch as any)[k];
+      vals.push(k === "enabled" ? (v ? 1 : 0) : v);
+    }
+    if (fields.length === 0) {
+      const r0 = this.q("SELECT * FROM provider_settings WHERE provider = ?").get(provider) as any;
+      return r0 ? providerSettingsFromRow(r0) : null;
+    }
+    fields.push("updated_at = ?");
+    vals.push(now(), provider);
+    this.q(`UPDATE provider_settings SET ${fields.join(", ")} WHERE provider = ?`).run(...(vals as any[]));
+    const r = this.q("SELECT * FROM provider_settings WHERE provider = ?").get(provider) as any;
+    return r ? providerSettingsFromRow(r) : null;
+  }
+
+  async getBudgetSettings(): Promise<BudgetSettings> {
+    this.q("INSERT OR IGNORE INTO budget_settings (id) VALUES (1)").run();
+    const r = this.q("SELECT * FROM budget_settings WHERE id = 1").get() as any;
+    return {
+      freeOnly: !!r.free_only, monthlyBudgetCents: r.monthly_budget_cents,
+      dailyCallLimit: r.daily_call_limit ?? null, updatedBy: r.updated_by ?? null, updatedAt: r.updated_at,
+    };
+  }
+
+  async updateBudgetSettings(
+    patch: Partial<Pick<BudgetSettings, "freeOnly" | "monthlyBudgetCents" | "dailyCallLimit">>,
+    actorId: string | null,
+  ): Promise<BudgetSettings> {
+    await this.getBudgetSettings(); // ensure singleton row exists
+    const map: Record<string, string> = {
+      freeOnly: "free_only", monthlyBudgetCents: "monthly_budget_cents", dailyCallLimit: "daily_call_limit",
+    };
+    const fields: string[] = [];
+    const vals: unknown[] = [];
+    for (const [k, col] of Object.entries(map)) {
+      if (!(k in patch)) continue;
+      fields.push(`${col} = ?`);
+      const v = (patch as any)[k];
+      vals.push(k === "freeOnly" ? (v ? 1 : 0) : v);
+    }
+    fields.push("updated_by = ?", "updated_at = ?");
+    vals.push(actorId, now());
+    this.q(`UPDATE budget_settings SET ${fields.join(", ")} WHERE id = 1`).run(...(vals as any[]));
+    return this.getBudgetSettings();
+  }
+
+  async recordProviderAttempt(a: NewProviderAttempt): Promise<void> {
+    this.q(
+      `INSERT INTO provider_attempts (id, brand_id, company_id, provider, operation, status,
+        error, calls, cost_cents, results, duration_ms, detail)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(uuid(), a.brandId, a.companyId, a.provider, a.operation, a.status,
+      a.error, a.calls, a.costCents, a.results, a.durationMs, JSON.stringify(a.detail ?? {}));
+  }
+
+  async listProviderAttempts(brandId: string, opts?: { provider?: string; limit?: number; offset?: number }) {
+    const where = ["brand_id = ?"];
+    const vals: unknown[] = [brandId];
+    if (opts?.provider) { where.push("provider = ?"); vals.push(opts.provider); }
+    const limit = Math.min(opts?.limit ?? 100, 1000);
+    const offset = opts?.offset ?? 0;
+    const total = (this.q(`SELECT COUNT(*) AS n FROM provider_attempts WHERE ${where.join(" AND ")}`).get(...(vals as any[])) as any).n as number;
+    const rows = this.q(
+      `SELECT * FROM provider_attempts WHERE ${where.join(" AND ")}
+       ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...(vals as any[]), limit, offset) as any[];
+    return { total, items: rows.map(attemptFromRow) };
+  }
+
+  async getProviderPerformance(brandId: string): Promise<ProviderPerformance[]> {
+    const attempts = this.q(
+      `SELECT provider,
+         COUNT(*) AS attempts,
+         SUM(CASE WHEN status = 'success' THEN 1 ELSE 0 END) AS successes,
+         SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END) AS failures,
+         SUM(results) AS results,
+         SUM(cost_cents) AS cost_cents
+       FROM provider_attempts WHERE brand_id = ? GROUP BY provider`,
+    ).all(brandId) as any[];
+    const discovered = this.q(
+      `SELECT COALESCE(ct.discovered_by, s.provider) AS provider, COUNT(*) AS n,
+         SUM(CASE WHEN ct.review_status = 'approved' THEN 1 ELSE 0 END) AS approved,
+         SUM(CASE WHEN ct.email_status = 'verified' THEN 1 ELSE 0 END) AS verified
+       FROM contacts ct LEFT JOIN sources s ON s.id = ct.source_id
+       WHERE ct.brand_id = ? GROUP BY COALESCE(ct.discovered_by, s.provider)`,
+    ).all(brandId) as any[];
+    const contactStats = new Map(discovered.map((d) => [d.provider as string, d]));
+    const providers = new Set<string>([...attempts.map((a) => a.provider as string), ...contactStats.keys()]);
+    const out: ProviderPerformance[] = [];
+    for (const p of providers) {
+      const a = attempts.find((x) => x.provider === p);
+      const c = contactStats.get(p);
+      const att = Number(a?.attempts ?? 0);
+      const found = Number(c?.n ?? 0);
+      const approved = Number(c?.approved ?? 0);
+      const cost = Number(a?.cost_cents ?? 0);
+      out.push({
+        provider: p,
+        attempts: att,
+        successes: Number(a?.successes ?? 0),
+        failures: Number(a?.failures ?? 0),
+        results: Number(a?.results ?? 0),
+        costCents: cost,
+        contactsDiscovered: found,
+        contactsApproved: approved,
+        emailsVerified: Number(c?.verified ?? 0),
+        successRate: att > 0 ? Number(a?.successes ?? 0) / att : null,
+        approvalRate: found > 0 ? approved / found : null,
+        costPerApprovedContactCents: approved > 0 ? Math.round(cost / approved) : null,
+      });
+    }
+    return out.sort((x, y) => x.provider.localeCompare(y.provider));
+  }
+
+  async getMonthlySpendCents(provider?: string): Promise<number> {
+    const sql = provider
+      ? `SELECT COALESCE(SUM(cost_cents), 0) AS n FROM provider_attempts
+         WHERE provider = ? AND created_at >= strftime('%Y-%m-01T00:00:00.000Z', 'now')`
+      : `SELECT COALESCE(SUM(cost_cents), 0) AS n FROM provider_attempts
+         WHERE created_at >= strftime('%Y-%m-01T00:00:00.000Z', 'now')`;
+    const r = (provider ? this.q(sql).get(provider) : this.q(sql).get()) as any;
+    return Number(r.n);
+  }
+
+  async getDailyCalls(provider?: string): Promise<number> {
+    const sql = provider
+      ? `SELECT COALESCE(SUM(calls), 0) AS n FROM provider_attempts
+         WHERE provider = ? AND created_at >= strftime('%Y-%m-%dT00:00:00.000Z', 'now')`
+      : `SELECT COALESCE(SUM(calls), 0) AS n FROM provider_attempts
+         WHERE created_at >= strftime('%Y-%m-%dT00:00:00.000Z', 'now')`;
+    const r = (provider ? this.q(sql).get(provider) : this.q(sql).get()) as any;
+    return Number(r.n);
+  }
+
+  async findContactByEmail(brandId: string, email: string): Promise<Contact | null> {
+    const r = this.q(
+      "SELECT * FROM contacts WHERE brand_id = ? AND lower(email) = lower(?) LIMIT 1",
+    ).get(brandId, email) as any;
+    return r ? contactFromRow(r) : null;
+  }
+
+  async hasRecentAttempt(brandId: string, provider: string, companyId: string, operation: string, withinDays: number): Promise<boolean> {
+    const r = this.q(
+      `SELECT 1 AS x FROM provider_attempts
+       WHERE brand_id = ? AND provider = ? AND company_id = ? AND operation = ? AND status = 'success'
+         AND created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)
+       LIMIT 1`,
+    ).get(brandId, provider, companyId, operation, `-${withinDays} days`) as any;
+    return !!r;
+  }
+
+  async listEnrichmentCandidates(brandId: string, opts?: { limit?: number; cooldownDays?: number }): Promise<EnrichmentCandidate[]> {
+    const limit = Math.min(opts?.limit ?? 10, 100);
+    const cooldownDays = opts?.cooldownDays ?? 7;
+    const rows = this.q(
+      `SELECT c.id AS company_id, c.display_name, c.normalized_domain, c.website
+       FROM brand_companies bc JOIN companies c ON c.id = bc.company_id
+       WHERE bc.brand_id = ? AND bc.status != 'rejected'
+         AND (c.normalized_domain IS NOT NULL OR c.website IS NOT NULL)
+         AND NOT EXISTS (
+           SELECT 1 FROM provider_attempts pa
+           WHERE pa.brand_id = bc.brand_id AND pa.company_id = c.id
+             AND pa.operation = 'contact_discovery' AND pa.status = 'success'
+             AND pa.created_at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)
+         )
+       ORDER BY bc.fit_score DESC NULLS LAST, c.created_at ASC
+       LIMIT ?`,
+    ).all(brandId, `-${cooldownDays} days`, limit) as any[];
+    return rows.map((r) => ({
+      companyId: r.company_id, displayName: r.display_name,
+      normalizedDomain: r.normalized_domain ?? null, website: r.website ?? null,
+    }));
+  }
+
+  async applyEmailVerification(brandId: string, contactId: string, result: EmailVerificationResult): Promise<Contact | null> {
+    // Email integrity (PERMA §5): verifiedAt is set ONLY on a genuine
+    // 'verified' result; accept_all explicitly downgrades certainty.
+    const status: EmailStatus = result.status;
+    const verifiedAt = result.status === "verified" ? now() : null;
+    this.q(
+      `UPDATE contacts SET email_status = ?, verification_provider = ?, verified_at = ?, updated_at = ?
+       WHERE brand_id = ? AND id = ?`,
+    ).run(status, result.provider, verifiedAt, now(), brandId, contactId);
+    await this.insertAuditEvent({
+      actorId: null, brandId, entity: "contact", entityId: contactId,
+      action: `email_verification:${result.status}`,
+      metadata: { provider: result.provider, detail: result.detail ?? null },
+    });
+    return this.getContactById(brandId, contactId);
   }
 
   // ── qualification scores (Phase C) ─────────────────────────
@@ -802,7 +1011,28 @@ function contactFromRow(r: any): Contact {
     profileUrl: r.profile_url ?? null, email: r.email ?? null, emailStatus: r.email_status,
     emailSourceId: r.email_source_id ?? null, verificationProvider: r.verification_provider ?? null,
     verifiedAt: r.verified_at ?? null, influence: r.influence ?? null, confidence: r.confidence ?? null,
-    sourceId: r.source_id, reviewStatus: r.review_status, createdAt: r.created_at, updatedAt: r.updated_at,
+    sourceId: r.source_id, reviewStatus: r.review_status,
+    phone: r.phone ?? null, discoveredBy: r.discovered_by ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function providerSettingsFromRow(r: any): ProviderSettings {
+  return {
+    provider: r.provider, label: r.label, kind: r.kind, costTier: r.cost_tier,
+    enabled: !!r.enabled, costPerCallCents: r.cost_per_call_cents,
+    monthlyLimitCents: r.monthly_limit_cents ?? null, dailyCallLimit: r.daily_call_limit ?? null,
+    priority: r.priority, notes: r.notes ?? null, updatedAt: r.updated_at,
+  };
+}
+
+function attemptFromRow(r: any): ProviderAttempt {
+  return {
+    id: r.id, brandId: r.brand_id ?? null, companyId: r.company_id ?? null,
+    provider: r.provider, operation: r.operation, status: r.status,
+    error: r.error ?? null, calls: r.calls, costCents: r.cost_cents, results: r.results,
+    durationMs: r.duration_ms ?? null, detail: parseJson<Record<string, unknown>>(r.detail, {}),
+    createdAt: r.created_at,
   };
 }
 
