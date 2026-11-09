@@ -1,356 +1,407 @@
-# Sales Engine — Block 3 Design: Global B2B Demand & Supplier Intelligence
+# Sales Engine — Block 3 Design (v2): Global B2B Demand & Supplier Intelligence
 
-Date: 2026-11-10 · Branch: `feature/phase-f-supplier-registration` · Status: **design for review — no implementation code**
+Date: 2026-11-10 · Branch: `feature/phase-f-supplier-registration` · Status: **design v2 for review — no implementation code**
 
-> This document supersedes the earlier assumption that Sales Engine primarily
-> helps Soley B2B and Huanda Shop register for and directly win government
-> tenders. The commercial model is **sourcing and supply partnership**: we
-> serve the contractors, distributors and procurement organisations that
-> already have purchasing requirements — including companies that have won
-> government contracts. Phase F supplier registration remains one of four
-> intelligence modules, not the core product.
+> v2 incorporates the design review corrections of 2026-11-10: full migration
+> inventory with stage dependencies, multi-winner/multi-lot award identity,
+> composite-FK brand isolation, buyer-authority evidence model, commercial
+> demand integrity (contract value ≠ our revenue), and two opportunity
+> acquisition routes over one pipeline.
+>
+> Strategic direction (unchanged from v1): Soley B2B and Huanda Shop operate
+> as **sourcing and supply partners behind the contractors** — serving
+> organisations that already have purchasing requirements, including but not
+> limited to government contract winners. Phase F supplier registration is
+> one of four intelligence modules, not the core product.
 
 ---
 
 ## 1. Existing architecture reuse analysis
 
-Inventory of what exists today (verified against migrations 0001–0007 and the
-repository drivers). The rule for Block 3: **extend, don't rebuild**.
+Verified against migrations 0001–0007 and both repository drivers.
+Rule: **extend, don't rebuild**.
 
 | Existing asset | What it already does | Block 3 disposition |
 |---|---|---|
-| `companies` (global, deduped by `normalized_domain` / `canonical_name`) | 167 researched companies with country, industry, buyer_type | **Reuse as the single company registry** — buyers, contractors AND manufacturers. Add roles via a new table, never duplicate company rows. |
-| `brand_companies` | Per-brand evaluation: status (new/needs_review/approved/rejected), fit_score, confidence, explanation | **Reuse** — per-brand view of each buyer/manufacturer. |
-| `contacts` | Brand-scoped, composite FK to `brand_companies`, email_status lifecycle, review approval workflow, dedupe by normalized name, domain attribution (Phase D) | **Reuse unchanged** — decision-maker discovery rides the existing approval workflow. |
-| `sources` + `company_evidence` | Traceable evidence for every claim | **Reuse** — every award, demand classification and manufacturer fact must carry these. |
-| `tenders` + `tender_brand_relevance` + `tender_events` + `tender_documents` (Phase E) | Live discovery from eTenders ZA + PPIP KE, per-brand relevance with preserved human decisions, lifecycle history, idempotent reruns | **Extend** — add award capture (new `contract_awards` table) and award-triggered buyer research. Tender discovery itself unchanged. |
-| `icp_segments`, `account_profiles`, `signals`, `qualification_scores` (Phase C) | ICP definitions, account research, GDELT signal monitoring, six-dimension qualification history | **Reuse** — signals + qualification feed buyer credibility scoring. |
-| `provider_settings`, `provider_attempts`, `budget_settings`, `provider_usage` (Phase D) | Free-first provider registry, per-call cost tracking, retries, $0-budget operation | **Reuse** — every new source registers here; no provider runs outside this accounting. |
-| `discovery_jobs` + `job_results` | Batch discovery runs with audit | **Reuse** — award-triggered research becomes new job types. |
-| `audit_events` | Append-only audit | **Reuse** for all pipeline mutations. |
-| `supplier_registration_*` (Phase F, 7 tables) | Worldwide registration opportunities, requirements, per-brand relevance (decisions preserved), document library (RESTRICT-protected), applications, coverage, events | **Retain unchanged**; Module C expands its *usage* (corporate programmes) via a small additive change (§6). |
-| Country registry + eligibility engine + brand profiles (Phase F Block 2) | Worldwide ISO-3166 coverage, deterministic eligibility with verified-evidence gate | **Reuse** — regulatory-feasibility scoring consumes the eligibility engine. |
-| Dual-driver (Supabase/SQLite) + RLS | Brand isolation, live-tested | **Mandatory for every new table** — same policy patterns. |
+| `companies` (global, deduped by `normalized_domain` / `canonical_name`) | 167 researched companies | **Single company registry** — buyers, contractors AND manufacturers. Roles via a new table; company rows are never duplicated. |
+| `brand_companies` | Per-brand evaluation (status, fit_score, confidence) | **Reuse** for per-brand view of every company. |
+| `contacts` | Brand-scoped, composite FK `(brand_id, company_id)` → `brand_companies`, email lifecycle, approval workflow, domain attribution | **Reuse + additive columns** for buyer authority (§5). No structural change to existing behaviour. |
+| `sources` + `company_evidence` | Traceable evidence | **Mandatory** for every award, role, demand and capability fact. |
+| `tenders` + `tender_brand_relevance` + `tender_events` + `tender_documents` | Live discovery, per-brand relevance with preserved decisions, lifecycle history | **Extend** — award capture links here; discovery itself unchanged. |
+| `icp_segments`, `account_profiles`, `signals`, `qualification_scores` | ICP, account research, signals, six-dimension qualification | **Reuse** — feeds buyer credibility scoring. |
+| `provider_settings`, `provider_attempts`, `budget_settings`, `provider_usage` | Free-first provider accounting | **Reuse** — every new source registers; nothing runs outside cost tracking. |
+| `discovery_jobs` + `job_results`, `audit_events` | Batch jobs, audit | **Reuse** — award-triggered research is a new job type. |
+| `supplier_registration_*` (Phase F, 7 tables) | Worldwide registration opportunities, preserved decisions, RESTRICT-protected document links | **Retain**; one additive jurisdiction value (§7). |
+| Country registry, eligibility engine, brand profiles (Block 2) | Deterministic eligibility with verified-evidence gate | **Reuse** — regulatory-feasibility scoring input. |
+| Dual-driver + RLS | Brand isolation, live-tested | **Mandatory** for every new table. |
 
-**What remains unchanged:** Phase E tender discovery + relevance, Phase D
-contact attribution and approval workflow, Phase F Block 1/2 (schema,
-registry, eligibility engine), all RLS policies, the $0 free-first provider
-architecture, the no-email-sending restriction.
+**Unchanged:** Phase E tender discovery/relevance, Phase D contact
+attribution + approval workflow, Phase F Block 1/2, all existing RLS
+policies, $0 free-first operation, no-email restriction.
 
 ---
 
 ## 2. Revised commercial intelligence architecture
 
-Four modules over the shared foundation:
+Four modules over the shared foundation, converging on one pipeline:
 
 ```
-                        ┌────────────────────────────────────┐
-                        │  sources · company_evidence ·       │
-                        │  provider_settings/attempts ·       │
-                        │  audit_events  (shared foundation)  │
-                        └────────────────────────────────────┘
    ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐  ┌──────────────────┐
    │ A. Tender & Award │  │ B. Buyer &        │  │ C. Vendor        │  │ D. Supply &      │
    │    Intelligence   │  │    Contractor     │  │    Registration  │  │    Manufacturer  │
-   │                   │  │    Intelligence   │  │    Intelligence  │  │    Intelligence  │
-   │ tenders (exist.)  │  │ companies (exist.)│  │ supplier_regis- │  │ companies (role= │
-   │ contract_awards   │  │ company_roles     │  │ tration_* (ex.) │  │ manufacturer)    │
-   │ (NEW)             │  │ (NEW)             │  │ + corporate     │  │ product_require- │
-   │                   │  │ contacts (exist.) │  │   programmes    │  │ ments (NEW)      │
-   │                   │  │                   │  │                 │  │ supplier_matches │
-   │                   │  │                   │  │                 │  │ (NEW)            │
+   │ tenders (exist.)  │  │    Intelligence   │  │    Intelligence  │  │    Intelligence  │
+   │ contract_awards   │  │ companies (exist.)│  │ supplier_regis- │  │ companies (role= │
+   │ award_lots (NEW)  │  │ company_roles     │  │ tration_* (ex.) │  │ manufacturer)    │
+   │                   │  │ (NEW)             │  │ + 'corporate'   │  │ manufacturer_    │
+   │                   │  │ contacts + buyer  │  │   jurisdiction  │  │ capabilities(NEW)│
+   │                   │  │   authority (NEW  │  │                 │  │ supplier_matches │
+   │                   │  │   columns)        │  │                 │  │ (NEW)            │
    └────────┬─────────┘  └────────┬─────────┘  └────────┬────────┘  └────────┬─────────┘
             └──────────────┬──────┴─────────────────────┴────────────────────┘
                            ▼
               ┌─────────────────────────────┐
               │  COMMERCIAL OPPORTUNITY      │
-              │  PIPELINE (NEW)              │
+              │  PIPELINE                    │
+              │  product_requirements (NEW)  │
               │  commercial_opportunities    │
               │  opportunity_events          │
-              │  rfqs · quotations           │
+              │  rfqs · quotations (NEW)     │
               └─────────────────────────────┘
+              over: sources · evidence · provider accounting · audit (existing)
 ```
-
-The connecting chain (per §6 of the directive):
-
-`tenders` → `contract_awards` → `companies` (winner) → `product_requirements`
-→ `contacts` → `rfqs` → `companies` (manufacturer) → `quotations` → purchase
-order (stage on the opportunity, documents manual).
 
 ---
 
-## 3. Tender-to-award-to-buyer workflow
+## 3. Award identity and deduplication (review correction 2)
+
+An award notice is **not** identified by `source_id`. Notices are messy:
+multiple winners per tender, multiple lots per notice, multiple notices per
+tender, winners sometimes unpublished. The model separates *notice* from
+*lot*:
+
+```
+contract_awards  (the NOTICE — one row per published award notice)
+  id, portal, portal_award_id null,      -- portal's own award/notice id
+  notice_ref text null,                  -- official award reference number
+  tender_id → tenders null,              -- null when award found without captured tender
+  title text, institution text, country_code char(2),
+  total_value numeric null, currency text null,   -- published totals only
+  published_at date null,
+  source_id → sources not null,          -- evidence, NOT the identity
+  raw jsonb, first_seen_at, last_seen_at
+
+award_lots  (the AWARDED WORK — one row per lot/winner)
+  id, award_id → contract_awards on delete cascade,
+  lot_number text null,                  -- null = single-lot award
+  title text null, scope text null,
+  winner_company_id → companies null,    -- null = winner UNRESOLVED
+  winner_name_raw text,                  -- exactly as published
+  lot_value numeric null, currency text null,
+  contract_duration text null,
+  awarded_at date null,
+  source_id → sources null               -- when the lot has its own notice
+```
+
+**Stable portal-specific award identity** (tiered, deterministic):
+
+| Tier | Condition | Identity (unique index) |
+|---|---|---|
+| 1 | Portal assigns an award/notice id | `unique(portal, portal_award_id)` |
+| 2 | Official reference number published | `unique(portal, btrim(notice_ref), btrim(institution)) where notice_ref is not null` (same NULL-safe pattern as `tenders_ref_org_uniq`) |
+| 3 | Neither id nor ref | Fallback key: `unique(portal, coalesce(tender_id::text,''), md5(lower(btrim(title)) || '|' || coalesce(published_at::text,'')))` — deterministic for identical re-ingestion, collision-resistant across distinct notices |
+
+Lot identity: `unique(award_id, coalesce(lot_number,''), lower(btrim(winner_name_raw)))`.
+
+Guarantees:
+- **Multiple winners per tender** → multiple `award_lots` under one or more notices.
+- **Multiple lots per award** → lot rows under one notice.
+- **Multiple award notices per tender** → multiple `contract_awards` rows (distinct identities; all link the same `tender_id`).
+- **Unresolved winners** → `winner_company_id` null; `winner_name_raw` preserved; resolution is a separate, auditable step (§4 workflow).
+- **Repeat ingestion** → upsert on tier identity + lot identity; zero duplicates (regression-tested with triple reruns).
+- `source_id` is evidence and provenance — never the dedupe key.
+
+---
+
+## 4. Tender-to-award-to-buyer workflow
 
 ```
  tender published ──► tender_brand_relevance (existing, decisions preserved)
+        │  status transition (existing tender_events watcher)
+        ▼
+ tender closed ──► award notice(s) ingested ──► contract_awards + award_lots
+        │                                          (tiered identity upsert)
+        ▼
+ winner resolution (per lot): normalized_domain match ──► canonical_name
+        match ──► create companies row ──► still unresolved? stays null
         │
-        ▼  status transition observed by discovery rerun (tender_events)
- tender closed/awarded
-        │
-        ▼  award notice found (same portal, award feeds, manual entry)
- contract_awards row  ── winner name ──► resolve/create companies row
-        │                                  (dedupe: normalized_domain →
-        │                                   canonical_name → create)
+        ▼  discovery_job type "award_buyer_research" (existing job infra)
+ buyer research: website, activities, projects, product needs, evidence
         ▼
- discovery_job type "award_buyer_research"  ──► website, activities, projects,
-        │                                       product requirements, evidence
+ product_requirements rows (contract-driven demand, route A)
         ▼
- product_requirements rows (what the winner must now deliver)
+ brand relevance (both brands, independent — existing profiles)
         ▼
- brand relevance match (both brands, independently — existing profiles)
+ commercial_opportunities (stage: discovered) per relevant brand
         ▼
- commercial_opportunities row (stage: discovered) per relevant brand
-        ▼
- contact enrichment (existing Phase D workflow, approval-gated)
+ contact enrichment (existing Phase D approval-gated workflow)
 ```
 
-Key rules:
-- **Tender discovery continues after the award** — closing a tender is a
-  trigger, not an end. Award status is a watched field on `tenders`; the
-  transition logs a `tender_events` row (existing mechanism).
-- **An award always names its evidence** (`source_id` + URL); an award
-  without a published winner records the winner as unresolved — never guessed.
-- **Award → research is a job, not a blocker** — discovery runs stay fast;
-  research is queued via `discovery_jobs` with the existing throttling.
+Rules:
+- Award status is a watched field on `tenders`; transitions log
+  `tender_events` (existing mechanism).
+- Every award/lot names its evidence (`source_id`); winners are never
+  guessed — unresolved stays unresolved.
+- Award → research is a queued job with existing throttling, never inline.
 
 ---
 
-## 4. Buyer discovery strategy
+## 5. Buyer authority evidence model (review correction 4)
 
-Sources, in priority order (all free-first, registered in `provider_settings`):
-
-1. **Award notices on portals we already poll** — eTenders ZA publishes award
-   results; PPIP KE publishes award statuses. Adapter extension, not new
-   providers.
-2. **Multilateral award databases** — UNGM award notices, World Bank
-   procurement awards, AfDB contract awards (public pages; robots-compliant
-   checks, manual/CSV fallback where terms are unclear).
-3. **Corporate procurement portals** — mining houses, hospital groups,
-   construction contractors publish supplier onboarding pages; discovered
-   through targeted search + manual curation, recorded as
-   `supplier_registration_opportunities` (Module C).
-4. **Public directories + company websites** — existing discovery
-   infrastructure (`discovery_jobs`, team-page extraction).
-5. **CSV imports and manual research** — first-class input path at $0 budget.
-
-Every buyer lands in `companies` once (global dedupe), gets per-brand
-evaluation in `brand_companies`, and role tags in the new `company_roles`
-table with evidence: `prime_contractor`, `tender_winner`,
-`project_developer`, `distributor`, `importer`, `wholesaler`,
-`corporate_procurement`, `institutional_purchasing`, `manufacturer`.
-
-Decision-makers vs generic contacts: the existing contact pipeline already
-distinguishes named professionals from role inboxes (Phase D attribution +
-contact categories). Block 3 adds a `buyer_authority` classification on
-contacts (decision_maker | influencer | gatekeeper | generic) driven by
-published job titles only — never inferred beyond evidence.
-
----
-
-## 5. Contact enrichment strategy
-
-Unchanged mechanics, extended purpose:
-
-- **Provider order**: team-page extraction (free) → pattern generation
-  (unverified) → optional paid verification (Hunter/Apollo) only when
-  explicitly enabled and budgeted. Costed through `provider_attempts`.
-- **Approval-gated**: `review_status` stays human-controlled; no outreach at
-  any pipeline stage without `contact_approved`.
-- **Evidence**: every contact keeps `source_id`; generated emails stay
-  `email_status = found` (never `verified`) until actually verified.
-- **New for Block 3**: contacts link into opportunities
-  (`commercial_opportunities.primary_contact_id`) so the pipeline knows who
-  the conversation is with — the contact record itself is untouched.
-
----
-
-## 6. Corporate vendor registration strategy
-
-Phase F architecture is retained **unchanged**. The only additive change:
-registration programmes are not only government — they include corporate
-buyer programmes (mining vendor portals, hospital supplier registration,
-contractor onboarding, distributor applications, NGO supplier databases).
-
-Additive schema change (one migration, both drivers):
-
-- `supplier_registration_opportunities.jurisdiction` CHECK gains
-  **`'corporate'`** (the enum already covers national…institutional;
-  corporate programmes need one new value, plus existing 'soe' already
-  covers state-owned enterprises).
-- The eligibility engine treats `'corporate'` like `'institutional'` for
-  jurisdiction purposes (no government-specific assumptions).
-
-Everything else — per-brand relevance with preserved decisions, document
-library, coverage, RESTRICT delete semantics, events — carries over as-is.
-Corporate programmes are discovered by the Module B research jobs and by
-manual/CSV entry, and flow through the same assessment service.
-
----
-
-## 7. Product and manufacturer matching architecture
-
-**Product categories** are configuration, not code — new table
-`product_categories` (slug, label, brand relevance mapping, keyword sets).
-Initial 12 categories per directive: industrial machinery, construction
-materials, agricultural machinery & inputs, solar & electrical, automotive
-parts & tyres, pharmaceuticals & healthcare products, medical consumables,
-furniture & homeware, electronics, office equipment, hospitality supplies,
-general wholesale commodities. Pharmaceuticals remain ordinary categories —
-destination-country compliance is a scoring/regulatory check, not a separate
-business module.
-
-**Demand side** — `product_requirements`: what a buyer needs (category,
-description, specifications, quantity, target price, target date, demand
-classification, source evidence). Linked to the buyer company and, when
-applicable, to the award that generated it.
-
-**Supply side** — manufacturers are `companies` rows with role
-`manufacturer` (primarily China, but worldwide). Capability facts (factory
-identity, certifications, capacity, MOQ, lead time, packaging, shipping
-options) live in `manufacturer_capabilities` (company_id, category,
-attributes jsonb, evidence source_id). Primarily a China-sourcing database
-at first: seeded by manual research and CSV, not scraped at scale.
-
-**Matching** — `supplier_matches` (requirement_id, manufacturer_company_id,
-match_score, match_explanation jsonb, price/spec/quality/shipping comparison
-fields, status). Matching is **multi-factor by design**: quality,
-compliance, reliability and delivery are first-class comparison fields;
-`match_explanation` must state why — the cheapest option never wins by
-default. Estimated landed cost is a nullable computed field with its
-assumptions recorded; no invented prices.
-
----
-
-## 8. Commercial opportunity data model
-
-New migration `0008_commercial_pipeline` (both drivers, full RLS). Five new
-tables; every human-decision field follows the preserved-on-upsert pattern.
+Additive columns on `contacts` (no behaviour change to existing rows; all
+nullable, default null):
 
 ```
-contract_awards (NEW — shared intelligence)
-  id, tender_id → tenders (null when award found without captured tender),
-  winner_company_id → companies (null = winner unresolved),
-  winner_name_raw text (as published),
-  award_value numeric null, currency text null,        -- null unless published
-  contract_duration text null, awarded_scope text null,
-  product_summary text null,
-  institution text, country_code char(2),
-  source_id → sources not null, awarded_at date null,
-  unique(tender_id, winner_company_id), unique(source_id) -- one award per notice
+contacts + buyer-authority columns
+  published_title text null,           -- job title exactly as published
+  authority_class text null check (authority_class in
+    ('decision_maker','influencer','gatekeeper','generic')),
+  authority_confidence text null check (authority_confidence in ('low','medium','high')),
+  authority_source_id → sources null,  -- the evidence for the classification
+  authority_classified_at timestamptz null,
+  authority_verified_at timestamptz null  -- human verification timestamp
+```
 
-company_roles (NEW — shared)
-  company_id → companies, role text check (...9 roles...),
-  source_id → sources not null,            -- why we believe this role
-  unique(company_id, role, source_id)
+Classification rules (deterministic, evidence-bound):
 
-product_categories (NEW — shared config)
-  slug pk, label, brand_relevance jsonb,   -- {soley-b2b: [keywords], huanda-shop: [keywords]}
-  active boolean
+| Class | Assigned when | Never when |
+|---|---|---|
+| `decision_maker` | Published title shows purchasing authority (e.g. "Procurement Manager", "Head of Supply Chain", "Buyer") from a traceable source | From a generic inbox, a guess, or an unverified profile |
+| `influencer` | Published technical/operational title (engineer, project manager) | — |
+| `gatekeeper` | Published administrative/coordination title | — |
+| `generic` | Role inbox (info@, sales@, procurement@) or unnamed contact | — and a generic contact can **never** be re-classified upward without a named, titled, sourced person |
 
-product_requirements (NEW — shared)
-  id, buyer_company_id → companies, award_id → contract_awards null,
+- `authority_class` is null until evidence exists; classification writes
+  `authority_source_id` + `authority_classified_at`; a human confirming the
+  classification sets `authority_verified_at`.
+- **Never infer purchasing authority from a generic inbox** — enforced in
+  the classifier and covered by regression tests (generic inputs must yield
+  `generic` or null, regardless of other signals).
+
+---
+
+## 6. Commercial demand integrity (review correction 5)
+
+Six concepts, six distinct storage locations — never conflated:
+
+| Concept | Storage | Rule |
+|---|---|---|
+| **Contract value** | `contract_awards.total_value` / `award_lots.lot_value` | The winner's contract with the institution. **Never** copied into any Soley/Huanda revenue field. |
+| **Contract scope** | `award_lots.scope`, `contract_awards.title` | Descriptive text as published. |
+| **Product requirement** | `product_requirements` (specs, quantity, target price) | What the buyer needs to source; derived demand with its own evidence. |
+| **Publicly announced demand** | `product_requirements.demand_class = 'publicly_announced'` | Tender/award/announcement published by the buyer. |
+| **Confirmed purchasing demand** | `demand_class = 'confirmed'` | Requires an actual RFQ row or a direct buyer statement with source — nothing else qualifies. |
+| **Actual RFQ** | `rfqs` table (received_at, reference, specifications, deadline) | A real document/event in the pipeline, not a demand hint. |
+
+`commercial_opportunities.estimated_value` is **our** potential sales value
+and may only be set with a recorded basis: `value_basis text check
+('rfq','quotation','published_price','manual_estimate')` — null value with
+null basis is the honest default. A database-enforceable rule: triggers are
+overkill, but the pipeline service asserts `estimated_value is null or
+value_basis is not null`, regression-tested on both drivers; and no code
+path reads `award_lots.lot_value` into opportunity value (guard test:
+pipeline creation from an award leaves `estimated_value` null).
+
+Demand classes stay: `confirmed` > `publicly_announced` > `inferred` >
+`potential`. Classification changes only with new evidence, logging an
+`opportunity_events` row.
+
+---
+
+## 7. Two acquisition routes, one pipeline (review correction 6)
+
+`commercial_opportunities.origin text not null check (origin in
+('contract_driven','independent_demand','vendor_registration','manual'))`.
+
+**Route A — contract-driven demand**: tender → award → winner → requirement
+→ opportunity (`award_id` set). Covered by §4.
+
+**Route B — independent purchasing demand**: distributors, importers,
+wholesalers, hospitals, corporate procurement teams discovered via Module B
+research, directories, corporate portals, CSV and manual entry. Their
+`product_requirements` rows have `award_id = null`, `origin =
+'independent_demand'`, and their own evidence (published procurement pages,
+supplier-onboarding announcements, direct statements).
+
+Both routes produce the **same** pipeline row shape, the same scoring, the
+same human-gated stages. Route is metadata for analysis, not a fork in the
+workflow. `vendor_registration` origin links Phase F assessments that
+convert into pursued registrations; `manual` covers human-entered leads.
+
+---
+
+## 8. Commercial opportunity data model & migration inventory (review correction 1)
+
+**Correction to v1: the proposal is ELEVEN new tables across three
+migrations, plus one table alteration and one CHECK extension — not "five
+tables".** Complete inventory:
+
+| Migration | Stage | Contents | Depends on |
+|---|---|---|---|
+| `0008_award_intelligence` | **3a** | `contract_awards`, `award_lots`, `company_roles`, `product_categories`, `product_requirements` (5 tables) + `contacts` buyer-authority columns (§5) + `unique(id, brand_id)` on `contacts` (for composite FK target) | Phase E tenders, companies, sources |
+| `0009_commercial_pipeline` | **3b** | `commercial_opportunities`, `opportunity_events`, `rfqs`, `quotations` (4 tables) | 0008 (requirements, contacts unique key) |
+| `0010_corporate_registration` | **3c** | `supplier_registration_opportunities.jurisdiction` CHECK gains `'corporate'` (Supabase: drop/re-add CHECK; SQLite: table rebuild per the 0007 pattern) | Phase F 0006/0007 |
+| `0011_manufacturer_matching` | **3d** | `manufacturer_capabilities`, `supplier_matches` (2 tables) | 0008 (`product_categories`, companies) |
+| — | **3e** | Dashboard surfaces only — **no migration** | 3b–3d |
+
+Stage dependencies: 3a → 3b → {3c ∥ 3d} → 3e. 3c is independent of 3b/3d and
+may run in parallel; 3e requires all three.
+
+### Core table definitions (brand isolation via composite FKs — correction 3)
+
+```
+product_categories (shared config)
+  slug pk, label text, brand_relevance jsonb, active boolean default true
+
+company_roles (shared)
+  company_id → companies, role text check (9 roles: prime_contractor,
+  tender_winner, project_developer, distributor, importer, wholesaler,
+  corporate_procurement, institutional_purchasing, manufacturer),
+  source_id → sources not null, unique(company_id, role, source_id)
+
+product_requirements (shared)
+  id, buyer_company_id → companies, award_lot_id → award_lots null,
   category_slug → product_categories, description text,
   specifications jsonb, quantity numeric null, unit text null,
   target_price numeric null, currency text null,
   target_delivery_date date null,
   demand_class text check ('confirmed','publicly_announced','inferred','potential'),
-  source_id → sources not null,            -- demand evidence, always
-  created/updated
+  source_id → sources not null
 
-manufacturer_capabilities (NEW — shared)
-  company_id → companies, category_slug → product_categories,
-  attributes jsonb,                        -- factory, certs, capacity, MOQ, lead time…
-  source_id → sources not null,
-  unique(company_id, category_slug, source_id)
-
-commercial_opportunities (NEW — brand-scoped, RLS is_brand_member)
+commercial_opportunities (brand-scoped)
   id, brand_id → brands,
   buyer_company_id → companies,
   requirement_id → product_requirements null,
-  award_id → contract_awards null,
+  award_lot_id → award_lots null,
   registration_opportunity_id → supplier_registration_opportunities null,
-  primary_contact_id → contacts null,
-  stage text check ('discovered','researching','qualified','contact_identified',
-    'contact_approved','outreach_ready','rfq_received','sourcing',
-    'supplier_matched','quotation_submitted','negotiation','purchase_order',
-    'won','lost'),
+  primary_contact_id null,
+  origin text check ('contract_driven','independent_demand','vendor_registration','manual'),
+  stage text check (14 stages: discovered, researching, qualified,
+    contact_identified, contact_approved, outreach_ready, rfq_received,
+    sourcing, supplier_matched, quotation_submitted, negotiation,
+    purchase_order, won, lost),
   demand_class text check (…) not null default 'potential',
-  estimated_value numeric null, currency text null,     -- null unless evidenced
-  estimated_quantity numeric null,
-  target_delivery_date date null,
-  commercial_fit numeric null,                          -- 0–100, explainable
-  confidence numeric null,                              -- 0–1, SEPARATE from fit
+  estimated_value numeric null, currency text null,
+  value_basis text null check ('rfq','quotation','published_price','manual_estimate'),
+  estimated_quantity numeric null, target_delivery_date date null,
+  commercial_fit numeric null,           -- 0–100, explainable
+  confidence numeric null,               -- 0–1, SEPARATE from fit
   score_explanation jsonb,
   next_action text, owner_user_id → profiles null,
-  human_decision_at timestamptz null,                   -- stage transitions are human
-  unique(brand_id, requirement_id)                      -- one pipeline per brand per need
+  human_decision_at timestamptz null,
+  unique(brand_id, requirement_id),
+  unique(id, brand_id),                  -- composite FK target
+  foreign key (primary_contact_id, brand_id)
+    references contacts (id, brand_id) on delete restrict   -- 0007 lesson:
+    -- a contact referenced by an opportunity cannot be deleted out from
+    -- under it; SET NULL on a composite would try to null brand_id
 
-opportunity_events (NEW — brand-scoped)
-  opportunity_id, brand_id, field, old_value, new_value, created_at
-  -- stage changes, score changes, owner changes: full audit history
+opportunity_events (brand-scoped)
+  id, opportunity_id, brand_id, field, old_value, new_value, created_at,
+  foreign key (opportunity_id, brand_id)
+    references commercial_opportunities (id, brand_id) on delete cascade
 
-rfqs (NEW — brand-scoped)
+rfqs (brand-scoped)
   id, opportunity_id, brand_id, received_at, reference text null,
   specifications jsonb, quantities jsonb, target_price numeric null,
-  response_deadline timestamptz null, source_id → sources null, status text
+  currency text null, response_deadline timestamptz null,
+  source_id → sources null,
+  status text check ('received','in_preparation','responded','expired','withdrawn'),
+  unique(id, brand_id),
+  foreign key (opportunity_id, brand_id)
+    references commercial_opportunities (id, brand_id) on delete cascade
 
-quotations (NEW — brand-scoped)
+quotations (brand-scoped)
   id, opportunity_id, rfq_id null, brand_id,
   items jsonb, total_amount numeric null, currency text null,
   status text check ('draft','submitted','under_negotiation','accepted','rejected','expired'),
-  submitted_at timestamptz null, notes text
+  submitted_at timestamptz null, notes text,
+  foreign key (opportunity_id, brand_id)
+    references commercial_opportunities (id, brand_id) on delete cascade,
+  foreign key (rfq_id, brand_id)
+    references rfqs (id, brand_id) on delete restrict      -- 0007 lesson again
 
-supplier_matches (NEW — shared computation, brand-scoped decisions)
-  requirement_id, manufacturer_company_id, brand_id,
+manufacturer_capabilities (shared)
+  company_id → companies, category_slug → product_categories,
+  attributes jsonb,    -- factory identity, certifications, capacity, MOQ,
+                       -- lead time, packaging, shipping options
+  source_id → sources not null,
+  unique(company_id, category_slug, source_id)
+
+supplier_matches (brand-scoped decisions over shared data)
+  requirement_id → product_requirements,
+  manufacturer_company_id → companies,
+  brand_id → brands,
   match_score numeric, match_explanation jsonb,
   price_position text null, quality_notes text null,
   compliance_notes text null, delivery_notes text null,
-  status text default 'new'                -- human decision, preserved
+  status text default 'new',             -- human decision, preserved on rerun
+  unique(requirement_id, manufacturer_company_id, brand_id)
 ```
 
-**Demand classification is a hard separation** (per directive §4):
-`confirmed` (buyer told us / we hold an RFQ) > `publicly_announced`
-(tender/award published) > `inferred` (signals suggest need) > `potential`
-(research lead). The classification is set by evidence, never by score.
+**Composite-FK brand isolation — protected relationships (correction 3):**
 
-RLS: shared tables (awards, roles, requirements, capabilities, categories)
-follow the tender pattern — member read, service-role write. Brand tables
-(opportunities, events, rfqs, quotations, matches) follow `is_brand_member`
-with preserved human decisions. SQLite mirror with identical semantics.
+| Relationship | Constraint | Delete semantics |
+|---|---|---|
+| opportunity → primary contact | `FK (primary_contact_id, brand_id) → contacts(id, brand_id)` | RESTRICT (contact cannot vanish under an opportunity) |
+| RFQ → opportunity | `FK (opportunity_id, brand_id) → commercial_opportunities(id, brand_id)` | CASCADE (dies with its opportunity, same brand only) |
+| quotation → opportunity | `FK (opportunity_id, brand_id) → commercial_opportunities(id, brand_id)` | CASCADE |
+| quotation → RFQ | `FK (rfq_id, brand_id) → rfqs(id, brand_id)` | RESTRICT |
+| opportunity event → opportunity | `FK (opportunity_id, brand_id) → commercial_opportunities(id, brand_id)` | CASCADE |
+| supplier match → brand + manufacturer | `brand_id → brands`, `manufacturer_company_id → companies`, `unique(requirement, manufacturer, brand)` | manufacturer is global (shared asset) — cross-brand *visibility* is blocked by RLS, and the triple-unique prevents duplicate matches per brand |
+
+**Database-level proof (acceptance tests, both drivers):** insert attempts
+pairing Brand A's opportunity with Brand B's contact / RFQ / quotation /
+event must be rejected by the composite FK (same pattern as the Phase F
+coverage cross-brand tests); cross-brand reads blocked by RLS live tests
+with real JWTs. `unique(id, brand_id)` on `contacts` is additive and safe
+(existing PK already guarantees id uniqueness).
+
+RLS: shared tables (awards, lots, roles, categories, requirements,
+capabilities) — member read, service-role write (tender pattern). Brand
+tables — `is_brand_member(brand_id)` with preserved human decisions
+(stage, match status). SQLite mirror with identical semantics.
 
 ---
 
 ## 9. Commercial scoring model
 
-`commercial_fit` (0–100) = weighted sum of eleven components, each scored
-0–1 with a recorded rationale in `score_explanation`:
+`commercial_fit` (0–100) = weighted sum of eleven components, each 0–1 with
+recorded rationale in `score_explanation`:
 
 | Component | Weight (default) | Evidence source |
 |---|---|---|
 | Demand evidence | 15 | demand_class: confirmed 1.0, publicly_announced 0.75, inferred 0.35, potential 0.15 |
 | Buyer credibility | 10 | account_profiles, qualification_scores, track record |
-| Buyer purchasing authority | 8 | contact buyer_authority classification |
+| Buyer purchasing authority | 8 | contacts.authority_class (decision_maker 1.0 → generic 0.1) |
 | Product match | 12 | category keyword match vs brand profile |
-| Quantity & commercial value | 8 | published values only; null → neutral 0.3, never invented |
-| Buyer accessibility | 8 | verified contact channels available |
-| Supplier availability | 10 | manufacturer_matches exist for the requirement |
+| Quantity & commercial value | 8 | evidenced values only; null → neutral 0.3, never invented |
+| Buyer accessibility | 8 | verified contact channels |
+| Supplier availability | 10 | supplier_matches for the requirement |
 | Regulatory feasibility | 10 | Phase F eligibility engine verdict |
-| Shipping feasibility | 7 | route/mode evidence from manufacturer capabilities |
+| Shipping feasibility | 7 | manufacturer capability evidence |
 | Expected gross margin | 7 | evidenced price points; null → neutral |
-| Time sensitivity | 5 | closing/delivery dates vs lead times |
+| Time sensitivity | 5 | deadlines vs lead times |
 
-Weights live in brand `scoring_config` (existing pattern — configurable per
-brand, not hard-coded).
+Weights in brand `scoring_config` (existing per-brand pattern).
 
 **Hard rules:**
-- `confidence` (0–1) is computed separately from evidence completeness and
-  freshness — it is never merged into fit. A high-fit, low-confidence
-  opportunity is shown as exactly that.
-- **Fit can never upgrade demand class.** An inferred-demand opportunity
-  with fit 95 is still `inferred`. Demand class changes only with new
-  evidence (and logs an `opportunity_events` row).
-- Inferred demand caps commercial_fit at 60; potential at 40 — so the
-  ranking itself respects evidence quality.
+- `confidence` (0–1) computed separately from evidence completeness and
+  freshness; never merged into fit.
+- **Fit never upgrades demand class**; class changes only with evidence +
+  event log.
+- Inferred demand caps fit at 60, potential at 40.
+- `estimated_value` requires `value_basis`; award/contract values never flow
+  into opportunity value (§6).
 
 ---
 
@@ -361,92 +412,91 @@ brand, not hard-coded).
 | eTenders ZA (existing) | ZA national/provincial | tenders + award results | public JSON API | free |
 | PPIP KE (existing) | Kenya | tenders + award status | public JSON API | free |
 | UNGM | global/multilateral | notices, awards, vendor registration | public pages/API | free |
-| TED (EU) | EU + institutions | notices, award notices (CA section) | public search/API | free |
-| SAM.gov | US federal | opportunities, awards, entity registration | public API (key, free) | free |
+| TED (EU) | EU + institutions | notices, contract-award notices | public search/API | free |
+| SAM.gov | US federal | opportunities, awards, entity registration | public API (free key) | free |
 | World Bank procurement | global projects | notices + contract awards | public pages | free |
 | AfDB | Africa projects | notices + awards | public pages (403 to bots — manual/assisted) | free |
 | PRAZ ZW, GHANEPS GH, PPRA TZ/BW, CPB NA, ZPPA ZM | national Africa | registration + awards | portal checks, manual/CSV | free |
-| Corporate/mining portals (e.g. major mining houses' vendor pages) | Africa/global corporates | supplier onboarding, procurement contacts | robots-compliant page checks + manual | free |
-| GDELT (existing) | global news | expansion/demand signals | free API (rate-limited, unreliable on shared IPs) | free |
+| Corporate/mining vendor portals | Africa/global corporates | supplier onboarding, procurement pages | robots-compliant checks + manual | free |
+| GDELT (existing) | global news | expansion/demand signals | free API (rate-limited; shared-IP unreliable) | free |
 | Company websites (existing) | global | teams, projects, supplier pages | permitted extraction | free |
-| Public directories | global | company identity | manual/CSV | free |
+| Public directories | global | company identity, distributors/importers | manual/CSV | free |
 
 ## 11. Free vs paid providers
 
-**Free-first is permanent.** At $0 the system runs on: official public
-sources, permitted website research, CSV imports, manual research, and the
-existing free providers. New in Block 3 at $0: award capture, buyer
-research, opportunity pipeline, manufacturer matching — all deterministic.
+**Free-first is permanent.** At $0: official public sources, permitted
+website research, CSV imports, manual research, existing free providers.
+All Block 3 capabilities are deterministic and run at $0.
 
-**Paid stays optional** (previously evaluated, not enabled):
-Hunter.io / Apollo.io (contact discovery & verification) — evaluated in the
-Phase D provider analysis; pricing and limits **NEEDS VERIFICATION** before
-any commitment. Any paid provider plugs into `provider_settings` with
-cost-per-call and budget caps; none is required for any Block 3 capability.
+**Paid stays optional:** Hunter.io / Apollo.io (contact
+discovery/verification) evaluated in the Phase D analysis; pricing/limits
+**NEEDS VERIFICATION** before commitment. Any paid provider registers in
+`provider_settings` with cost caps; none is required for Block 3.
 
 ---
 
 ## 12. Testing and acceptance criteria
 
-Per stage (§13), each must pass before the next begins:
+Per stage, each must pass before the next begins:
 
-1. **Schema parity**: migration applies on Supabase + SQLite; identical
-   CHECK semantics (demand_class enums, pipeline stages); RLS live tests
-   with real JWTs (anon sees nothing, cross-brand isolation, shared-table
-   write blocks).
-2. **Award workflow**: tender → award → company resolution (dedupe: no
-   duplicate company for an existing domain); award without winner stays
-   unresolved; award events logged; idempotent reruns.
-3. **Pipeline integrity**: stage transitions are human (human_decision_at
-   set, event logged); one opportunity per brand per requirement; demand
-   class never upgrades via scoring; fit caps for inferred/potential
-   enforced in tests.
-4. **Scoring**: unit tests per component + cap rules + confidence/fit
-   separation; weights configurable per brand; null values never become
-   invented numbers.
-5. **Matching**: multi-factor explanations present; cheapest-never-wins rule
-   (a lower-priced, lower-quality match must not auto-rank first without
-   explanation); evidence required for capability facts.
-6. **Regression**: full local suite, all live Supabase suites, TypeScript,
-   production build, browser smoke tests.
-7. **Cost**: `getMonthlySpendCents()` = $0 after every test run.
+1. **Schema parity**: migrations apply on Supabase + SQLite; identical CHECK
+   semantics; RLS live tests with real JWTs (anon denied, cross-brand
+   isolation, shared-table write blocks).
+2. **Award identity (correction 2)**: multi-winner, multi-lot, multi-notice
+   fixtures; unresolved winners stay null; **triple ingestion rerun produces
+   zero duplicates** on every identity tier; `source_id` is never the
+   dedupe key (two notices from distinct sources with the same portal id
+   dedupe; the same notice re-fetched with a new source row still dedupes).
+3. **Brand isolation (correction 3)**: every composite-FK pair in §8
+   rejects cross-brand inserts on BOTH drivers; live RLS suite extended.
+4. **Buyer authority (correction 4)**: generic inboxes classify `generic` or
+   null — never `decision_maker`; classification requires published title +
+   source; verification timestamps recorded.
+5. **Demand integrity (correction 5)**: pipeline creation from an award
+   leaves `estimated_value` null; `estimated_value` without `value_basis`
+   rejected; `confirmed` classification requires an RFQ or sourced buyer
+   statement (attempted confirmation from inference alone fails).
+6. **Two routes (correction 6)**: route A (award-linked) and route B
+   (independent) opportunities coexist in one pipeline with correct origins
+   and identical scoring behaviour.
+7. **Pipeline integrity**: human stage transitions (human_decision_at +
+   event); one opportunity per brand per requirement; fit caps enforced.
+8. **Regression**: full local suite, all live Supabase suites, TypeScript,
+   production build, browser smoke tests; `getMonthlySpendCents()` = $0.
 
 ## 13. Implementation stages
 
-| Stage | Scope | Depends on |
-|---|---|---|
-| **3a — Awards & buyer intelligence** | migration 0008 (awards, roles, categories, requirements), award adapters on existing tender providers, award→research job, company resolution + dedupe, tests | accepted design |
-| **3b — Opportunity pipeline & scoring** | opportunities + events + rfqs + quotations tables, pipeline service (stage transitions human-gated), commercial scoring engine, tests | 3a |
-| **3c — Vendor registration expansion** | 'corporate' jurisdiction, corporate programme discovery feeding Phase F assessment, tests | parallel with 3b |
-| **3d — Manufacturer & matching** | manufacturer_capabilities, supplier_matches, matching engine with multi-factor explanations, China-first manual/CSV seeding path, tests | 3b |
-| **3e — Dashboard surfaces** | pipeline board, award feed, buyer research views, matching views (browser-tested) | 3b–3d |
+| Stage | Scope | Migration | Depends on |
+|---|---|---|---|
+| **3a — Awards & buyer intelligence** | award ingestion (tiered identity), lot/winner resolution, buyer-authority columns + classifier, product categories, award→research job | `0008` | design acceptance |
+| **3b — Opportunity pipeline & scoring** | opportunities, events, RFQs, quotations, human-gated stage service, scoring engine with caps | `0009` | 3a |
+| **3c — Vendor registration expansion** | `'corporate'` jurisdiction, corporate programme discovery feeding Phase F assessment | `0010` | independent (∥ 3b) |
+| **3d — Manufacturer & matching** | capabilities, matches, multi-factor matching engine, China-first manual/CSV seeding | `0011` | 3a (categories) |
+| **3e — Dashboard surfaces** | pipeline board, award feed, buyer research, matching views | none | 3b–3d |
 
 Each stage: feature-branch commit, full regression, report, **STOP for
 acceptance** — same discipline as Blocks 1–2.
 
 ## 14. Risks and limitations
 
-- **Award data availability**: not all portals publish winners or values.
-  Unresolved winners stay unresolved; coverage varies by country and will be
-  reported honestly per portal.
-- **AfDB and some corporate portals block automated access** (403 observed)
-  — manual/assisted entry paths required; no circumvention.
-- **Manufacturer intelligence starts thin** — China-first seeding is manual
-  research + CSV; there is no free large-scale manufacturer API. Matching
-  quality grows with curated data.
-- **Demand inference is conservative by design** — inferred/potential caps
-  mean genuine opportunities may rank lower until evidence arrives; this is
-  intentional (never fabricate purchasing intent).
-- **GDELT reliability** on shared IPs remains a known limitation for signal
-  monitoring.
-- **Values and quantities** are null unless published — the pipeline will
-  contain opportunities without value estimates; scoring treats nulls as
-  neutral, never as zero or invented figures.
+- **Award data availability**: not all portals publish winners/lots/values;
+  unresolved stays unresolved; coverage reported honestly per portal.
+- **Identity tier 3 fallback** can merge two genuinely distinct notices only
+  if portal, tender, normalized title AND date all coincide — acceptable
+  residual risk, documented, monitored via duplicate warnings.
+- **AfDB and some corporate portals block automation** — manual/assisted
+  paths; no circumvention.
+- **Manufacturer intelligence starts thin** — manual/CSV China-first
+  seeding; no free large-scale manufacturer API exists.
+- **Conservative inference** — fit caps may underrank genuine opportunities
+  until evidence arrives; intentional (never fabricate demand).
+- **GDELT reliability** on shared IPs remains limited.
+- **Nulls over invention** — values/quantities are null unless published;
+  scoring treats nulls as neutral, never zero.
 - **No email sending** at any stage without explicit authorization; the
   pipeline stops at `outreach_ready`.
-```
 
 ---
 
-*End of design. Awaiting review; no implementation code has been written for
-Block 3.*
+*End of design v2. Awaiting review; no implementation code has been written
+for Block 3; no existing migration has been modified; nothing merged.*
