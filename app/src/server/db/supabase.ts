@@ -6,9 +6,11 @@ import type {
   ContactPatch, ContactReviewStatus, DashboardStats, DiscoveryFilters, DiscoveryJob,
   EmailVerificationResult, EnrichmentCandidate,
   Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCompany,
-  NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, ProviderAttempt,
+  NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, NewTender,
+  NewTenderRelevance, ProviderAttempt,
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
   ScoringConfig, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
+  Tender, TenderBrandRelevance, TenderDocument, TenderListItem, TenderListQuery, TenderRelevanceStatus,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -972,4 +974,179 @@ export class SupabaseRepository implements Repository {
       .order("computed_at", { ascending: false }).limit(Math.min(limit, 500))) as any[];
     return rows.map(qualificationFromRow);
   }
+
+  // ── tenders (Phase E) ──────────────────────────────────────
+  async upsertTender(t: NewTender): Promise<{ tender: Tender; created: boolean }> {
+    let existing = this.must(
+      await this.sb.from("tenders").select("*")
+        .eq("portal", t.portal).eq("portal_tender_id", t.portalTenderId).maybeSingle(),
+    ) as any;
+    if (!existing && t.tenderRef) {
+      const candidates = this.must(
+        await this.sb.from("tenders").select("*")
+          .eq("portal", t.portal).eq("procuring_entity", t.procuringEntity)
+          .eq("tender_ref", t.tenderRef).limit(1),
+      ) as any[];
+      existing = candidates[0] ?? null;
+    }
+    const payload = {
+      portal: t.portal, portal_tender_id: t.portalTenderId, tender_ref: t.tenderRef,
+      ocid: t.ocid, title: t.title, description: t.description,
+      procuring_entity: t.procuringEntity, company_id: t.companyId,
+      country_code: t.countryCode, province: t.province, category: t.category,
+      procurement_type: t.procurementType, status: t.status,
+      published_at: t.publishedAt, closing_at: t.closingAt,
+      estimated_value: t.estimatedValue, currency: t.currency, tender_url: t.tenderUrl,
+      contact_name: t.contactName, contact_email: t.contactEmail, contact_phone: t.contactPhone,
+      last_seen_at: now(), updated_at: now(),
+    };
+    if (!existing) {
+      const r = this.must(
+        await this.sb.from("tenders").insert(payload).select("*").single(),
+      ) as any;
+      return { tender: tenderFromRow(r), created: true };
+    }
+    const tracked: [string, string | null, string | null][] = [
+      ["status", existing.status, t.status],
+      ["closing_at", existing.closing_at, t.closingAt],
+      ["published_at", existing.published_at, t.publishedAt],
+    ];
+    const events = tracked
+      .filter(([, oldV, newV]) => (oldV ?? null) !== (newV ?? null) && newV != null)
+      .map(([field, oldV, newV]) => ({ tender_id: existing.id, field, old_value: oldV ?? null, new_value: newV }));
+    if (events.length) this.must(await this.sb.from("tender_events").insert(events));
+    const r = this.must(
+      await this.sb.from("tenders").update(payload).eq("id", existing.id).select("*").single(),
+    ) as any;
+    return { tender: tenderFromRow(r), created: false };
+  }
+
+  async insertTenderDocument(d: { tenderId: string; fileName: string | null; url: string }): Promise<void> {
+    this.must(
+      await this.sb.from("tender_documents")
+        .upsert({ tender_id: d.tenderId, file_name: d.fileName, url: d.url }, { onConflict: "tender_id,url", ignoreDuplicates: true }),
+    );
+  }
+
+  async upsertTenderRelevance(r: NewTenderRelevance): Promise<TenderBrandRelevance> {
+    const row = this.must(
+      await this.sb.from("tender_brand_relevance")
+        .upsert({
+          tender_id: r.tenderId, brand_id: r.brandId,
+          matched_categories: r.matchedCategories, matched_keywords: r.matchedKeywords,
+          relevance: r.relevance, explanation: r.explanation,
+          status: r.status ?? "new", updated_at: now(),
+        }, { onConflict: "tender_id,brand_id" })
+        .select("*").single(),
+    ) as any;
+    return tenderRelevanceFromRow(row);
+  }
+
+  async setTenderRelevanceStatus(brandId: string, relevanceId: string, status: TenderRelevanceStatus): Promise<void> {
+    this.must(
+      await this.sb.from("tender_brand_relevance")
+        .update({ status, updated_at: now() }).eq("id", relevanceId).eq("brand_id", brandId),
+    );
+  }
+
+  async listTenders(opts: TenderListQuery): Promise<{ items: TenderListItem[]; total: number }> {
+    const joinRelevance = !!(opts.brandId || opts.relevanceStatus || opts.minRelevance);
+    let q = this.sb.from("tenders")
+      .select("*, tender_brand_relevance(*)", { count: "exact" });
+    if (joinRelevance) {
+      q = this.sb.from("tenders")
+        .select("*, tender_brand_relevance!inner(*)", { count: "exact" });
+    }
+    if (opts.brandId) q = q.eq("tender_brand_relevance.brand_id", opts.brandId);
+    if (opts.relevanceStatus) q = q.eq("tender_brand_relevance.status", opts.relevanceStatus);
+    if (opts.minRelevance) q = q.in("tender_brand_relevance.relevance",
+      opts.minRelevance === "high" ? ["high"] : opts.minRelevance === "medium" ? ["high", "medium"] : ["high", "medium", "low"]);
+    if (opts.status) q = q.eq("status", opts.status);
+    if (opts.countryCode) q = q.eq("country_code", opts.countryCode);
+    if (opts.category) q = q.or(`category.ilike.%${opts.category}%,title.ilike.%${opts.category}%`);
+    if (opts.publishedAfter) q = q.gte("published_at", opts.publishedAfter);
+    if (opts.closingBefore) q = q.lte("closing_at", opts.closingBefore);
+    if (opts.closingAfter) q = q.gte("closing_at", opts.closingAfter);
+    const limit = Math.min(opts.limit ?? 50, 500);
+    const offset = opts.offset ?? 0;
+    q = q.order("closing_at", { ascending: true, nullsFirst: false })
+      .order("published_at", { ascending: false, nullsFirst: false })
+      .range(offset, offset + limit - 1);
+    const res = await q;
+    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
+    const rows = (res.data ?? []) as any[];
+    const tenderIds = rows.map((r) => r.id as string);
+    const companyIds = [...new Set(rows.map((r) => r.company_id).filter(Boolean))] as string[];
+    const docs = tenderIds.length
+      ? this.must(await this.sb.from("tender_documents").select("*").in("tender_id", tenderIds)) as any[]
+      : [];
+    const comps = companyIds.length
+      ? this.must(await this.sb.from("companies").select("id, display_name").in("id", companyIds)) as any[]
+      : [];
+    const docsByTender = new Map<string, any[]>();
+    for (const d of docs) {
+      const arr = docsByTender.get(d.tender_id) ?? [];
+      arr.push(d);
+      docsByTender.set(d.tender_id, arr);
+    }
+    const nameByCompany = new Map(comps.map((c) => [c.id as string, c.display_name as string]));
+    const items: TenderListItem[] = rows.map((r) => {
+      const relRows = (r.tender_brand_relevance ?? []) as any[];
+      const rel = opts.brandId ? relRows.find((x) => x.brand_id === opts.brandId) ?? relRows[0] : relRows[0];
+      const { tender_brand_relevance: _drop, ...tenderRow } = r;
+      return {
+        ...tenderFromRow(tenderRow),
+        documents: (docsByTender.get(r.id) ?? []).map(tenderDocFromRow),
+        relevance: rel ? tenderRelevanceFromRow(rel) : null,
+        companyName: r.company_id ? nameByCompany.get(r.company_id) ?? null : null,
+      };
+    });
+    return { items, total: res.count ?? items.length };
+  }
+
+  async findSourceByUrl(url: string): Promise<Source | null> {
+    const r = this.must(
+      await this.sb.from("sources").select("*").eq("source_url", url).limit(1).maybeSingle(),
+    ) as any;
+    return r ? sourceFromRow(r) : null;
+  }
+}
+
+function sourceFromRow(r: any): Source {
+  return {
+    id: r.id, provider: r.provider, sourceUrl: r.source_url ?? null,
+    accessedAt: r.accessed_at, title: r.title ?? null, sourceType: r.source_type,
+    usageRights: r.usage_rights ?? null, jobId: r.job_id ?? null,
+  };
+}
+
+function tenderFromRow(r: any): Tender {
+  return {
+    id: r.id, portal: r.portal, portalTenderId: r.portal_tender_id,
+    tenderRef: r.tender_ref ?? null, ocid: r.ocid ?? null, title: r.title,
+    description: r.description ?? null, procuringEntity: r.procuring_entity,
+    companyId: r.company_id ?? null, countryCode: r.country_code ?? null,
+    province: r.province ?? null, category: r.category ?? null,
+    procurementType: r.procurement_type ?? null, status: r.status,
+    publishedAt: r.published_at ?? null, closingAt: r.closing_at ?? null,
+    estimatedValue: r.estimated_value ?? null, currency: r.currency ?? null,
+    tenderUrl: r.tender_url ?? null, contactName: r.contact_name ?? null,
+    contactEmail: r.contact_email ?? null, contactPhone: r.contact_phone ?? null,
+    firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function tenderDocFromRow(r: any): TenderDocument {
+  return { id: r.id, tenderId: r.tender_id, fileName: r.file_name ?? null, url: r.url, createdAt: r.created_at };
+}
+
+function tenderRelevanceFromRow(r: any): TenderBrandRelevance {
+  return {
+    id: r.id, tenderId: r.tender_id, brandId: r.brand_id,
+    matchedCategories: Array.isArray(r.matched_categories) ? r.matched_categories : [],
+    matchedKeywords: Array.isArray(r.matched_keywords) ? r.matched_keywords : [],
+    relevance: r.relevance ?? null, explanation: r.explanation ?? null,
+    status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
 }

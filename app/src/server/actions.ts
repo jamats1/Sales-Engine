@@ -561,6 +561,56 @@ export async function runContactEnrichmentAction(_prev: EnrichmentActionState, f
   };
 }
 
+export async function runTenderDiscoveryAction(_prev: EnrichmentActionState, formData: FormData): Promise<EnrichmentActionState> {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) return { error: deny.error, summary: null };
+  const maxRecords = Math.min(Math.max(10, Number(formData.get("maxRecords") ?? 100) || 100), 500);
+  const repo = getRepository();
+  const { runTenderDiscovery } = await import("@/server/tenders/router");
+  const summary = await runTenderDiscovery(repo, ctx.brand, { maxRecordsPerProvider: maxRecords });
+  revalidatePath("/procurement");
+  revalidatePath("/signals");
+  return {
+    error: null,
+    summary: `${summary.tendersFetched} tenders fetched · ${summary.tendersCreated} new · ${summary.tendersUpdated} refreshed · ${summary.relevant} relevant · ${summary.companiesCreated} new issuers · ${summary.signalsCreated} signals · ${summary.errors} errors`,
+  };
+}
+
+export async function runGdeltMonitorAction(_prev: EnrichmentActionState, formData: FormData): Promise<EnrichmentActionState> {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) return { error: deny.error, summary: null };
+  const companyLimit = Math.min(Math.max(1, Number(formData.get("companyLimit") ?? 10) || 10), 50);
+  const repo = getRepository();
+  const { runGdeltMonitor } = await import("@/server/signals/gdelt");
+  const summary = await runGdeltMonitor(repo, ctx.brand, { companyLimit });
+  revalidatePath("/procurement");
+  revalidatePath("/signals");
+  return {
+    error: null,
+    summary: `${summary.companiesMonitored} companies monitored · ${summary.articlesSeen} articles · ${summary.signalsCreated} new signals · ${summary.duplicatesSkipped} duplicates · ${summary.errors} errors`,
+  };
+}
+
+export async function setTenderRelevanceStatusAction(formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) throw new Error(deny.error);
+  const relevanceId = String(formData.get("relevanceId") ?? "");
+  const status = String(formData.get("status") ?? "");
+  if (!relevanceId || !["reviewed", "dismissed", "accepted", "new"].includes(status)) {
+    throw new Error("Invalid relevance status update");
+  }
+  const repo = getRepository();
+  await repo.setTenderRelevanceStatus(ctx.brand.id, relevanceId, status as "reviewed" | "dismissed" | "accepted" | "new");
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "tender_brand_relevance", entityId: relevanceId,
+    action: `review:${status}`, metadata: {},
+  });
+  revalidatePath("/procurement");
+}
+
 export async function verifyContactEmailAction(formData: FormData) {
   const ctx = await requireActionContext();
   const deny = requireEditor(ctx);

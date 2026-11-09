@@ -117,3 +117,23 @@ test("contact enrichment can be triggered from the providers page", async ({ pag
   await page.goto("/settings/providers");
   await expect(page.getByRole("button", { name: /Run contact enrichment/i })).toBeVisible();
 });
+
+// ── Phase E: procurement intelligence ────────────────────────
+
+test("procurement dashboard renders with run forms, stats and review queue", async ({ page }) => {
+  await page.goto("/procurement");
+  await expect(page.getByRole("heading", { name: /Procurement Intelligence — Soley B2B/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Run tender discovery/i })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Run GDELT signal monitor/i })).toBeVisible();
+  await expect(page.getByText("Relevant tenders", { exact: true })).toBeVisible();
+  await expect(page.getByText("Opportunities by country")).toBeVisible();
+  await expect(page.getByText("Opportunities by category")).toBeVisible();
+  await expect(page.getByText("High-priority organizations")).toBeVisible();
+  await expect(page.getByText(/Review queue/)).toBeVisible();
+});
+
+test("procurement page is reachable from the nav and filters render", async ({ page }) => {
+  await page.getByRole("link", { name: "Procurement" }).click();
+  await expect(page).toHaveURL(/\/procurement/);
+  await expect(page.getByRole("button", { name: "Filter" })).toBeVisible();
+});

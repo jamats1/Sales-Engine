@@ -602,5 +602,97 @@ export interface Repository {
   getLatestQualificationScore(brandId: string, companyId: string): Promise<QualificationScore | null>;
   listQualificationScores(brandId: string, companyId: string, limit?: number): Promise<QualificationScore[]>;
 
+  // ── tenders (Phase E) ──────────────────────────────────────
+  /**
+   * Insert or refresh a tender. Identity: (portal, portalTenderId), falling
+   * back to (portal, trim(tenderRef), trim(procuringEntity)). Field changes
+   * (status, closingAt, …) are recorded in tender_events.
+   */
+  upsertTender(t: NewTender): Promise<{ tender: Tender; created: boolean }>;
+  insertTenderDocument(d: { tenderId: string; fileName: string | null; url: string }): Promise<void>;
+  upsertTenderRelevance(r: NewTenderRelevance): Promise<TenderBrandRelevance>;
+  setTenderRelevanceStatus(brandId: string, relevanceId: string, status: TenderRelevanceStatus): Promise<void>;
+  listTenders(opts: TenderListQuery): Promise<{ items: TenderListItem[]; total: number }>;
+  /** Dedupe helper: find a source row by its URL (signal/article dedupe). */
+  findSourceByUrl(url: string): Promise<Source | null>;
+
   close?(): void;
+}
+
+// ── Phase E: procurement intelligence ────────────────────────
+
+export interface Tender {
+  id: string;
+  portal: string;
+  portalTenderId: string;
+  tenderRef: string | null;
+  ocid: string | null;
+  title: string;
+  description: string | null;
+  procuringEntity: string;
+  companyId: string | null;
+  countryCode: string | null;
+  province: string | null;
+  category: string | null;
+  procurementType: string | null;
+  status: string;
+  publishedAt: string | null;
+  closingAt: string | null;
+  estimatedValue: number | null;
+  currency: string | null;
+  tenderUrl: string | null;
+  contactName: string | null;
+  contactEmail: string | null;
+  contactPhone: string | null;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewTender = Omit<Tender, "id" | "firstSeenAt" | "lastSeenAt" | "createdAt" | "updatedAt">;
+
+export interface TenderDocument {
+  id: string;
+  tenderId: string;
+  fileName: string | null;
+  url: string;
+  createdAt: string;
+}
+
+export type TenderRelevanceStatus = "new" | "reviewed" | "dismissed" | "accepted";
+
+export interface TenderBrandRelevance {
+  id: string;
+  tenderId: string;
+  brandId: string;
+  matchedCategories: string[];
+  matchedKeywords: string[];
+  relevance: ConfidenceLevel | null;
+  explanation: string | null;
+  status: TenderRelevanceStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type NewTenderRelevance = Omit<TenderBrandRelevance, "id" | "createdAt" | "updatedAt">;
+
+export interface TenderListItem extends Tender {
+  documents: TenderDocument[];
+  relevance: TenderBrandRelevance | null;
+  companyName: string | null;
+}
+
+export interface TenderListQuery {
+  brandId?: string;
+  status?: string;
+  relevanceStatus?: TenderRelevanceStatus;
+  minRelevance?: ConfidenceLevel;
+  countryCode?: string;
+  category?: string;
+  publishedAfter?: string;
+  closingBefore?: string;
+  closingAfter?: string;
+  limit?: number;
+  offset?: number;
 }
