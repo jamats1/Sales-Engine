@@ -157,17 +157,22 @@ describe("email infrastructure (0013)", () => {
     const midnight = new Date(); midnight.setHours(0, 15, 0, 0);
     expect((await evaluateSend(recipient, activeCampaign, { now: midnight })).reason).toBe("outside_window");
 
-    // Suppressed.
+    // Suppressed (fixed "now" keeps this deterministic regardless of wall clock).
+    const noon = new Date(); noon.setHours(12, 0, 0, 0);
     await repo.addSuppression({ brandId: soleyId, emailAddress: "guarded@acme.example", reason: "manual", source: "test" });
-    expect((await evaluateSend(recipient, activeCampaign)).reason).toBe("suppressed");
+    expect((await evaluateSend(recipient, activeCampaign, { now: noon })).reason).toBe("suppressed");
 
     // Mailbox daily limit exhausted.
     await repo.removeSuppression((await repo.listSuppressions(soleyId, {})).items.find((s) => s.emailAddress === "guarded@acme.example")!.id);
     await repo.updateMailbox(mailbox.id, { dailyLimit: 0, hourlyLimit: 0 });
     // dailyLimit 0 = unlimited → not blocked by mailbox; campaign limit 0 = unlimited.
     await repo.updateCampaign(campaignId, { dailyLimit: 0, permittedDays: [0, 1, 2, 3, 4, 5, 6], windowStartHour: 0, windowEndHour: 24 });
-    expect((await evaluateSend(recipient, activeCampaign)).ok).toBe(true);
-    await repo.updateMailbox(mailbox.id, { dailyLimit: 50, hourlyLimit: 20 });
+    const openCampaign = (await repo.getCampaign(campaignId))!;
+    expect((await evaluateSend(recipient, openCampaign)).ok).toBe(true);
+    // A mailbox in health error is unavailable (prevents 30s retry storms).
+    await repo.updateMailbox(mailbox.id, { health: "error" });
+    expect((await evaluateSend(recipient, openCampaign, { now: noon })).reason).toBe("mailbox_unavailable");
+    await repo.updateMailbox(mailbox.id, { health: "ok", dailyLimit: 50, hourlyLimit: 20 });
   });
 
   it("creates messages idempotently per (mailbox, RFC Message-ID)", async () => {

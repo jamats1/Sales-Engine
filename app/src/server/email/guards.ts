@@ -74,6 +74,10 @@ export async function evaluateSend(
     mailbox = mailboxes[recipient.sentCount % mailboxes.length]!;
   }
   if (mailbox.sendingStatus !== "active") return { ok: false, reason: "mailbox_unavailable" };
+  // A mailbox in auth/health error (e.g. expired credentials) must not be
+  // retried every poll cycle — operator reconnection (or a successful
+  // connection test, which resets health) clears this.
+  if (mailbox.health === "error") return { ok: false, reason: "mailbox_unavailable" };
 
   const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
   const hourStart = new Date(now); hourStart.setMinutes(0, 0, 0);
