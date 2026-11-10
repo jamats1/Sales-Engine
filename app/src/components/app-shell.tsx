@@ -4,9 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  Activity, Ban, Building2, Briefcase, CalendarClock, ChevronDown, ClipboardCheck,
-  Factory, Gavel, Globe2, LayoutDashboard, LogOut, Mail, Menu, PanelLeftClose,
-  PanelLeftOpen, Plug, Radar, Radio, Settings, Target, Trophy, Users, FolderKanban,
+  Activity, Ban, BarChart3, Building2, Briefcase, CalendarClock, ChevronDown, ClipboardCheck,
+  Factory, Gavel, Globe2, Inbox as InboxIcon, LayoutDashboard, LogOut, Mail, Menu, PanelLeftClose,
+  PanelLeftOpen, Plug, Radar, Radio, Send, Settings, Target, Trophy, Users, FolderKanban,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeSwitcher } from "@/components/theme-switcher";
@@ -25,6 +25,8 @@ const NAV: { group: string; items: NavEntry[] }[] = [
     group: "Workspace",
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
+      { href: "/inbox", label: "Inbox", icon: Mail },
+      { href: "/campaigns", label: "Campaigns", icon: Send },
       { href: "/companies", label: "Companies", icon: Building2 },
       { href: "/contacts", label: "Contacts", icon: Users },
       { href: "/pipeline", label: "Pipeline", icon: Briefcase },
@@ -47,16 +49,19 @@ const NAV: { group: string; items: NavEntry[] }[] = [
     group: "Setup",
     items: [
       { href: "/settings/businesses", label: "Project Scope", icon: FolderKanban, adminOnly: true },
+      { href: "/mailboxes", label: "Mailboxes & Domains", icon: InboxIcon },
+      { href: "/schedule", label: "Sending Schedule", icon: CalendarClock },
       { href: "/settings/providers", label: "Integrations", icon: Plug },
-      { label: "Mailboxes & Domains", icon: Mail, soon: true },
-      { label: "Sending Schedule", icon: CalendarClock, soon: true },
+      { href: "/suppression", label: "Suppression List", icon: Ban },
       { label: "Channels", icon: Radio, soon: true },
-      { label: "Suppression List", icon: Ban, soon: true },
     ],
   },
   {
     group: "Management",
-    items: [{ href: "/settings", label: "Settings", icon: Settings }],
+    items: [
+      { href: "/analytics", label: "Analytics", icon: BarChart3 },
+      { href: "/settings", label: "Settings", icon: Settings },
+    ],
   },
 ];
 

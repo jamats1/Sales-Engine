@@ -49,26 +49,8 @@ export class OpenAiCompatibleProvider implements AiProvider {
   async extractClaims(input: AiExtractInput): Promise<AiExtractedClaim[]> {
     if (!this.apiKey) throw new Error(this.setupHint() ?? "AI provider not configured");
     const user = `Company: ${input.companyName}\nURL: ${input.url}\nTitle: ${input.pageTitle ?? "unknown"}\n\nPage text:\n${input.pageText.slice(0, 6000)}`;
-    const res = await fetch(`${this.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
-      body: JSON.stringify({
-        model: this.model,
-        temperature: 0,
-        response_format: { type: "json_object" },
-        messages: [
-          { role: "system", content: SYSTEM_PROMPT },
-          { role: "user", content: user },
-        ],
-      }),
-      signal: AbortSignal.timeout(30_000),
-    });
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      throw new Error(`${this.name} API HTTP ${res.status}: ${body.slice(0, 200)}`);
-    }
-    const json = await res.json();
-    const content: string = json?.choices?.[0]?.message?.content ?? "{}";
+    const content = await this.complete({ system: SYSTEM_PROMPT, user, json: true });
+    if (content == null) return [];
     let parsed: z.infer<typeof claimSchema>;
     try {
       parsed = claimSchema.parse(JSON.parse(content));
@@ -84,5 +66,29 @@ export class OpenAiCompatibleProvider implements AiProvider {
         excerpt: c.excerpt,
         confidence: Math.round(c.confidence),
       } satisfies AiExtractedClaim));
+  }
+
+  async complete(input: { system: string; user: string; json?: boolean }): Promise<string | null> {
+    if (!this.apiKey) return null;
+    const res = await fetch(`${this.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
+      body: JSON.stringify({
+        model: this.model,
+        temperature: 0,
+        ...(input.json ? { response_format: { type: "json_object" } } : {}),
+        messages: [
+          { role: "system", content: input.system },
+          { role: "user", content: input.user },
+        ],
+      }),
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (!res.ok) {
+      const body = await res.text().catch(() => "");
+      throw new Error(`${this.name} API HTTP ${res.status}: ${body.slice(0, 200)}`);
+    }
+    const json = await res.json();
+    return (json?.choices?.[0]?.message?.content ?? null) as string | null;
   }
 }

@@ -1,0 +1,211 @@
+/**
+ * Email infrastructure domain types (migration 0013).
+ * All entities are brand-scoped; credentials live in a separate table and
+ * are only ever accessed server-side.
+ */
+
+export type EmailProvider = "smtp" | "gmail" | "microsoft" | "resend" | "sendgrid" | "mailgun" | "ses";
+
+export interface SmtpConfig {
+  smtp_host: string;
+  smtp_port: number;
+  smtp_security: "none" | "ssl" | "starttls";
+  smtp_user: string;
+  imap_host: string;
+  imap_port: number;
+  imap_security: "none" | "ssl" | "starttls";
+  imap_user: string;
+}
+
+/** Secrets half of the mailbox config — stored AES-256-GCM encrypted only. */
+export interface MailboxSecrets {
+  smtp_password?: string;
+  imap_password?: string;
+  api_key?: string;
+  oauth_refresh_token?: string;
+  oauth_access_token?: string;
+  oauth_expires_at?: string;
+  ses_access_key_id?: string;
+  ses_secret_access_key?: string;
+}
+
+export interface EmailMailbox {
+  id: string;
+  brandId: string;
+  name: string;
+  emailAddress: string;
+  provider: EmailProvider;
+  providerConfig: Record<string, unknown>;
+  sendingStatus: "active" | "paused" | "disconnected";
+  authStatus: "ok" | "expired" | "error" | "untested";
+  health: "ok" | "degraded" | "error" | "untested";
+  dailyLimit: number;
+  hourlyLimit: number;
+  timezone: string;
+  lastSyncAt: string | null;
+  bounceCount: number;
+  complaintCount: number;
+  createdAt: string;
+}
+
+export type EmailDomainStatus = "unknown" | "valid" | "invalid" | "missing";
+
+export interface EmailDomain {
+  id: string;
+  brandId: string;
+  domain: string;
+  verified: boolean;
+  spfStatus: EmailDomainStatus;
+  dkimStatus: EmailDomainStatus;
+  dmarcStatus: EmailDomainStatus;
+  checkedAt: string | null;
+  createdAt: string;
+}
+
+export type CampaignStatus =
+  | "draft" | "pending_approval" | "scheduled" | "active"
+  | "paused" | "completed" | "cancelled" | "failed";
+
+export type CampaignTone = "professional" | "conversational" | "executive" | "technical" | "commercial";
+
+export interface EmailCampaign {
+  id: string;
+  brandId: string;
+  name: string;
+  description: string | null;
+  targetMarket: string | null;
+  country: string | null;
+  industry: string | null;
+  offering: string | null;
+  status: CampaignStatus;
+  tone: CampaignTone;
+  aiEnabled: boolean;
+  mailboxIds: string[];
+  dailyLimit: number;
+  timezone: string;
+  permittedDays: number[];
+  windowStartHour: number;
+  windowEndHour: number;
+  scheduleAt: string | null;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface EmailSequenceStep {
+  id: string;
+  campaignId: string;
+  stepIndex: number;
+  subject: string;
+  body: string;
+  delayDays: number;
+}
+
+export type RecipientStatus =
+  | "pending" | "sent" | "replied" | "bounced" | "unsubscribed" | "suppressed" | "skipped" | "failed";
+
+export interface EmailCampaignRecipient {
+  id: string;
+  campaignId: string;
+  contactId: string;
+  status: RecipientStatus;
+  currentStep: number;
+  nextSendAt: string | null;
+  sentCount: number;
+  token: string;
+  lastEventAt: string | null;
+  createdAt: string;
+}
+
+export interface EmailThread {
+  id: string;
+  brandId: string;
+  mailboxId: string | null;
+  contactId: string | null;
+  companyId: string | null;
+  campaignId: string | null;
+  recipientId: string | null;
+  subject: string;
+  status: "open" | "archived";
+  assignedTo: string | null;
+  starred: boolean;
+  needsAttention: boolean;
+  lastMessageAt: string | null;
+  createdAt: string;
+}
+
+export interface EmailMessage {
+  id: string;
+  brandId: string;
+  mailboxId: string | null;
+  threadId: string;
+  campaignId: string | null;
+  recipientId: string | null;
+  direction: "outbound" | "inbound";
+  fromAddress: string;
+  toAddresses: string[];
+  subject: string;
+  bodyText: string;
+  rfcMessageId: string | null;
+  inReplyTo: string | null;
+  referencesIds: string[];
+  aiClassification: string | null;
+  aiConfidence: number | null;
+  aiSummary: string | null;
+  aiRecommendedAction: string | null;
+  classifiedAt: string | null;
+  createdAt: string;
+}
+
+export interface EmailThreadNote {
+  id: string;
+  threadId: string;
+  authorId: string | null;
+  body: string;
+  createdAt: string;
+}
+
+export type EmailEventType =
+  | "sent" | "delivered" | "opened" | "bounced" | "complaint" | "replied" | "unsubscribed" | "failed";
+
+export interface EmailEvent {
+  id: string;
+  brandId: string;
+  messageId: string | null;
+  type: EmailEventType;
+  provider: string;
+  payload: Record<string, unknown>;
+  createdAt: string;
+}
+
+export type SuppressionReason = "unsubscribe" | "hard_bounce" | "complaint" | "manual" | "invalid";
+
+export interface EmailSuppression {
+  id: string;
+  brandId: string;
+  emailAddress: string;
+  domain: string | null;
+  reason: SuppressionReason;
+  source: string;
+  createdAt: string;
+}
+
+export type AiClassification =
+  | "positive_interest" | "rfq" | "more_info" | "meeting_request"
+  | "pricing_objection" | "not_interested" | "wrong_contact" | "out_of_office"
+  | "referral" | "needs_review";
+
+export const AI_CLASSIFICATIONS: AiClassification[] = [
+  "positive_interest", "rfq", "more_info", "meeting_request", "pricing_objection",
+  "not_interested", "wrong_contact", "out_of_office", "referral", "needs_review",
+];
+
+/** What an adapter can do — declared per provider, never assumed. */
+export interface AdapterCapabilities {
+  send: boolean;
+  receive: boolean;
+  test: boolean;
+  trackDelivery: boolean;
+  trackOpens: boolean;
+  inboundWebhooks: boolean;
+  oauth: boolean;
+}

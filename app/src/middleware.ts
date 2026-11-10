@@ -10,6 +10,8 @@ export function middleware(req: NextRequest) {
   if (
     pathname.startsWith("/login") ||
     pathname.startsWith("/api/auth/login") ||
+    pathname.startsWith("/api/email/unsubscribe") ||
+    pathname.startsWith("/api/email/webhooks") ||
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   ) {

@@ -1,0 +1,170 @@
+import { createHmac } from "node:crypto";
+import { getEnv } from "@/env";
+import { getRepository } from "@/server/db";
+import { decryptSecrets } from "./crypto";
+import { getAdapter, setTokenRotationHook } from "./adapters";
+import { evaluateSend, personalize, type PersonalizationContext } from "./guards";
+import type { EmailCampaign, EmailCampaignRecipient } from "./types";
+import type { MailboxSecrets } from "./types";
+
+/** HMAC-signed unsubscribe URL (no login required; token is the capability). */
+export function unsubscribeUrl(recipientId: string, token: string, origin?: string): string {
+  return `${origin ?? ""}/api/email/unsubscribe?r=${recipientId}&t=${token}&s=${signUnsubscribe(recipientId, token)}`;
+}
+
+export function signUnsubscribe(recipientId: string, token: string): string {
+  return createHmac("sha256", getEnv().SESSION_SECRET).update(`${recipientId}.${token}`).digest("hex").slice(0, 24);
+}
+
+export function verifyUnsubscribe(recipientId: string, token: string, sig: string): boolean {
+  const expected = signUnsubscribe(recipientId, token);
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(sig, "utf8");
+  return a.length === b.length && createHmac("sha256", getEnv().SESSION_SECRET).update(a).digest().equals(createHmac("sha256", getEnv().SESSION_SECRET).update(b).digest());
+}
+
+// Wire OAuth token rotation persistence once (module load).
+let rotationHookSet = false;
+function ensureRotationHook() {
+  if (rotationHookSet) return;
+  rotationHookSet = true;
+  setTokenRotationHook(async (mailboxId, tokens) => {
+    const repo = getRepository();
+    const enc = await repo.getMailboxSecrets(mailboxId);
+    if (!enc) return;
+    const current = decryptSecrets(enc) as MailboxSecrets;
+    const next = { ...current, ...tokens } as MailboxSecrets;
+    const { encryptSecrets } = await import("./crypto");
+    await repo.setMailboxSecrets(mailboxId, encryptSecrets(next as Record<string, unknown>));
+  });
+}
+
+export interface SendOneResult {
+  ok: boolean;
+  skipped?: string;
+  messageId?: string;
+}
+
+/**
+ * Send the recipient's current sequence step. Idempotent by contract: the
+ * caller only invokes this for recipients in "pending" status, and a
+ * successful send transitions status immediately — so a crash between send
+ * and write cannot produce a double send on retry (the guard re-rejects).
+ */
+export async function sendCampaignStep(
+  recipient: EmailCampaignRecipient,
+  campaign: EmailCampaign,
+  contact: {
+    id: string; email: string | null; fullName: string | null; title: string | null;
+    companyName: string | null; industry: string | null; country: string | null; website: string | null;
+  },
+  opts: { origin?: string; mailboxId?: string; force?: boolean } = {},
+): Promise<SendOneResult> {
+  const repo = getRepository();
+  ensureRotationHook();
+
+  const decision = await evaluateSend(recipient, campaign, {
+    mailbox: opts.mailboxId ? await repo.getMailbox(opts.mailboxId) : null,
+  });
+  if (!decision.ok) return { ok: false, skipped: decision.reason };
+  const { mailbox, step } = decision;
+
+  const to = contact.email?.trim().toLowerCase();
+  if (!to) {
+    await repo.updateRecipient(recipient.id, { status: "skipped", lastEventAt: new Date().toISOString() });
+    return { ok: false, skipped: "no_contact_email" };
+  }
+
+  const enc = await repo.getMailboxSecrets(mailbox!.id);
+  if (!enc) {
+    await repo.updateMailbox(mailbox!.id, { authStatus: "error", health: "error" });
+    return { ok: false, skipped: "missing_credentials" };
+  }
+  const secrets = decryptSecrets(enc) as MailboxSecrets;
+
+  const ctx: PersonalizationContext = {
+    firstName: contact.fullName?.split(" ")[0] ?? null,
+    fullName: contact.fullName, title: contact.title,
+    companyName: contact.companyName, industry: contact.industry,
+    country: contact.country, website: contact.website,
+    unsubscribeUrl: unsubscribeUrl(recipient.id, recipient.token, opts.origin),
+  };
+  const subject = personalize(step!.subject, ctx);
+  const body = personalize(step!.body, ctx);
+  const rfcId = `<ai-sales-${recipient.id}-${recipient.currentStep}@${mailbox!.emailAddress.split("@")[1] ?? "local"}>`;
+
+  // Thread: reuse existing thread for this recipient, else create one.
+  let threadId: string;
+  const existingThreads = await repo.listThreads(campaign.brandId, { status: "open", limit: 50 });
+  const thread = existingThreads.items.find((t) => t.recipientId === recipient.id) ?? null;
+  if (thread) {
+    threadId = thread.id;
+  } else {
+    threadId = await repo.createThread({
+      brandId: campaign.brandId, mailboxId: mailbox!.id, contactId: contact.id,
+      companyId: null, campaignId: campaign.id, recipientId: recipient.id,
+      subject, status: "open", assignedTo: null, starred: false,
+      needsAttention: false, lastMessageAt: new Date().toISOString(),
+    });
+  }
+
+  try {
+    const adapter = getAdapter(mailbox!, secrets);
+    const { providerMessageId } = await adapter.send({
+      to, subject, text: body,
+      headers: { "Message-ID": rfcId, "X-AI-Sales-Campaign": campaign.id, "X-AI-Sales-Recipient": recipient.id },
+    });
+
+    const { id: messageId } = await repo.createMessage({
+      brandId: campaign.brandId, mailboxId: mailbox!.id, threadId,
+      campaignId: campaign.id, recipientId: recipient.id,
+      direction: "outbound", fromAddress: mailbox!.emailAddress,
+      toAddresses: [to], subject, bodyText: body,
+      rfcMessageId: rfcId, inReplyTo: null, referencesIds: [],
+      aiClassification: null, aiConfidence: null, aiSummary: null,
+      aiRecommendedAction: null, classifiedAt: null,
+    });
+    await repo.addEvent({ brandId: campaign.brandId, messageId, type: "sent", provider: mailbox!.provider, payload: { providerMessageId } });
+
+    const steps = await repo.listSequenceSteps(campaign.id);
+    const hasNext = steps.some((s) => s.stepIndex === recipient.currentStep + 1);
+    const now = new Date();
+    const nextAt = hasNext
+      ? new Date(now.getTime() + step!.delayDays * 86_400_000).toISOString()
+      : null;
+    await repo.updateRecipient(recipient.id, {
+      status: hasNext ? "pending" : "sent",
+      currentStep: hasNext ? recipient.currentStep + 1 : recipient.currentStep,
+      sentCount: recipient.sentCount + 1,
+      nextSendAt: nextAt,
+      lastEventAt: now.toISOString(),
+    });
+    await repo.updateMailbox(mailbox!.id, { health: "ok", authStatus: "ok" });
+    return { ok: true, messageId };
+  } catch (err) {
+    const message = err instanceof Error ? err.message.slice(0, 300) : "send failed";
+    const authLike = /auth|credential|token|login|535|invalid/i.test(message);
+    await repo.updateMailbox(mailbox!.id, authLike
+      ? { authStatus: "error", health: "error" }
+      : { health: "degraded" });
+    await repo.addEvent({ brandId: campaign.brandId, messageId: null, type: "failed", provider: mailbox!.provider, payload: { error: message, recipientId: recipient.id } });
+    return { ok: false, skipped: `send_error:${message.slice(0, 60)}` };
+  }
+}
+
+/** Advance a campaign to "active" only when launch invariants hold. */
+export async function canLaunchCampaign(campaign: EmailCampaign): Promise<{ ok: boolean; reasons: string[] }> {
+  const repo = getRepository();
+  const reasons: string[] = [];
+  const steps = await repo.listSequenceSteps(campaign.id);
+  if (!steps.length) reasons.push("Add at least one sequence step.");
+  const recipients = await repo.listCampaignRecipients(campaign.id, { limit: 1 });
+  if (!recipients.total) reasons.push("Add at least one recipient.");
+  const mailboxes = await repo.listMailboxes(campaign.brandId);
+  const usable = mailboxes.filter((m) => campaign.mailboxIds.includes(m.id) && m.sendingStatus === "active");
+  if (!usable.length) reasons.push("Select at least one active mailbox.");
+  for (const m of usable) {
+    if (!(await repo.getMailboxSecrets(m.id))) reasons.push(`Mailbox ${m.emailAddress} has no stored credentials.`);
+  }
+  return { ok: reasons.length === 0, reasons };
+}

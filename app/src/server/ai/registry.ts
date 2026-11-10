@@ -13,6 +13,9 @@ class NoopAiProvider implements AiProvider {
   async extractClaims() {
     return [];
   }
+  async complete(): Promise<string | null> {
+    return null;
+  }
 }
 
 /** Active AI provider from env. Default "none": deterministic scoring only. */

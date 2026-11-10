@@ -5,6 +5,25 @@
  * the caller has already authorized via membership — and the Supabase
  * driver additionally enforces this with RLS at the database layer.
  */
+import type {
+  EmailCampaign, EmailCampaignRecipient, EmailDomain, EmailEvent, EmailEventType,
+  EmailMailbox, EmailMessage, EmailSequenceStep, EmailSuppression, EmailThread,
+  EmailThreadNote, RecipientStatus, SuppressionReason,
+} from "@/server/email/types";
+import type { AiClassification } from "@/server/email/types";
+
+export interface ThreadListItem extends EmailThread {
+  contactName: string | null;
+  contactEmail: string | null;
+  companyName: string | null;
+}
+export interface LatestThreadMessage {
+  threadId: string;
+  fromAddress: string;
+  preview: string;
+  direction: "outbound" | "inbound";
+  createdAt: string;
+}
 
 export type BrandRole = "admin" | "researcher" | "sales";
 export type CompanyStatus = "new" | "needs_review" | "approved" | "rejected";
@@ -716,6 +735,67 @@ export interface Repository {
   upsertSupplierMatch(m: NewSupplierMatch): Promise<{ match: SupplierMatch; created: boolean }>;
   listSupplierMatches(brandId: string, opts?: { requirementId?: string; status?: SupplierMatchStatus; limit?: number; offset?: number }): Promise<{ items: SupplierMatch[]; total: number }>;
   setSupplierMatchStatus(brandId: string, matchId: string, status: SupplierMatchStatus): Promise<void>;
+
+  // ── Email infrastructure (migration 0013) ───────────────────
+  listMailboxes(brandId: string): Promise<EmailMailbox[]>;
+  getMailbox(id: string): Promise<EmailMailbox | null>;
+  createMailbox(m: Omit<EmailMailbox, "id" | "createdAt" | "lastSyncAt" | "bounceCount" | "complaintCount"> & { id?: string }): Promise<string>;
+  updateMailbox(id: string, patch: Partial<Pick<EmailMailbox, "name" | "providerConfig" | "sendingStatus" | "authStatus" | "health" | "dailyLimit" | "hourlyLimit" | "timezone" | "lastSyncAt">>): Promise<void>;
+  deleteMailbox(id: string): Promise<void>;
+  setMailboxSecrets(id: string, enc: string): Promise<void>;
+  getMailboxSecrets(id: string): Promise<string | null>;
+
+  listDomains(brandId: string): Promise<EmailDomain[]>;
+  upsertDomain(brandId: string, domain: string): Promise<string>;
+  updateDomain(id: string, patch: Partial<Pick<EmailDomain, "verified" | "spfStatus" | "dkimStatus" | "dmarcStatus" | "checkedAt">>): Promise<void>;
+
+  createCampaign(c: Omit<EmailCampaign, "id" | "createdAt"> & { id?: string }): Promise<string>;
+  getCampaign(id: string): Promise<EmailCampaign | null>;
+  listCampaigns(brandId: string): Promise<EmailCampaign[]>;
+  updateCampaign(id: string, patch: Partial<Omit<EmailCampaign, "id" | "brandId" | "createdAt">>): Promise<void>;
+
+  setSequenceSteps(campaignId: string, steps: Omit<EmailSequenceStep, "id" | "campaignId">[]): Promise<void>;
+  listSequenceSteps(campaignId: string): Promise<EmailSequenceStep[]>;
+
+  addCampaignRecipients(campaignId: string, contactIds: string[]): Promise<{ added: number; duplicates: number; suppressed: number }>;
+  listCampaignRecipients(campaignId: string, opts?: { status?: RecipientStatus; limit?: number; offset?: number }): Promise<{ items: EmailCampaignRecipient[]; total: number }>;
+  listDueRecipients(nowIso: string, limit: number): Promise<EmailCampaignRecipient[]>;
+  getRecipient(id: string): Promise<EmailCampaignRecipient | null>;
+  getRecipientByToken(token: string): Promise<EmailCampaignRecipient | null>;
+  updateRecipient(id: string, patch: Partial<Pick<EmailCampaignRecipient, "status" | "currentStep" | "nextSendAt" | "sentCount" | "lastEventAt">>): Promise<void>;
+
+  isSuppressed(brandId: string, email: string): Promise<boolean>;
+  addSuppression(s: { brandId: string; emailAddress: string; domain?: string | null; reason: SuppressionReason; source: string }): Promise<boolean>;
+  listSuppressions(brandId: string, opts?: { q?: string; limit?: number; offset?: number }): Promise<{ items: EmailSuppression[]; total: number }>;
+  removeSuppression(id: string): Promise<void>;
+
+  createThread(t: Omit<EmailThread, "id" | "createdAt"> & { id?: string }): Promise<string>;
+  getThread(id: string): Promise<EmailThread | null>;
+  updateThread(id: string, patch: Partial<Pick<EmailThread, "subject" | "status" | "assignedTo" | "starred" | "needsAttention" | "contactId" | "companyId" | "campaignId" | "recipientId" | "lastMessageAt">>): Promise<void>;
+  listThreads(brandId: string, opts?: { status?: "open" | "archived"; starred?: boolean; campaignId?: string; q?: string; limit?: number; offset?: number }): Promise<{ items: ThreadListItem[]; total: number }>;
+  getLatestMessages(threadIds: string[]): Promise<LatestThreadMessage[]>;
+
+  createMessage(m: Omit<EmailMessage, "id" | "createdAt">): Promise<{ id: string; duplicate: boolean }>;
+  listMessages(threadId: string): Promise<EmailMessage[]>;
+  getMessageByRfc(mailboxId: string, rfcMessageId: string): Promise<EmailMessage | null>;
+  setMessageAi(id: string, ai: { aiClassification: AiClassification; aiConfidence: number; aiSummary: string; aiRecommendedAction: string; classifiedAt: string }): Promise<void>;
+
+  addThreadNote(n: Omit<EmailThreadNote, "id" | "createdAt">): Promise<string>;
+  listThreadNotes(threadId: string): Promise<EmailThreadNote[]>;
+
+  addEvent(e: Omit<EmailEvent, "id" | "createdAt">): Promise<string>;
+  countEvents(brandId: string, type: EmailEventType, sinceIso?: string): Promise<number>;
+  countMailboxEvents(mailboxId: string, type: EmailEventType, sinceIso: string): Promise<number>;
+  getEmailStats(brandId: string): Promise<{ sent: number; delivered: number; opened: number; bounced: number; complaints: number; replies: number; activeCampaigns: number; totalCampaigns: number }>;
+
+  logWebhookEvent(provider: string, providerEventId: string, payload: Record<string, unknown>, brandId: string | null): Promise<"inserted" | "duplicate">;
+  markWebhookProcessed(id: string): Promise<void>;
+
+  getSyncCursor(mailboxId: string): Promise<string | null>;
+  setSyncCursor(mailboxId: string, cursor: string): Promise<void>;
+
+  getContactEmail(contactId: string): Promise<string | null>;
+  getContactBrief(contactId: string): Promise<{ email: string | null; fullName: string | null; title: string | null; companyName: string | null; industry: string | null; country: string | null; website: string | null } | null>;
 
   close?(): void;
 }

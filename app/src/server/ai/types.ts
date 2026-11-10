@@ -24,4 +24,11 @@ export interface AiProvider {
   isConfigured(): boolean;
   setupHint(): string | null;
   extractClaims(input: AiExtractInput): Promise<AiExtractedClaim[]>;
+  /**
+   * General completion call (used by the email module for personalization
+   * and reply classification). Returns null when the provider is not
+   * configured or does not support chat completions (e.g. "none") — callers
+   * must handle null deterministically.
+   */
+  complete(input: { system: string; user: string; json?: boolean }): Promise<string | null>;
 }

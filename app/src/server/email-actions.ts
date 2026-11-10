@@ -1,0 +1,403 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import { requireActionContext } from "@/server/guard";
+import { getRepository } from "@/server/db";
+import { encryptSecrets } from "@/server/email/crypto";
+import { getAdapter } from "@/server/email/adapters";
+import { decryptSecrets } from "@/server/email/crypto";
+import { checkDomainDns } from "@/server/email/dns";
+import { generateDraft } from "@/server/email/ai";
+import { sendCampaignStep, canLaunchCampaign } from "@/server/email/send";
+import type { CampaignTone, EmailProvider } from "@/server/email/types";
+
+/**
+ * Email module server actions. Authorization: authenticated session +
+ * workspace membership via requireActionContext; configuration mutations
+ * additionally require the admin role. Replies/notes are allowed for any
+ * member (researcher/sales included).
+ */
+
+async function requireEmailAdmin() {
+  const ctx = await requireActionContext();
+  if (ctx.brand.role !== "admin") throw new Error("Administrator role required.");
+  return ctx;
+}
+
+const PROVIDERS: EmailProvider[] = ["smtp", "gmail", "microsoft", "resend", "sendgrid", "mailgun", "ses"];
+
+const mailboxSchema = z.object({
+  name: z.string().trim().min(2).max(80),
+  emailAddress: z.string().email(),
+  provider: z.enum(PROVIDERS as [EmailProvider, ...EmailProvider[]]),
+  smtp_host: z.string().trim().optional(),
+  smtp_port: z.coerce.number().int().positive().optional(),
+  smtp_security: z.enum(["none", "ssl", "starttls"]).optional(),
+  smtp_user: z.string().trim().optional(),
+  smtp_password: z.string().optional(),
+  imap_host: z.string().trim().optional(),
+  imap_port: z.coerce.number().int().positive().optional(),
+  imap_security: z.enum(["none", "ssl", "starttls"]).optional(),
+  imap_user: z.string().trim().optional(),
+  imap_password: z.string().optional(),
+  api_key: z.string().optional(),
+  region: z.string().trim().optional(),
+  daily_limit: z.coerce.number().int().min(0).default(50),
+  hourly_limit: z.coerce.number().int().min(0).default(20),
+  timezone: z.string().trim().default("UTC"),
+});
+
+export async function createMailboxAction(
+  _prev: { error: string | null; id?: string },
+  formData: FormData,
+): Promise<{ error: string | null; id?: string }> {
+  const ctx = await requireEmailAdmin();
+  const parsed = mailboxSchema.safeParse(Object.fromEntries(formData.entries()));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input." };
+  const d = parsed.data;
+  if (d.provider === "smtp" && (!d.smtp_host || !d.smtp_password)) {
+    return { error: "SMTP host and password are required for SMTP mailboxes." };
+  }
+  if (["resend", "sendgrid", "mailgun"].includes(d.provider) && !d.api_key) {
+    return { error: "API key is required for this provider." };
+  }
+  if (d.provider === "ses" && (!d.api_key || !d.smtp_password)) {
+    return { error: "SES requires an access key id (API key field) and secret access key (password field)." };
+  }
+  if ((d.provider === "gmail" || d.provider === "microsoft") && !d.api_key) {
+    return { error: "Paste the OAuth refresh token (API key field) — full OAuth button flow ships with provider app registration." };
+  }
+
+  const repo = getRepository();
+  const providerConfig: Record<string, unknown> = {};
+  if (d.provider === "smtp") {
+    Object.assign(providerConfig, {
+      smtp_host: d.smtp_host, smtp_port: d.smtp_port ?? 587, smtp_security: d.smtp_security ?? "starttls",
+      smtp_user: d.smtp_user ?? d.emailAddress,
+      imap_host: d.imap_host, imap_port: d.imap_port ?? 993, imap_security: d.imap_security ?? "ssl",
+      imap_user: d.imap_user ?? d.emailAddress,
+    });
+    if (!d.imap_host) return { error: "IMAP host is required for two-way (send + receive) SMTP mailboxes." };
+  }
+  if (d.region) providerConfig.region = d.region;
+
+  const id = await repo.createMailbox({
+    brandId: ctx.brand.id,
+    name: d.name, emailAddress: d.emailAddress.toLowerCase(), provider: d.provider,
+    providerConfig, sendingStatus: "active", authStatus: "untested", health: "untested",
+    dailyLimit: d.daily_limit, hourlyLimit: d.hourly_limit, timezone: d.timezone,
+  });
+  const secrets: Record<string, string> = {};
+  if (d.smtp_password) secrets.smtp_password = d.smtp_password;
+  if (d.imap_password) secrets.imap_password = d.imap_password;
+  if (d.api_key) {
+    if (d.provider === "ses") secrets.ses_access_key_id = d.api_key;
+    else if (d.provider === "gmail" || d.provider === "microsoft") secrets.oauth_refresh_token = d.api_key;
+    else secrets.api_key = d.api_key;
+    if (d.provider === "ses") secrets.ses_secret_access_key = d.smtp_password ?? "";
+  }
+  await repo.setMailboxSecrets(id, encryptSecrets(secrets));
+
+  revalidatePath("/mailboxes");
+  return { error: null, id };
+}
+
+export async function testMailboxAction(mailboxId: string): Promise<{ error: string | null; ok?: boolean }> {
+  await requireEmailAdmin();
+  const repo = getRepository();
+  const mailbox = await repo.getMailbox(mailboxId);
+  if (!mailbox) return { error: "Mailbox not found." };
+  const enc = await repo.getMailboxSecrets(mailboxId);
+  if (!enc) return { error: "No credentials stored for this mailbox." };
+  try {
+    await getAdapter(mailbox, decryptSecrets(enc)).test();
+    await repo.updateMailbox(mailboxId, { health: "ok", authStatus: "ok" });
+    return { error: null, ok: true };
+  } catch (err) {
+    const message = err instanceof Error ? err.message.slice(0, 200) : "connection failed";
+    await repo.updateMailbox(mailboxId, {
+      health: "error",
+      authStatus: /auth|credential|token|login|535|invalid/i.test(message) ? "error" : mailbox.authStatus,
+    });
+    return { error: message };
+  }
+}
+
+export async function setMailboxStatusAction(mailboxId: string, status: "active" | "paused" | "disconnected") {
+  await requireEmailAdmin();
+  await getRepository().updateMailbox(mailboxId, { sendingStatus: status });
+  revalidatePath("/mailboxes");
+  return { error: null };
+}
+
+export async function updateMailboxLimitsAction(mailboxId: string, formData: FormData) {
+  await requireEmailAdmin();
+  await getRepository().updateMailbox(mailboxId, {
+    dailyLimit: Number(formData.get("daily_limit") ?? 50),
+    hourlyLimit: Number(formData.get("hourly_limit") ?? 20),
+    timezone: String(formData.get("timezone") ?? "UTC"),
+  });
+  revalidatePath("/mailboxes");
+  return { error: null };
+}
+
+export async function deleteMailboxAction(mailboxId: string) {
+  await requireEmailAdmin();
+  await getRepository().deleteMailbox(mailboxId);
+  revalidatePath("/mailboxes");
+  return { error: null };
+}
+
+export async function addDomainAction(formData: FormData): Promise<{ error: string | null }> {
+  const ctx = await requireEmailAdmin();
+  const domain = String(formData.get("domain") ?? "").trim().toLowerCase();
+  if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return { error: "Enter a valid domain." };
+  await getRepository().upsertDomain(ctx.brand.id, domain);
+  revalidatePath("/mailboxes");
+  return { error: null };
+}
+
+export async function verifyDomainAction(domainId: string): Promise<{ error: string | null }> {
+  await requireEmailAdmin();
+  const repo = getRepository();
+  const domains = await repo.listDomains((await requireActionContext()).brand.id);
+  const domain = domains.find((d) => d.id === domainId);
+  if (!domain) return { error: "Domain not found." };
+  const result = await checkDomainDns(domain.domain);
+  const verified = result.spf === "valid" && result.dkim === "valid" && result.dmarc === "valid";
+  await repo.updateDomain(domainId, {
+    spfStatus: result.spf, dkimStatus: result.dkim, dmarcStatus: result.dmarc,
+    checkedAt: result.checkedAt, verified,
+  });
+  revalidatePath("/mailboxes");
+  return { error: null };
+}
+
+// ── Campaigns ─────────────────────────────────────────────────
+const campaignSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+  description: z.string().trim().max(1000).optional(),
+  targetMarket: z.string().trim().optional(),
+  country: z.string().trim().optional(),
+  industry: z.string().trim().optional(),
+  offering: z.string().trim().min(3, "Describe the product/service being promoted."),
+  tone: z.enum(["professional", "conversational", "executive", "technical", "commercial"]).default("professional"),
+  aiEnabled: z.string().optional(),
+});
+
+export async function createCampaignAction(
+  _prev: { error: string | null; id?: string },
+  formData: FormData,
+): Promise<{ error: string | null; id?: string }> {
+  const ctx = await requireEmailAdmin();
+  const parsed = campaignSchema.safeParse(Object.fromEntries(formData.entries()));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input." };
+  const d = parsed.data;
+  const id = await getRepository().createCampaign({
+    brandId: ctx.brand.id, name: d.name, description: d.description || null,
+    targetMarket: d.targetMarket || null, country: d.country || null,
+    industry: d.industry || null, offering: d.offering, status: "draft",
+    tone: d.tone as CampaignTone, aiEnabled: d.aiEnabled === "on" || d.aiEnabled === "true",
+    mailboxIds: [], dailyLimit: 100, timezone: "UTC", permittedDays: [1, 2, 3, 4, 5],
+    windowStartHour: 8, windowEndHour: 18, scheduleAt: null, createdBy: ctx.user.id,
+  });
+  revalidatePath("/campaigns");
+  return { error: null, id };
+}
+
+export async function updateCampaignConfigAction(campaignId: string, formData: FormData) {
+  await requireEmailAdmin();
+  const mailboxIds = formData.getAll("mailboxIds").map(String);
+  await getRepository().updateCampaign(campaignId, {
+    mailboxIds,
+    dailyLimit: Number(formData.get("daily_limit") ?? 100),
+    timezone: String(formData.get("timezone") ?? "UTC"),
+    permittedDays: formData.getAll("permitted_days").map(Number),
+    windowStartHour: Number(formData.get("window_start_hour") ?? 8),
+    windowEndHour: Number(formData.get("window_end_hour") ?? 18),
+    scheduleAt: formData.get("schedule_at") ? new Date(String(formData.get("schedule_at"))).toISOString() : null,
+  });
+  revalidatePath(`/campaigns/${campaignId}`);
+  return { error: null };
+}
+
+export async function setCampaignStatusAction(campaignId: string, status: string): Promise<{ error: string | null; reasons?: string[] }> {
+  await requireEmailAdmin();
+  const repo = getRepository();
+  const campaign = await repo.getCampaign(campaignId);
+  if (!campaign) return { error: "Campaign not found." };
+  const allowed: Record<string, string[]> = {
+    active: ["draft", "pending_approval", "scheduled", "paused"],
+    paused: ["active"],
+    cancelled: ["draft", "pending_approval", "scheduled", "active", "paused"],
+    completed: ["active"],
+  };
+  if (!allowed[status]?.includes(campaign.status)) {
+    return { error: `Cannot move campaign from "${campaign.status}" to "${status}".` };
+  }
+  if (status === "active") {
+    const { ok, reasons } = await canLaunchCampaign(campaign);
+    if (!ok) return { error: "Launch check failed.", reasons };
+  }
+  await repo.updateCampaign(campaignId, { status: status as never });
+  revalidatePath("/campaigns");
+  revalidatePath(`/campaigns/${campaignId}`);
+  return { error: null };
+}
+
+const stepSchema = z.object({
+  stepIndex: z.number().int().min(0),
+  subject: z.string().min(3).max(200),
+  body: z.string().min(10).max(8000),
+  delayDays: z.number().int().min(0).max(90),
+});
+
+export async function saveSequenceAction(campaignId: string, stepsJson: string): Promise<{ error: string | null }> {
+  await requireEmailAdmin();
+  try {
+    const steps = z.array(stepSchema).parse(JSON.parse(stepsJson));
+    if (!steps.length) return { error: "Add at least one step." };
+    await getRepository().setSequenceSteps(campaignId, steps);
+    revalidatePath(`/campaigns/${campaignId}`);
+    return { error: null };
+  } catch {
+    return { error: "Invalid sequence data." };
+  }
+}
+
+export async function addRecipientsAction(campaignId: string, contactIdsJson: string): Promise<{ error: string | null; added?: number; suppressed?: number }> {
+  await requireEmailAdmin();
+  try {
+    const contactIds = z.array(z.string().uuid()).parse(JSON.parse(contactIdsJson));
+    const result = await getRepository().addCampaignRecipients(campaignId, contactIds);
+    revalidatePath(`/campaigns/${campaignId}`);
+    return { error: null, added: result.added, suppressed: result.suppressed };
+  } catch {
+    return { error: "Invalid contact selection." };
+  }
+}
+
+export async function aiDraftAction(input: {
+  campaignId: string; stepIndex: number; previousBody?: string;
+}): Promise<{ error: string | null; subject?: string; body?: string; aiEnabled?: boolean }> {
+  const ctx = await requireEmailAdmin();
+  const repo = getRepository();
+  const campaign = await repo.getCampaign(input.campaignId);
+  if (!campaign || campaign.brandId !== ctx.brand.id) return { error: "Campaign not found." };
+  const steps = await repo.listSequenceSteps(campaign.id);
+  const previous = steps.find((s) => s.stepIndex === input.stepIndex - 1)?.body ?? input.previousBody ?? null;
+  const draft = await generateDraft({
+    contactName: null, title: null, companyName: null, industry: null,
+    country: null, website: null, companyDescription: null,
+    offering: campaign.offering ?? "", tone: campaign.tone,
+    stepIndex: input.stepIndex, previousBody: previous,
+  });
+  if (!draft) return { error: null, aiEnabled: false };
+  return { error: null, subject: draft.subject, body: draft.body, aiEnabled: true };
+}
+
+// ── Inbox ─────────────────────────────────────────────────────
+export async function replyToThreadAction(threadId: string, formData: FormData): Promise<{ error: string | null }> {
+  const ctx = await requireActionContext();
+  const repo = getRepository();
+  const thread = await repo.getThread(threadId);
+  if (!thread || thread.brandId !== ctx.brand.id) return { error: "Conversation not found." };
+  const body = String(formData.get("body") ?? "").trim();
+  if (body.length < 2) return { error: "Reply cannot be empty." };
+
+  const messages = await repo.listMessages(threadId);
+  const lastInbound = [...messages].reverse().find((m) => m.direction === "inbound");
+  const mailbox = thread.mailboxId ? await repo.getMailbox(thread.mailboxId) : null;
+  if (!mailbox) return { error: "No mailbox attached to this conversation." };
+  const enc = await repo.getMailboxSecrets(mailbox.id);
+  if (!enc) return { error: "Mailbox credentials are missing." };
+  const to = lastInbound?.fromAddress ?? messages.find((m) => m.direction === "inbound")?.fromAddress;
+  if (!to) return { error: "No inbound sender to reply to." };
+
+  const rfcId = `<ai-sales-reply-${threadId}-${Date.now()}@${mailbox.emailAddress.split("@")[1] ?? "local"}>`;
+  const { getAdapter } = await import("@/server/email/adapters");
+  await getAdapter(mailbox, decryptSecrets(enc)).send({
+    to, subject: thread.subject.startsWith("Re:") ? thread.subject : `Re: ${thread.subject}`,
+    text: body, replyTo: mailbox.emailAddress,
+    headers: {
+      "Message-ID": rfcId,
+      ...(lastInbound?.rfcMessageId ? { "In-Reply-To": lastInbound.rfcMessageId, References: [lastInbound.rfcMessageId, ...lastInbound.referencesIds].join(" ") } : {}),
+    },
+  });
+  const { id: messageId } = await repo.createMessage({
+    brandId: ctx.brand.id, mailboxId: mailbox.id, threadId, campaignId: thread.campaignId,
+    recipientId: thread.recipientId, direction: "outbound", fromAddress: mailbox.emailAddress,
+    toAddresses: [to], subject: thread.subject, bodyText: body,
+    rfcMessageId: rfcId, inReplyTo: lastInbound?.rfcMessageId ?? null,
+    referencesIds: lastInbound ? [lastInbound.rfcMessageId, ...lastInbound.referencesIds].filter(Boolean) as string[] : [],
+    aiClassification: null, aiConfidence: null, aiSummary: null,
+    aiRecommendedAction: null, classifiedAt: null,
+  });
+  await repo.addEvent({ brandId: ctx.brand.id, messageId, type: "sent", provider: mailbox.provider, payload: { manual: true } });
+  await repo.updateThread(threadId, { lastMessageAt: new Date().toISOString(), status: "open" });
+  revalidatePath(`/inbox/${threadId}`);
+  revalidatePath("/inbox");
+  return { error: null };
+}
+
+export async function updateThreadAction(threadId: string, patch: { status?: "open" | "archived"; starred?: boolean; needsAttention?: boolean }): Promise<{ error: string | null }> {
+  const ctx = await requireActionContext();
+  const thread = await getRepository().getThread(threadId);
+  if (!thread || thread.brandId !== ctx.brand.id) return { error: "Conversation not found." };
+  await getRepository().updateThread(threadId, patch);
+  revalidatePath("/inbox");
+  if (patch.status) revalidatePath(`/inbox/${threadId}`);
+  return { error: null };
+}
+
+export async function addThreadNoteAction(threadId: string, formData: FormData): Promise<{ error: string | null }> {
+  const ctx = await requireActionContext();
+  const repo = getRepository();
+  const thread = await repo.getThread(threadId);
+  if (!thread || thread.brandId !== ctx.brand.id) return { error: "Conversation not found." };
+  const body = String(formData.get("body") ?? "").trim();
+  if (!body) return { error: "Note cannot be empty." };
+  await repo.addThreadNote({ threadId, authorId: ctx.user.id, body });
+  revalidatePath(`/inbox/${threadId}`);
+  return { error: null };
+}
+
+// ── Suppression ───────────────────────────────────────────────
+export async function addSuppressionAction(formData: FormData): Promise<{ error: string | null }> {
+  await requireEmailAdmin();
+  const email = String(formData.get("email") ?? "").trim().toLowerCase();
+  const reason = String(formData.get("reason") ?? "manual");
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return { error: "Enter a valid email address." };
+  await getRepository().addSuppression({
+    brandId: (await requireActionContext()).brand.id,
+    emailAddress: email, reason: (["unsubscribe", "hard_bounce", "complaint", "manual", "invalid"].includes(reason) ? reason : "manual") as never,
+    source: "manual",
+  });
+  revalidatePath("/suppression");
+  return { error: null };
+}
+
+export async function removeSuppressionAction(id: string): Promise<{ error: string | null }> {
+  await requireEmailAdmin();
+  await getRepository().removeSuppression(id);
+  revalidatePath("/suppression");
+  return { error: null };
+}
+
+export async function sendNowAction(recipientId: string): Promise<{ error: string | null }> {
+  await requireEmailAdmin();
+  const repo = getRepository();
+  const recipient = await repo.getRecipient(recipientId);
+  if (!recipient) return { error: "Recipient not found." };
+  const campaign = await repo.getCampaign(recipient.campaignId);
+  if (!campaign) return { error: "Campaign not found." };
+  const brief = await repo.getContactBrief(recipient.contactId);
+  if (!brief?.email) return { error: "Contact has no email address." };
+  const result = await sendCampaignStep(recipient, campaign, {
+    id: recipient.contactId, email: brief.email, fullName: brief.fullName, title: brief.title,
+    companyName: brief.companyName, industry: brief.industry, country: brief.country, website: brief.website,
+  });
+  revalidatePath(`/campaigns/${campaign.id}`);
+  return { error: result.ok ? null : `Not sent: ${result.skipped}` };
+}

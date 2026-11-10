@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { normalizePersonName } from "@/server/normalize/name";
+import { emailSupabaseMethods } from "./email-supabase";
 import type { BusinessProfile } from "@/server/business-profile";
 import type {
   AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, Company,
@@ -1827,7 +1828,58 @@ export class SupabaseRepository implements Repository {
       .update({ status, updated_at: new Date().toISOString() })
       .eq("brand_id", brandId).eq("id", matchId).select("id"));
   }
+
+  // ── Email infrastructure (0013) — implementations in email-supabase.ts ──
+  declare listMailboxes: Repository["listMailboxes"];
+  declare getMailbox: Repository["getMailbox"];
+  declare createMailbox: Repository["createMailbox"];
+  declare updateMailbox: Repository["updateMailbox"];
+  declare deleteMailbox: Repository["deleteMailbox"];
+  declare setMailboxSecrets: Repository["setMailboxSecrets"];
+  declare getMailboxSecrets: Repository["getMailboxSecrets"];
+  declare listDomains: Repository["listDomains"];
+  declare upsertDomain: Repository["upsertDomain"];
+  declare updateDomain: Repository["updateDomain"];
+  declare createCampaign: Repository["createCampaign"];
+  declare getCampaign: Repository["getCampaign"];
+  declare listCampaigns: Repository["listCampaigns"];
+  declare updateCampaign: Repository["updateCampaign"];
+  declare setSequenceSteps: Repository["setSequenceSteps"];
+  declare listSequenceSteps: Repository["listSequenceSteps"];
+  declare addCampaignRecipients: Repository["addCampaignRecipients"];
+  declare listCampaignRecipients: Repository["listCampaignRecipients"];
+  declare listDueRecipients: Repository["listDueRecipients"];
+  declare getRecipient: Repository["getRecipient"];
+  declare getRecipientByToken: Repository["getRecipientByToken"];
+  declare updateRecipient: Repository["updateRecipient"];
+  declare isSuppressed: Repository["isSuppressed"];
+  declare addSuppression: Repository["addSuppression"];
+  declare listSuppressions: Repository["listSuppressions"];
+  declare removeSuppression: Repository["removeSuppression"];
+  declare createThread: Repository["createThread"];
+  declare getThread: Repository["getThread"];
+  declare updateThread: Repository["updateThread"];
+  declare listThreads: Repository["listThreads"];
+  declare getLatestMessages: Repository["getLatestMessages"];
+  declare createMessage: Repository["createMessage"];
+  declare listMessages: Repository["listMessages"];
+  declare getMessageByRfc: Repository["getMessageByRfc"];
+  declare setMessageAi: Repository["setMessageAi"];
+  declare addThreadNote: Repository["addThreadNote"];
+  declare listThreadNotes: Repository["listThreadNotes"];
+  declare addEvent: Repository["addEvent"];
+  declare countEvents: Repository["countEvents"];
+  declare countMailboxEvents: Repository["countMailboxEvents"];
+  declare getEmailStats: Repository["getEmailStats"];
+  declare logWebhookEvent: Repository["logWebhookEvent"];
+  declare markWebhookProcessed: Repository["markWebhookProcessed"];
+  declare getSyncCursor: Repository["getSyncCursor"];
+  declare setSyncCursor: Repository["setSyncCursor"];
+  declare getContactEmail: Repository["getContactEmail"];
+  declare getContactBrief: Repository["getContactBrief"];
 }
+
+Object.assign(SupabaseRepository.prototype, emailSupabaseMethods);
 
 function sourceFromRow(r: any): Source {
   return {

@@ -1,0 +1,123 @@
+import { getRepository } from "@/server/db";
+import type {
+  EmailCampaign, EmailCampaignRecipient, EmailMailbox, EmailSequenceStep,
+} from "./types";
+
+/**
+ * Sending safeguards — the single source of truth for "may this recipient
+ * receive this step now?". Used by the background worker AND the manual
+ * "send now" path. Every check names its reason; nothing is silent.
+ */
+export type SendBlockReason =
+  | "recipient_not_pending" | "campaign_not_active" | "outside_window"
+  | "suppressed" | "replied" | "bounced" | "unsubscribed"
+  | "mailbox_unavailable" | "mailbox_daily_limit" | "mailbox_hourly_limit"
+  | "campaign_daily_limit" | "no_mailbox_configured" | "no_step";
+
+export interface SendDecision {
+  ok: boolean;
+  reason?: SendBlockReason;
+  mailbox?: EmailMailbox;
+  step?: EmailSequenceStep;
+}
+
+function inWindow(campaign: EmailCampaign, now: Date, tzOffsetMinutes: number): boolean {
+  const local = new Date(now.getTime() + tzOffsetMinutes * 60_000);
+  const day = local.getUTCDay();
+  if (!campaign.permittedDays.includes(day)) return false;
+  const hour = local.getUTCHours();
+  return hour >= campaign.windowStartHour && hour < campaign.windowEndHour;
+}
+
+function tzOffsetMinutes(timezone: string, date: Date): number {
+  try {
+    const utc = new Date(date.toLocaleString("en-US", { timeZone: "UTC" }));
+    const local = new Date(date.toLocaleString("en-US", { timeZone: timezone }));
+    return (local.getTime() - utc.getTime()) / 60_000;
+  } catch {
+    return 0;
+  }
+}
+
+export async function evaluateSend(
+  recipient: EmailCampaignRecipient,
+  campaign: EmailCampaign,
+  opts: { mailbox?: EmailMailbox | null; now?: Date } = {},
+): Promise<SendDecision> {
+  const repo = getRepository();
+  const now = opts.now ?? new Date();
+
+  if (recipient.status !== "pending") return { ok: false, reason: "recipient_not_pending" };
+  if (campaign.status !== "active") return { ok: false, reason: "campaign_not_active" };
+  if (campaign.scheduleAt && campaign.scheduleAt > now.toISOString()) {
+    return { ok: false, reason: "campaign_not_active" };
+  }
+  if (!inWindow(campaign, now, tzOffsetMinutes(campaign.timezone, now))) {
+    return { ok: false, reason: "outside_window" };
+  }
+
+  const contactEmail = await repo.getContactEmail(recipient.contactId);
+  if (contactEmail && await repo.isSuppressed(campaign.brandId, contactEmail)) {
+    return { ok: false, reason: "suppressed" };
+  }
+
+  const steps = await repo.listSequenceSteps(campaign.id);
+  const step = steps.find((s) => s.stepIndex === recipient.currentStep);
+  if (!step) return { ok: false, reason: "no_step" };
+
+  // Mailbox selection: explicit override (manual send) or round-robin.
+  let mailbox = opts.mailbox ?? null;
+  if (!mailbox) {
+    const mailboxes = (await repo.listMailboxes(campaign.brandId))
+      .filter((m) => campaign.mailboxIds.includes(m.id) && m.sendingStatus === "active");
+    if (!mailboxes.length) return { ok: false, reason: "no_mailbox_configured" };
+    mailbox = mailboxes[recipient.sentCount % mailboxes.length]!;
+  }
+  if (mailbox.sendingStatus !== "active") return { ok: false, reason: "mailbox_unavailable" };
+
+  const dayStart = new Date(now); dayStart.setHours(0, 0, 0, 0);
+  const hourStart = new Date(now); hourStart.setMinutes(0, 0, 0);
+  const sentToday = await repo.countMailboxEvents(mailbox.id, "sent", dayStart.toISOString());
+  if (mailbox.dailyLimit > 0 && sentToday >= mailbox.dailyLimit) return { ok: false, reason: "mailbox_daily_limit" };
+  const sentHour = await repo.countMailboxEvents(mailbox.id, "sent", hourStart.toISOString());
+  if (mailbox.hourlyLimit > 0 && sentHour >= mailbox.hourlyLimit) return { ok: false, reason: "mailbox_hourly_limit" };
+
+  const campaignSentToday = await repo.countEvents(campaign.brandId, "sent", dayStart.toISOString());
+  if (campaign.dailyLimit > 0 && campaignSentToday >= campaign.dailyLimit) {
+    return { ok: false, reason: "campaign_daily_limit" };
+  }
+
+  return { ok: true, mailbox, step };
+}
+
+// ── Personalization substitution ──────────────────────────────
+export interface PersonalizationContext {
+  firstName?: string | null;
+  fullName?: string | null;
+  title?: string | null;
+  companyName?: string | null;
+  industry?: string | null;
+  country?: string | null;
+  website?: string | null;
+  unsubscribeUrl: string;
+}
+
+export function personalize(template: string, ctx: PersonalizationContext): string {
+  const map: Record<string, string | undefined> = {
+    first_name: ctx.firstName ?? undefined,
+    full_name: ctx.fullName ?? undefined,
+    title: ctx.title ?? undefined,
+    job_title: ctx.title ?? undefined,
+    company: ctx.companyName ?? undefined,
+    company_name: ctx.companyName ?? undefined,
+    industry: ctx.industry ?? undefined,
+    country: ctx.country ?? undefined,
+    website: ctx.website ?? undefined,
+    unsubscribe_url: ctx.unsubscribeUrl,
+  };
+  return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (raw, key: string) => {
+    if (key === "unsubscribe_url") return ctx.unsubscribeUrl;
+    const value = map[key];
+    return value === undefined || value === null ? raw : value; // never fabricate
+  });
+}

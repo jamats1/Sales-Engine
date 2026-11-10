@@ -914,6 +914,196 @@ CREATE INDEX IF NOT EXISTS idx_sm_requirement ON supplier_matches (requirement_i
 ALTER TABLE brands ADD COLUMN business_profile TEXT;
 `,
   },
+  {
+    version: "0013_email_infrastructure",
+    sql: `
+CREATE TABLE IF NOT EXISTS email_mailboxes (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  email_address TEXT NOT NULL,
+  provider TEXT NOT NULL CHECK (provider IN ('smtp','gmail','microsoft','resend','sendgrid','mailgun','ses')),
+  provider_config TEXT NOT NULL DEFAULT '{}',
+  sending_status TEXT NOT NULL DEFAULT 'active' CHECK (sending_status IN ('active','paused','disconnected')),
+  auth_status TEXT NOT NULL DEFAULT 'untested' CHECK (auth_status IN ('ok','expired','error','untested')),
+  health TEXT NOT NULL DEFAULT 'untested' CHECK (health IN ('ok','degraded','error','untested')),
+  daily_limit INTEGER NOT NULL DEFAULT 50 CHECK (daily_limit >= 0),
+  hourly_limit INTEGER NOT NULL DEFAULT 20 CHECK (hourly_limit >= 0),
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  last_sync_at TEXT,
+  bounce_count INTEGER NOT NULL DEFAULT 0,
+  complaint_count INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, email_address)
+);
+CREATE INDEX IF NOT EXISTS idx_email_mailboxes_brand ON email_mailboxes(brand_id);
+
+CREATE TABLE IF NOT EXISTS email_mailbox_credentials (
+  id TEXT PRIMARY KEY,
+  mailbox_id TEXT NOT NULL REFERENCES email_mailboxes(id) ON DELETE CASCADE,
+  credential_enc TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (mailbox_id)
+);
+
+CREATE TABLE IF NOT EXISTS email_domains (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  domain TEXT NOT NULL,
+  verified INTEGER NOT NULL DEFAULT 0,
+  spf_status TEXT NOT NULL DEFAULT 'unknown' CHECK (spf_status IN ('unknown','valid','invalid','missing')),
+  dkim_status TEXT NOT NULL DEFAULT 'unknown' CHECK (dkim_status IN ('unknown','valid','invalid','missing')),
+  dmarc_status TEXT NOT NULL DEFAULT 'unknown' CHECK (dmarc_status IN ('unknown','valid','invalid','missing')),
+  checked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, domain)
+);
+
+CREATE TABLE IF NOT EXISTS email_campaigns (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  description TEXT,
+  target_market TEXT,
+  country TEXT,
+  industry TEXT,
+  offering TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','pending_approval','scheduled','active','paused','completed','cancelled','failed')),
+  tone TEXT NOT NULL DEFAULT 'professional' CHECK (tone IN ('professional','conversational','executive','technical','commercial')),
+  ai_enabled INTEGER NOT NULL DEFAULT 1,
+  mailbox_ids TEXT NOT NULL DEFAULT '[]',
+  daily_limit INTEGER NOT NULL DEFAULT 100 CHECK (daily_limit >= 0),
+  timezone TEXT NOT NULL DEFAULT 'UTC',
+  permitted_days TEXT NOT NULL DEFAULT '[1,2,3,4,5]',
+  window_start_hour INTEGER NOT NULL DEFAULT 8,
+  window_end_hour INTEGER NOT NULL DEFAULT 18,
+  schedule_at TEXT,
+  created_by TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_email_campaigns_brand ON email_campaigns(brand_id, status);
+
+CREATE TABLE IF NOT EXISTS email_sequence_steps (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES email_campaigns(id) ON DELETE CASCADE,
+  step_index INTEGER NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  delay_days INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (campaign_id, step_index)
+);
+
+CREATE TABLE IF NOT EXISTS email_campaign_recipients (
+  id TEXT PRIMARY KEY,
+  campaign_id TEXT NOT NULL REFERENCES email_campaigns(id) ON DELETE CASCADE,
+  contact_id TEXT NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','sent','replied','bounced','unsubscribed','suppressed','skipped','failed')),
+  current_step INTEGER NOT NULL DEFAULT 0,
+  next_send_at TEXT,
+  sent_count INTEGER NOT NULL DEFAULT 0,
+  token TEXT NOT NULL,
+  last_event_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (campaign_id, contact_id)
+);
+CREATE INDEX IF NOT EXISTS idx_email_recipients_due ON email_campaign_recipients(status, next_send_at);
+
+CREATE TABLE IF NOT EXISTS email_threads (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  mailbox_id TEXT REFERENCES email_mailboxes(id) ON DELETE SET NULL,
+  contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+  company_id TEXT REFERENCES companies(id) ON DELETE SET NULL,
+  campaign_id TEXT REFERENCES email_campaigns(id) ON DELETE SET NULL,
+  recipient_id TEXT REFERENCES email_campaign_recipients(id) ON DELETE SET NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','archived')),
+  assigned_to TEXT,
+  starred INTEGER NOT NULL DEFAULT 0,
+  needs_attention INTEGER NOT NULL DEFAULT 0,
+  last_message_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_email_threads_brand ON email_threads(brand_id, status, last_message_at);
+
+CREATE TABLE IF NOT EXISTS email_messages (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  mailbox_id TEXT REFERENCES email_mailboxes(id) ON DELETE SET NULL,
+  thread_id TEXT NOT NULL REFERENCES email_threads(id) ON DELETE CASCADE,
+  campaign_id TEXT REFERENCES email_campaigns(id) ON DELETE SET NULL,
+  recipient_id TEXT REFERENCES email_campaign_recipients(id) ON DELETE SET NULL,
+  direction TEXT NOT NULL CHECK (direction IN ('outbound','inbound')),
+  from_address TEXT NOT NULL,
+  to_addresses TEXT NOT NULL DEFAULT '[]',
+  subject TEXT NOT NULL DEFAULT '',
+  body_text TEXT NOT NULL DEFAULT '',
+  rfc_message_id TEXT,
+  in_reply_to TEXT,
+  references_ids TEXT NOT NULL DEFAULT '[]',
+  ai_classification TEXT,
+  ai_confidence REAL,
+  ai_summary TEXT,
+  ai_recommended_action TEXT,
+  classified_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_email_messages_rfc ON email_messages(mailbox_id, rfc_message_id) WHERE rfc_message_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_email_messages_thread ON email_messages(thread_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_email_messages_brand ON email_messages(brand_id, created_at);
+
+CREATE TABLE IF NOT EXISTS email_thread_notes (
+  id TEXT PRIMARY KEY,
+  thread_id TEXT NOT NULL REFERENCES email_threads(id) ON DELETE CASCADE,
+  author_id TEXT,
+  body TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+
+CREATE TABLE IF NOT EXISTS email_events (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  message_id TEXT REFERENCES email_messages(id) ON DELETE CASCADE,
+  type TEXT NOT NULL CHECK (type IN ('sent','delivered','opened','bounced','complaint','replied','unsubscribed','failed')),
+  provider TEXT NOT NULL DEFAULT 'system',
+  payload TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_email_events_msg ON email_events(message_id);
+CREATE INDEX IF NOT EXISTS idx_email_events_brand ON email_events(brand_id, type, created_at);
+
+CREATE TABLE IF NOT EXISTS email_suppressions (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  email_address TEXT NOT NULL,
+  domain TEXT,
+  reason TEXT NOT NULL CHECK (reason IN ('unsubscribe','hard_bounce','complaint','manual','invalid')),
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_email_suppressions_addr ON email_suppressions(brand_id, email_address);
+
+CREATE TABLE IF NOT EXISTS email_webhook_events (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT REFERENCES brands(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  provider_event_id TEXT NOT NULL,
+  payload TEXT NOT NULL DEFAULT '{}',
+  processed INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (provider, provider_event_id)
+);
+
+CREATE TABLE IF NOT EXISTS email_sync_cursors (
+  mailbox_id TEXT PRIMARY KEY REFERENCES email_mailboxes(id) ON DELETE CASCADE,
+  cursor TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+`,
+  },
 ];
 
 /**
