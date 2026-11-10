@@ -1104,6 +1104,15 @@ CREATE TABLE IF NOT EXISTS email_sync_cursors (
 );
 `,
   },
+  {
+    // 0014 (signals.company_id FK) is a Postgres-only drift repair: the
+    // SQLite driver joins signals→companies in application code and cannot
+    // add FKs via ALTER, so this is a recorded no-op keeping version parity.
+    version: "0014_signals_company_fk",
+    sql: `
+SELECT 1;
+`,
+  },
 ];
 
 /**

@@ -315,7 +315,13 @@ export class SupabaseRepository implements Repository {
     if (q.industry) query = query.ilike("companies.industry", `%${q.industry}%`);
     if (q.q) query = query.or(`display_name.ilike.%${q.q}%,normalized_domain.ilike.%${q.q}%,description.ilike.%${q.q}%`, { referencedTable: "companies" });
     const sortMap: Record<string, string> = { name: "companies.display_name", fit: "fit_score", confidence: "confidence", updated: "updated_at", country: "companies.country_code" };
-    query = query.order(sortMap[q.sort ?? "updated"] ?? "updated_at", { ascending: q.dir === "asc", nullsFirst: false });
+    // PostgREST cannot order by an embedded table's column in this position
+    // ("failed to parse order"), and the SQLite driver sorts in application
+    // code — so embedded-column sorts (name, country) are applied below in
+    // JS after the page is fetched. Local columns still sort in the query.
+    const sortKey = q.sort ?? "updated";
+    const localSort = sortKey === "name" || sortKey === "country" ? "updated_at" : (sortMap[sortKey] ?? "updated_at");
+    query = query.order(localSort, { ascending: q.dir === "asc", nullsFirst: false });
     const limit = Math.min(q.limit ?? 50, 1000);
     query = query.range(q.offset ?? 0, (q.offset ?? 0) + limit - 1);
     const res = await query;
@@ -326,6 +332,11 @@ export class SupabaseRepository implements Repository {
         ...companyFromRow(r.companies), brandStatus: r.status as CompanyStatus,
         fitScore: r.fit_score ?? null, confidence: r.confidence ?? null, flags: r.flags ?? [],
       }));
+    if (sortKey === "name" || sortKey === "country") {
+      const dir = q.dir === "asc" ? 1 : -1;
+      const val = (i: CompanyListItem) => (sortKey === "name" ? i.displayName : i.countryCode) ?? "";
+      items.sort((a, b) => val(a).localeCompare(val(b)) * dir);
+    }
     return { items, total: res.count ?? items.length };
   }
 
@@ -867,9 +878,19 @@ export class SupabaseRepository implements Repository {
     // small by design (bounded enrichment runs).
     const attempts = this.must(await this.sb.from("provider_attempts")
       .select("provider, status, results, cost_cents").eq("brand_id", brandId).limit(10000)) as any[];
+    // contacts has three FKs to sources (source_id, email_source_id,
+    // authority_source_id), so embedding sources here is ambiguous for
+    // PostgREST. Resolve the provider per source id in application code.
     const contacts = this.must(await this.sb.from("contacts")
-      .select("discovered_by, review_status, email_status, sources(provider)")
+      .select("discovered_by, review_status, email_status, source_id")
       .eq("brand_id", brandId).limit(10000)) as any[];
+    const sourceIds = [...new Set(contacts.map((c) => c.source_id as string).filter(Boolean))];
+    const providerBySource = new Map<string, string>();
+    if (sourceIds.length > 0) {
+      const srcs = this.must(await this.sb.from("sources").select("id, provider").in("id", sourceIds)) as any[];
+      for (const s of srcs) providerBySource.set(s.id, s.provider);
+    }
+    for (const c of contacts) (c as any).sources = { provider: providerBySource.get(c.source_id) ?? null };
     const stats = new Map<string, ProviderPerformance & { provider: string }>();
     const entry = (p: string) => {
       if (!stats.has(p)) {
