@@ -771,7 +771,7 @@ export interface Repository {
 
   createThread(t: Omit<EmailThread, "id" | "createdAt"> & { id?: string }): Promise<string>;
   getThread(id: string): Promise<EmailThread | null>;
-  updateThread(id: string, patch: Partial<Pick<EmailThread, "subject" | "status" | "assignedTo" | "starred" | "needsAttention" | "contactId" | "companyId" | "campaignId" | "recipientId" | "lastMessageAt">>): Promise<void>;
+  updateThread(id: string, patch: Partial<Pick<EmailThread, "subject" | "status" | "assignedTo" | "starred" | "needsAttention" | "contactId" | "companyId" | "campaignId" | "recipientId" | "mailboxId" | "lastMessageAt">>): Promise<void>;
   listThreads(brandId: string, opts?: { status?: "open" | "archived"; starred?: boolean; campaignId?: string; q?: string; limit?: number; offset?: number }): Promise<{ items: ThreadListItem[]; total: number }>;
   getLatestMessages(threadIds: string[]): Promise<LatestThreadMessage[]>;
 

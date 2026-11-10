@@ -383,6 +383,7 @@ export const emailSupabaseMethods: Pick<Repository,
       subject: "subject", status: "status", assignedTo: "assigned_to", starred: "starred",
       needsAttention: "needs_attention", contactId: "contact_id", companyId: "company_id",
       campaignId: "campaign_id", recipientId: "recipient_id", lastMessageAt: "last_message_at",
+      mailboxId: "mailbox_id",
     };
     const row: Record<string, unknown> = {};
     for (const [k, col] of Object.entries(cols)) if (k in patch) row[col] = patch[k];
