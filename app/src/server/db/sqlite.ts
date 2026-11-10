@@ -27,6 +27,8 @@ import type {
   CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
   OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
   Quotation, NewQuotation, QuotationStatus,
+  ManufacturerCapability, NewManufacturerCapability, ManufacturerAttributes,
+  SupplierMatch, NewSupplierMatch, SupplierMatchStatus,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1706,6 +1708,92 @@ export class SqliteRepository implements Repository {
       .run(status, submittedAt !== undefined ? submittedAt : existing.submitted_at, now(), brandId, id);
   }
 
+  // ── Stage 3d: manufacturer capabilities & supplier matching ────────────
+
+  async upsertManufacturerCapability(c: NewManufacturerCapability) {
+    const existing = this.q(
+      `SELECT * FROM manufacturer_capabilities
+       WHERE company_id = ? AND category_slug = ? AND source_id = ?`,
+    ).get(c.companyId, c.categorySlug, c.sourceId) as any;
+    if (existing) {
+      // Merge: new evidence enriches the record, never wipes prior attributes.
+      const merged = {
+        ...parseJson<ManufacturerAttributes>(existing.attributes, {}),
+        ...(c.attributes ?? {}),
+      };
+      this.q(
+        "UPDATE manufacturer_capabilities SET attributes = ?, updated_at = ? WHERE id = ?",
+      ).run(JSON.stringify(merged), now(), existing.id);
+      return { capability: capabilityFromRow(this.q("SELECT * FROM manufacturer_capabilities WHERE id = ?").get(existing.id)), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO manufacturer_capabilities (id, company_id, category_slug, attributes, source_id)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(id, c.companyId, c.categorySlug, JSON.stringify(c.attributes ?? {}), c.sourceId);
+    return { capability: capabilityFromRow(this.q("SELECT * FROM manufacturer_capabilities WHERE id = ?").get(id)), created: true };
+  }
+
+  async listManufacturerCapabilities(opts?: { companyId?: string; categorySlug?: string; limit?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.companyId) { where.push("company_id = ?"); params.push(opts.companyId); }
+    if (opts?.categorySlug) { where.push("category_slug = ?"); params.push(opts.categorySlug); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const rows = this.q(
+      `SELECT * FROM manufacturer_capabilities ${whereSql} ORDER BY created_at DESC LIMIT ?`,
+    ).all(...params, opts?.limit ?? 500) as any[];
+    return rows.map(capabilityFromRow);
+  }
+
+  async upsertSupplierMatch(m: NewSupplierMatch) {
+    const existing = this.q(
+      `SELECT * FROM supplier_matches
+       WHERE requirement_id = ? AND manufacturer_company_id = ? AND brand_id = ?`,
+    ).get(m.requirementId, m.manufacturerCompanyId, m.brandId) as any;
+    if (existing) {
+      // Re-score refreshes match data only — the human review status survives.
+      this.q(
+        `UPDATE supplier_matches SET match_score = ?, match_explanation = ?,
+          price_position = ?, quality_notes = ?, compliance_notes = ?,
+          delivery_notes = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(m.matchScore, JSON.stringify(m.matchExplanation ?? {}),
+        m.pricePosition, m.qualityNotes, m.complianceNotes, m.deliveryNotes,
+        now(), existing.id);
+      return { match: matchFromRow(this.q("SELECT * FROM supplier_matches WHERE id = ?").get(existing.id)), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO supplier_matches (id, requirement_id, manufacturer_company_id,
+        brand_id, match_score, match_explanation, price_position, quality_notes,
+        compliance_notes, delivery_notes, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, m.requirementId, m.manufacturerCompanyId, m.brandId, m.matchScore,
+      JSON.stringify(m.matchExplanation ?? {}), m.pricePosition, m.qualityNotes,
+      m.complianceNotes, m.deliveryNotes, m.status ?? "new");
+    return { match: matchFromRow(this.q("SELECT * FROM supplier_matches WHERE id = ?").get(id)), created: true };
+  }
+
+  async listSupplierMatches(brandId: string, opts?: { requirementId?: string; status?: SupplierMatchStatus; limit?: number; offset?: number }) {
+    const where = ["brand_id = ?"];
+    const params: (string | number)[] = [brandId];
+    if (opts?.requirementId) { where.push("requirement_id = ?"); params.push(opts.requirementId); }
+    if (opts?.status) { where.push("status = ?"); params.push(opts.status); }
+    const whereSql = `WHERE ${where.join(" AND ")}`;
+    const total = (this.q(`SELECT COUNT(*) AS c FROM supplier_matches ${whereSql}`).get(...params) as any).c as number;
+    const rows = this.q(
+      `SELECT * FROM supplier_matches ${whereSql}
+       ORDER BY match_score DESC NULLS LAST, created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...params, opts?.limit ?? 200, opts?.offset ?? 0) as any[];
+    return { items: rows.map(matchFromRow), total };
+  }
+
+  async setSupplierMatchStatus(brandId: string, matchId: string, status: SupplierMatchStatus) {
+    this.q("UPDATE supplier_matches SET status = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
+      .run(status, now(), brandId, matchId);
+  }
+
   close() {
     this.db.close();
   }
@@ -2042,6 +2130,27 @@ function quotationFromRow(r: any): Quotation {
     items: parseJson<Record<string, unknown>>(r.items, {}),
     totalAmount: r.total_amount ?? null, currency: r.currency ?? null,
     status: r.status, submittedAt: r.submitted_at ?? null, notes: r.notes ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function capabilityFromRow(r: any): ManufacturerCapability {
+  return {
+    id: r.id, companyId: r.company_id, categorySlug: r.category_slug,
+    attributes: parseJson<ManufacturerAttributes>(r.attributes, {}),
+    sourceId: r.source_id, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function matchFromRow(r: any): SupplierMatch {
+  return {
+    id: r.id, requirementId: r.requirement_id,
+    manufacturerCompanyId: r.manufacturer_company_id, brandId: r.brand_id,
+    matchScore: r.match_score ?? null,
+    matchExplanation: parseJson<Record<string, unknown>>(r.match_explanation, {}),
+    pricePosition: r.price_position ?? null,
+    qualityNotes: r.quality_notes ?? null, complianceNotes: r.compliance_notes ?? null,
+    deliveryNotes: r.delivery_notes ?? null, status: r.status,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }

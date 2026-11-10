@@ -872,6 +872,42 @@ CREATE INDEX IF NOT EXISTS idx_sro_model ON supplier_registration_opportunities 
 CREATE INDEX IF NOT EXISTS idx_sro_eligibility ON supplier_registration_opportunities (eligibility_class);
 `,
   },
+  {
+    version: "0011_manufacturer_matching",
+    sql: `
+CREATE TABLE IF NOT EXISTS manufacturer_capabilities (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  category_slug TEXT NOT NULL REFERENCES product_categories(slug),
+  attributes TEXT NOT NULL DEFAULT '{}',
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (company_id, category_slug, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_mc_category ON manufacturer_capabilities (category_slug);
+CREATE INDEX IF NOT EXISTS idx_mc_company ON manufacturer_capabilities (company_id);
+
+CREATE TABLE IF NOT EXISTS supplier_matches (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL REFERENCES product_requirements(id) ON DELETE CASCADE,
+  manufacturer_company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  match_score REAL,
+  match_explanation TEXT NOT NULL DEFAULT '{}',
+  price_position TEXT CHECK (price_position IN ('below_target','at_target','above_target','unknown')),
+  quality_notes TEXT,
+  compliance_notes TEXT,
+  delivery_notes TEXT,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','reviewed','dismissed','accepted')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (requirement_id, manufacturer_company_id, brand_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sm_brand ON supplier_matches (brand_id, status);
+CREATE INDEX IF NOT EXISTS idx_sm_requirement ON supplier_matches (requirement_id);
+`,
+  },
 ];
 
 /**

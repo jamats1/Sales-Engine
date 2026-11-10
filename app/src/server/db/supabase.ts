@@ -22,6 +22,8 @@ import type {
   CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
   OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
   Quotation, NewQuotation, QuotationStatus,
+  ManufacturerCapability, NewManufacturerCapability, ManufacturerAttributes,
+  SupplierMatch, NewSupplierMatch, SupplierMatchStatus,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -1732,6 +1734,85 @@ export class SupabaseRepository implements Repository {
     this.must(await this.sb.from("quotations")
       .update(update).eq("brand_id", brandId).eq("id", id).select("id"));
   }
+
+  // ── Stage 3d: manufacturer capabilities & supplier matching ────────────
+
+  async upsertManufacturerCapability(c: NewManufacturerCapability) {
+    const found = await this.sb.from("manufacturer_capabilities").select("*")
+      .eq("company_id", c.companyId).eq("category_slug", c.categorySlug)
+      .eq("source_id", c.sourceId).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      // Merge: new evidence enriches the record, never wipes prior attributes.
+      const merged = {
+        ...(((found.data as any).attributes as ManufacturerAttributes) ?? {}),
+        ...(c.attributes ?? {}),
+      };
+      const row = this.must(await this.sb.from("manufacturer_capabilities")
+        .update({ attributes: merged, updated_at: new Date().toISOString() })
+        .eq("id", (found.data as any).id).select("*").single());
+      return { capability: capabilityFromRow(row), created: false };
+    }
+    const row = this.must(await this.sb.from("manufacturer_capabilities").insert({
+      company_id: c.companyId, category_slug: c.categorySlug,
+      attributes: c.attributes ?? {}, source_id: c.sourceId,
+    }).select("*").single());
+    return { capability: capabilityFromRow(row), created: true };
+  }
+
+  async listManufacturerCapabilities(opts?: { companyId?: string; categorySlug?: string; limit?: number }) {
+    let query = this.sb.from("manufacturer_capabilities").select("*");
+    if (opts?.companyId) query = query.eq("company_id", opts.companyId);
+    if (opts?.categorySlug) query = query.eq("category_slug", opts.categorySlug);
+    query = query.order("created_at", { ascending: false }).limit(opts?.limit ?? 500);
+    const rows = this.must(await query) as any[];
+    return rows.map(capabilityFromRow);
+  }
+
+  async upsertSupplierMatch(m: NewSupplierMatch) {
+    const found = await this.sb.from("supplier_matches").select("*")
+      .eq("requirement_id", m.requirementId)
+      .eq("manufacturer_company_id", m.manufacturerCompanyId)
+      .eq("brand_id", m.brandId).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      // Re-score refreshes match data only — the human review status survives.
+      const row = this.must(await this.sb.from("supplier_matches").update({
+        match_score: m.matchScore, match_explanation: m.matchExplanation ?? {},
+        price_position: m.pricePosition, quality_notes: m.qualityNotes,
+        compliance_notes: m.complianceNotes, delivery_notes: m.deliveryNotes,
+        updated_at: new Date().toISOString(),
+      }).eq("id", (found.data as any).id).select("*").single());
+      return { match: matchFromRow(row), created: false };
+    }
+    const row = this.must(await this.sb.from("supplier_matches").insert({
+      requirement_id: m.requirementId, manufacturer_company_id: m.manufacturerCompanyId,
+      brand_id: m.brandId, match_score: m.matchScore,
+      match_explanation: m.matchExplanation ?? {}, price_position: m.pricePosition,
+      quality_notes: m.qualityNotes, compliance_notes: m.complianceNotes,
+      delivery_notes: m.deliveryNotes, status: m.status ?? "new",
+    }).select("*").single());
+    return { match: matchFromRow(row), created: true };
+  }
+
+  async listSupplierMatches(brandId: string, opts?: { requirementId?: string; status?: SupplierMatchStatus; limit?: number; offset?: number }) {
+    let query = this.sb.from("supplier_matches").select("*", { count: "exact" })
+      .eq("brand_id", brandId);
+    if (opts?.requirementId) query = query.eq("requirement_id", opts.requirementId);
+    if (opts?.status) query = query.eq("status", opts.status);
+    query = query.order("match_score", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .range(opts?.offset ?? 0, (opts?.offset ?? 0) + (opts?.limit ?? 200) - 1);
+    const { data, count, error } = await query;
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return { items: (data ?? []).map(matchFromRow), total: count ?? 0 };
+  }
+
+  async setSupplierMatchStatus(brandId: string, matchId: string, status: SupplierMatchStatus) {
+    this.must(await this.sb.from("supplier_matches")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("brand_id", brandId).eq("id", matchId).select("id"));
+  }
 }
 
 function sourceFromRow(r: any): Source {
@@ -1960,6 +2041,27 @@ function quotationFromRow(r: any): Quotation {
     brandId: r.brand_id, items: (r.items as Record<string, unknown>) ?? {},
     totalAmount: r.total_amount ?? null, currency: r.currency ?? null,
     status: r.status, submittedAt: r.submitted_at ?? null, notes: r.notes ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function capabilityFromRow(r: any): ManufacturerCapability {
+  return {
+    id: r.id, companyId: r.company_id, categorySlug: r.category_slug,
+    attributes: (r.attributes as ManufacturerAttributes) ?? {},
+    sourceId: r.source_id, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function matchFromRow(r: any): SupplierMatch {
+  return {
+    id: r.id, requirementId: r.requirement_id,
+    manufacturerCompanyId: r.manufacturer_company_id, brandId: r.brand_id,
+    matchScore: r.match_score ?? null,
+    matchExplanation: (r.match_explanation as Record<string, unknown>) ?? {},
+    pricePosition: r.price_position ?? null,
+    qualityNotes: r.quality_notes ?? null, complianceNotes: r.compliance_notes ?? null,
+    deliveryNotes: r.delivery_notes ?? null, status: r.status,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }

@@ -702,6 +702,16 @@ export interface Repository {
   listQuotations(brandId: string, opportunityId: string): Promise<Quotation[]>;
   updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null): Promise<void>;
 
+  // ── Stage 3d: manufacturer capabilities & supplier matching ───────────
+  /** Identity: (companyId, categorySlug, sourceId). Evidence-bound. */
+  upsertManufacturerCapability(c: NewManufacturerCapability): Promise<{ capability: ManufacturerCapability; created: boolean }>;
+  listManufacturerCapabilities(opts?: { companyId?: string; categorySlug?: string; limit?: number }): Promise<ManufacturerCapability[]>;
+  /** Identity: (requirementId, manufacturerCompanyId, brandId). Re-scoring
+   *  refreshes match data but NEVER overwrites the human review status. */
+  upsertSupplierMatch(m: NewSupplierMatch): Promise<{ match: SupplierMatch; created: boolean }>;
+  listSupplierMatches(brandId: string, opts?: { requirementId?: string; status?: SupplierMatchStatus; limit?: number; offset?: number }): Promise<{ items: SupplierMatch[]; total: number }>;
+  setSupplierMatchStatus(brandId: string, matchId: string, status: SupplierMatchStatus): Promise<void>;
+
   close?(): void;
 }
 
@@ -1171,3 +1181,60 @@ export interface CommercialWeights {
   expectedMargin: number;
   timeSensitivity: number;
 }
+
+
+// ── Stage 3d: manufacturer capabilities & supplier matching ─────────────
+
+/** Evidenced manufacturer attributes (all optional — only what the
+ *  source actually states; nothing is inferred). */
+export interface ManufacturerAttributes {
+  factoryName?: string | null;
+  factoryCountry?: string | null;         // ISO-3166 alpha-2
+  certifications?: string[];              // e.g. ["ISO 9001","CE","SABS"]
+  monthlyCapacity?: number | null;
+  capacityUnit?: string | null;
+  moq?: number | null;                    // minimum order quantity
+  moqUnit?: string | null;
+  leadTimeDays?: number | null;
+  packaging?: string[] | null;
+  shippingOptions?: string[];             // e.g. ["FOB","CIF","EXW","air","sea"]
+  exportCountries?: string[];             // where they already ship
+  priceIndication?: number | null;        // published price point only
+  priceCurrency?: string | null;
+  priceUnit?: string | null;
+}
+
+export interface ManufacturerCapability {
+  id: string;
+  companyId: string;
+  categorySlug: string;
+  attributes: ManufacturerAttributes;
+  sourceId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewManufacturerCapability =
+  Omit<ManufacturerCapability, "id" | "createdAt" | "updatedAt">;
+
+export type SupplierMatchStatus = "new" | "reviewed" | "dismissed" | "accepted";
+export type PricePosition = "below_target" | "at_target" | "above_target" | "unknown";
+
+export interface SupplierMatch {
+  id: string;
+  requirementId: string;
+  manufacturerCompanyId: string;
+  brandId: string;
+  matchScore: number | null;              // 0–100, explainable
+  matchExplanation: Record<string, unknown>;
+  pricePosition: PricePosition | null;
+  qualityNotes: string | null;
+  complianceNotes: string | null;
+  deliveryNotes: string | null;
+  /** Human decision — preserved on every re-score. */
+  status: SupplierMatchStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierMatch = Omit<SupplierMatch, "id" | "createdAt" | "updatedAt" | "status"> & {
+  status?: SupplierMatchStatus;
+};
