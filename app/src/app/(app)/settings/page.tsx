@@ -3,6 +3,7 @@ import { getRepository } from "@/server/db";
 import { getAiProvider } from "@/server/ai/registry";
 import { getSearchProviders } from "@/server/discovery/registry";
 import { getEnv } from "@/env";
+import { ThemeSwitcher } from "@/components/theme-switcher";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScoringConfigForm } from "./scoring-form";
@@ -94,6 +95,16 @@ export default async function SettingsPage() {
               weights={ctx.brand.scoringConfig.weights}
               canEdit={ctx.brand.role === "admin"}
             />
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Appearance</CardTitle>
+            <CardDescription>Applies across every page, table and dialog on this device</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ThemeSwitcher />
           </CardContent>
         </Card>
 
