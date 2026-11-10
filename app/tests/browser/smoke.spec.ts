@@ -137,3 +137,23 @@ test("procurement page is reachable from the nav and filters render", async ({ p
   await expect(page).toHaveURL(/\/procurement/);
   await expect(page.getByRole("button", { name: "Filter" })).toBeVisible();
 });
+
+// ── Phase F Block 3: pipeline, awards, matching surfaces ─────
+
+test("pipeline page renders and is reachable from the nav", async ({ page }) => {
+  await page.getByRole("link", { name: "Pipeline" }).click();
+  await expect(page).toHaveURL(/\/pipeline/);
+  await expect(page.getByRole("heading", { name: /Commercial Pipeline — Soley B2B/ })).toBeVisible();
+  await expect(page.getByText(/Open opportunities/i)).toBeVisible();
+});
+
+test("awards page renders", async ({ page }) => {
+  await page.goto("/awards");
+  await expect(page.getByRole("heading", { name: /Award Intelligence — Soley B2B/ })).toBeVisible();
+});
+
+test("matching page renders and is reachable from the nav", async ({ page }) => {
+  await page.getByRole("link", { name: "Matching" }).click();
+  await expect(page).toHaveURL(/\/matching/);
+  await expect(page.getByRole("heading", { name: /Supplier Matching — Soley B2B/ })).toBeVisible();
+});
