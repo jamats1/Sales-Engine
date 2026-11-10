@@ -104,10 +104,10 @@ export async function createMailboxAction(
 }
 
 export async function testMailboxAction(mailboxId: string): Promise<{ error: string | null; ok?: boolean }> {
-  await requireEmailAdmin();
+  const ctx = await requireEmailAdmin();
   const repo = getRepository();
   const mailbox = await repo.getMailbox(mailboxId);
-  if (!mailbox) return { error: "Mailbox not found." };
+  if (!mailbox || mailbox.brandId !== ctx.brand.id) return { error: "Mailbox not found." };
   const enc = await repo.getMailboxSecrets(mailboxId);
   if (!enc) return { error: "No credentials stored for this mailbox." };
   try {
@@ -125,14 +125,18 @@ export async function testMailboxAction(mailboxId: string): Promise<{ error: str
 }
 
 export async function setMailboxStatusAction(mailboxId: string, status: "active" | "paused" | "disconnected") {
-  await requireEmailAdmin();
+  const ctx = await requireEmailAdmin();
+  const mailbox = await getRepository().getMailbox(mailboxId);
+  if (!mailbox || mailbox.brandId !== ctx.brand.id) return { error: "Mailbox not found." };
   await getRepository().updateMailbox(mailboxId, { sendingStatus: status });
   revalidatePath("/mailboxes");
   return { error: null };
 }
 
 export async function updateMailboxLimitsAction(mailboxId: string, formData: FormData) {
-  await requireEmailAdmin();
+  const ctx = await requireEmailAdmin();
+  const mailbox = await getRepository().getMailbox(mailboxId);
+  if (!mailbox || mailbox.brandId !== ctx.brand.id) return { error: "Mailbox not found." };
   await getRepository().updateMailbox(mailboxId, {
     dailyLimit: Number(formData.get("daily_limit") ?? 50),
     hourlyLimit: Number(formData.get("hourly_limit") ?? 20),
@@ -143,7 +147,9 @@ export async function updateMailboxLimitsAction(mailboxId: string, formData: For
 }
 
 export async function deleteMailboxAction(mailboxId: string) {
-  await requireEmailAdmin();
+  const ctx = await requireEmailAdmin();
+  const mailbox = await getRepository().getMailbox(mailboxId);
+  if (!mailbox || mailbox.brandId !== ctx.brand.id) return { error: "Mailbox not found." };
   await getRepository().deleteMailbox(mailboxId);
   revalidatePath("/mailboxes");
   return { error: null };
@@ -207,8 +213,11 @@ export async function createCampaignAction(
 }
 
 export async function updateCampaignConfigAction(campaignId: string, formData: FormData) {
-  await requireEmailAdmin();
-  const mailboxIds = formData.getAll("mailboxIds").map(String);
+  const ctx = await requireEmailAdmin();
+  const existing = await getRepository().getCampaign(campaignId);
+  if (!existing || existing.brandId !== ctx.brand.id) return { error: "Campaign not found." };
+  const owned = new Set((await getRepository().listMailboxes(ctx.brand.id)).map((m) => m.id));
+  const mailboxIds = formData.getAll("mailboxIds").map(String).filter((id) => owned.has(id));
   await getRepository().updateCampaign(campaignId, {
     mailboxIds,
     dailyLimit: Number(formData.get("daily_limit") ?? 100),
@@ -223,10 +232,10 @@ export async function updateCampaignConfigAction(campaignId: string, formData: F
 }
 
 export async function setCampaignStatusAction(campaignId: string, status: string): Promise<{ error: string | null; reasons?: string[] }> {
-  await requireEmailAdmin();
+  const ctx = await requireEmailAdmin();
   const repo = getRepository();
   const campaign = await repo.getCampaign(campaignId);
-  if (!campaign) return { error: "Campaign not found." };
+  if (!campaign || campaign.brandId !== ctx.brand.id) return { error: "Campaign not found." };
   const allowed: Record<string, string[]> = {
     active: ["draft", "pending_approval", "scheduled", "paused"],
     paused: ["active"],
@@ -254,7 +263,9 @@ const stepSchema = z.object({
 });
 
 export async function saveSequenceAction(campaignId: string, stepsJson: string): Promise<{ error: string | null }> {
-  await requireEmailAdmin();
+  const ctx = await requireEmailAdmin();
+  const existing = await getRepository().getCampaign(campaignId);
+  if (!existing || existing.brandId !== ctx.brand.id) return { error: "Campaign not found." };
   try {
     const steps = z.array(stepSchema).parse(JSON.parse(stepsJson));
     if (!steps.length) return { error: "Add at least one step." };
@@ -267,7 +278,9 @@ export async function saveSequenceAction(campaignId: string, stepsJson: string):
 }
 
 export async function addRecipientsAction(campaignId: string, contactIdsJson: string): Promise<{ error: string | null; added?: number; suppressed?: number }> {
-  await requireEmailAdmin();
+  const ctx = await requireEmailAdmin();
+  const existing = await getRepository().getCampaign(campaignId);
+  if (!existing || existing.brandId !== ctx.brand.id) return { error: "Campaign not found." };
   try {
     const contactIds = z.array(z.string().uuid()).parse(JSON.parse(contactIdsJson));
     const result = await getRepository().addCampaignRecipients(campaignId, contactIds);
@@ -386,12 +399,12 @@ export async function removeSuppressionAction(id: string): Promise<{ error: stri
 }
 
 export async function sendNowAction(recipientId: string): Promise<{ error: string | null }> {
-  await requireEmailAdmin();
+  const ctx = await requireEmailAdmin();
   const repo = getRepository();
   const recipient = await repo.getRecipient(recipientId);
   if (!recipient) return { error: "Recipient not found." };
   const campaign = await repo.getCampaign(recipient.campaignId);
-  if (!campaign) return { error: "Campaign not found." };
+  if (!campaign || campaign.brandId !== ctx.brand.id) return { error: "Campaign not found." };
   const brief = await repo.getContactBrief(recipient.contactId);
   if (!brief?.email) return { error: "Contact has no email address." };
   const result = await sendCampaignStep(recipient, campaign, {

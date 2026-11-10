@@ -31,7 +31,9 @@ async function verified(provider: Provider, req: Request, raw: string): Promise<
     const timestamp = body.get("timestamp") ?? "";
     const signature = body.get("signature") ?? "";
     const expected = createHmac("sha256", key).update(timestamp + token).digest("hex");
-    return timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(signature, "hex"));
+    const a = Buffer.from(expected, "hex");
+    const b = Buffer.from(signature, "hex");
+    return a.length === b.length && timingSafeEqual(a, b);
   }
   if (provider === "sendgrid") {
     // SendGrid signs with RSA (X-Twilio-Email-Event-Webhook-Signature).
