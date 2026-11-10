@@ -51,6 +51,19 @@ describe("award lot keys: distinct lots never collapse", () => {
     const c = awardLotKey({ lotNumber: null, winnerNameRaw: "Other Builders" });
     expect(c).not.toBe(a);
   });
+
+  it("same winner, NO lot numbers, different titles/scopes → distinct keys (never collapse)", () => {
+    const a = awardLotKey({ lotNumber: null, winnerNameRaw: "Acme Construction", title: "Borehole pumps" });
+    const b = awardLotKey({ lotNumber: null, winnerNameRaw: "Acme Construction", title: "Centrifugal pumps" });
+    const c = awardLotKey({ lotNumber: null, winnerNameRaw: "Acme Construction", scope: "Limpopo region" });
+    expect(new Set([a, b, c]).size).toBe(3);
+  });
+
+  it("unnumbered lot re-ingested with identical title/scope → same key (dedupes)", () => {
+    const a = awardLotKey({ lotNumber: null, winnerNameRaw: "Acme Construction", title: "Borehole pumps", scope: "Supply only" });
+    const b = awardLotKey({ lotNumber: null, winnerNameRaw: " Acme  Construction ", title: " borehole  pumps ", scope: "Supply only" });
+    expect(a).toBe(b);
+  });
 });
 
 describe("requirement identity", () => {

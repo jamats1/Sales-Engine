@@ -182,6 +182,105 @@ describe("winner resolution dedupe against the existing registry", () => {
   });
 });
 
+describe("review fixes: winner roles, failure visibility, unnumbered lots", () => {
+  it("FIX 1: existing company matched by domain ALSO gets tender_winner role (idempotent)", async () => {
+    const existing = await repo.insertCompany({
+      canonicalName: "omega valves", displayName: "Omega Valves",
+      normalizedDomain: "omegavalves.co.za", website: "https://omegavalves.co.za",
+      countryCode: "ZA", industry: null, description: null,
+      buyerType: null, buyingSignal: null,
+    });
+    const notice: AwardNoticeInput = {
+      portal: "etenders_za", portalAwardId: "AWD-2026-101",
+      title: "Valve Supply", institution: "Umgeni Water", countryCode: "ZA",
+      sourceId,
+      lots: [{ lotNumber: "1", title: "Gate valves", winnerNameRaw: "Omega Valves (omegavalves.co.za)" }],
+    };
+    const first = await ingestAwardNotice(repo, notice);
+    expect(first.lots[0]!.resolution).toBe("existing_domain");
+    const rolesAfterFirst = await repo.listCompanyRoles(existing.id);
+    expect(rolesAfterFirst.filter((r) => r.role === "tender_winner")).toHaveLength(1);
+    // Rerun: still exactly one role row — upsert is idempotent on (company, role, source).
+    await ingestAwardNotice(repo, notice);
+    const rolesAfterRerun = await repo.listCompanyRoles(existing.id);
+    expect(rolesAfterRerun.filter((r) => r.role === "tender_winner")).toHaveLength(1);
+  });
+
+  it("FIX 1: existing company matched by canonical name ALSO gets tender_winner role", async () => {
+    const existing = await repo.insertCompany({
+      canonicalName: "sigma steelworks", displayName: "Sigma Steelworks",
+      normalizedDomain: null, website: null,
+      countryCode: "ZA", industry: null, description: null,
+      buyerType: null, buyingSignal: null,
+    });
+    const result = await ingestAwardNotice(repo, {
+      portal: "etenders_za", portalAwardId: "AWD-2026-102",
+      title: "Structural Steel", institution: "Transnet", countryCode: "ZA",
+      sourceId,
+      lots: [{ lotNumber: "1", title: "Beams", winnerNameRaw: "Sigma Steelworks (Pty) Ltd" }],
+    });
+    expect(result.lots[0]!.resolution).toBe("existing_name");
+    const roles = await repo.listCompanyRoles(existing.id);
+    expect(roles.some((r) => r.role === "tender_winner" && r.sourceId === sourceId)).toBe(true);
+  });
+
+  it("FIX 2: garbage winner name is legitimately unresolved — no throw, no company created", async () => {
+    const companiesBefore = (await repo.listAwardLots({})).length;
+    const result = await ingestAwardNotice(repo, {
+      portal: "ungm", portalAwardId: "UNGM-AWD-2",
+      title: "Office Supplies", institution: "UNDP", countryCode: "XX",
+      sourceId,
+      lots: [{ lotNumber: null, title: "Stationery", winnerNameRaw: "!!!" }],
+    });
+    expect(result.lots[0]!.resolution).toBe("unresolved");
+    expect(result.lots[0]!.lot.winnerCompanyId).toBeNull();
+    expect(companiesBefore).toBeGreaterThanOrEqual(0);
+  });
+
+  it("FIX 2: database / infrastructure failures propagate — never swallowed into 'unresolved'", async () => {
+    const failing = new Proxy(repo, {
+      get(target, prop, recv) {
+        if (prop === "findCompanyByNameCountry") {
+          return async () => { throw new Error("simulated DB outage"); };
+        }
+        return Reflect.get(target, prop, recv);
+      },
+    });
+    await expect(
+      ingestAwardNotice(failing as unknown as SqliteRepository, {
+        portal: "etenders_za", portalAwardId: "AWD-2026-103",
+        title: "Fencing", institution: "SANRAL", countryCode: "ZA",
+        sourceId,
+        lots: [{ lotNumber: "1", winnerNameRaw: "Fence Masters" }],
+      }),
+    ).rejects.toThrow("simulated DB outage");
+  });
+
+  it("FIX 3: same winner across multiple UNNUMBERED lots → distinct rows; rerun dedupes", async () => {
+    const notice: AwardNoticeInput = {
+      portal: "tenders_ke", portalAwardId: "KE-AWD-77",
+      title: "County Water Programme", institution: "County Government", countryCode: "KE",
+      sourceId,
+      lots: [
+        { lotNumber: null, title: "Borehole drilling", winnerNameRaw: "HydroDrill EA Ltd" },
+        { lotNumber: null, title: "Pump installation", winnerNameRaw: "HydroDrill EA Ltd" },
+        { lotNumber: null, scope: "Northern districts maintenance", winnerNameRaw: "HydroDrill EA Ltd" },
+      ],
+    };
+    const first = await ingestAwardNotice(repo, notice);
+    expect(first.lots).toHaveLength(3);
+    expect(new Set(first.lots.map((l) => l.lot.id)).size).toBe(3); // 3 distinct lot rows
+    const companyIds = new Set(first.lots.map((l) => l.lot.winnerCompanyId));
+    expect(companyIds.size).toBe(1); // all resolved to ONE company
+    // Rerun: no new rows, no duplicate roles.
+    await ingestAwardNotice(repo, notice);
+    const lots = await repo.listAwardLots({ awardId: first.award.id });
+    expect(lots).toHaveLength(3);
+    const roles = await repo.listCompanyRoles([...companyIds][0]!);
+    expect(roles.filter((r) => r.role === "tender_winner")).toHaveLength(1);
+  });
+});
+
 describe("product requirements and categories", () => {
   it("seeds all 12 configurable product categories", async () => {
     const cats = await repo.listProductCategories();

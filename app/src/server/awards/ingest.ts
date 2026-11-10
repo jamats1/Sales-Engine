@@ -11,7 +11,9 @@
  *  - Idempotent: triple re-ingestion of the same notice produces zero
  *    duplicates (tiered identity + lot keys; drivers preserve resolution).
  *  - Multi-winner, multi-lot, multi-notice all supported.
- *  - Unresolved winners stay null — never guessed.
+ *  - Unresolved winners stay null — never guessed. Only a name that cannot
+ *    be normalized counts as unresolved; database / infrastructure failures
+ *    propagate and abort the run (visible + actionable, never swallowed).
  *  - No contract values, quantities or demand are invented; every record
  *    carries its source.
  *  - Free-first: no provider calls, $0 expenditure.
@@ -67,37 +69,52 @@ export interface IngestResult {
 const DOMAIN_RE = /(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}/i;
 
 /** Resolve a published winner name to a company in the global registry.
- *  Dedupe order: embedded domain → canonical name+country → create new. */
+ *  Dedupe order: embedded domain → canonical name+country → create new.
+ *
+ *  Returns null ONLY for the legitimate data-level case where the published
+ *  name cannot be normalized to anything usable (empty/garbage string) —
+ *  that winner stays unresolved. Database and infrastructure failures are
+ *  NOT swallowed here; they propagate so the ingestion run fails visibly.
+ *
+ *  Every resolved winner (matched OR created) gets the tender_winner role
+ *  upserted with the award source as evidence; the upsert is idempotent on
+ *  (companyId, role, sourceId), so reruns never duplicate it. */
 async function resolveWinnerCompany(
   repo: Repository,
   winnerNameRaw: string,
   countryCode: string | null,
   sourceId: string,
-): Promise<{ companyId: string; resolution: Exclude<WinnerResolution, "unresolved"> }> {
+): Promise<{ companyId: string; resolution: Exclude<WinnerResolution, "unresolved"> } | null> {
   // 1. The published name embeds a domain (e.g. "Acme (acme.co.za)") — strongest signal.
   const domainMatch = winnerNameRaw.match(DOMAIN_RE);
   if (domainMatch) {
     const existing = await repo.findCompanyByDomain(domainMatch[0].toLowerCase());
-    if (existing) return { companyId: existing.id, resolution: "existing_domain" };
+    if (existing) {
+      await repo.upsertCompanyRole({ companyId: existing.id, role: "tender_winner", sourceId });
+      return { companyId: existing.id, resolution: "existing_domain" };
+    }
   }
   // 2. Canonical name + country match against the registry.
   const canonical = normalizeCompanyName(winnerNameRaw);
-  if (canonical) {
-    const existing = await repo.findCompanyByNameCountry(canonical, countryCode);
-    if (existing) return { companyId: existing.id, resolution: "existing_name" };
-    // 3. Create a new global company row — evidenced by the award source.
-    const company = await repo.insertCompany({
-      canonicalName: canonical,
-      displayName: winnerNameRaw.trim(),
-      normalizedDomain: domainMatch ? domainMatch[0].toLowerCase() : null,
-      website: null, countryCode, industry: null, description: null,
-      buyerType: null, buyingSignal: null,
-    });
-    // The winning role is a fact from the award notice — record with evidence.
-    await repo.upsertCompanyRole({ companyId: company.id, role: "tender_winner", sourceId });
-    return { companyId: company.id, resolution: "created_company" };
+  // Unresolvable name (empty or no alphanumeric content, e.g. "!!!") —
+  // legitimate unresolved, not an error; never create a junk company row.
+  if (!canonical || !/[a-z0-9]/.test(canonical)) return null;
+  const existing = await repo.findCompanyByNameCountry(canonical, countryCode);
+  if (existing) {
+    await repo.upsertCompanyRole({ companyId: existing.id, role: "tender_winner", sourceId });
+    return { companyId: existing.id, resolution: "existing_name" };
   }
-  throw new Error(`Cannot resolve winner: empty normalized name for "${winnerNameRaw}"`);
+  // 3. Create a new global company row — evidenced by the award source.
+  const company = await repo.insertCompany({
+    canonicalName: canonical,
+    displayName: winnerNameRaw.trim(),
+    normalizedDomain: domainMatch ? domainMatch[0].toLowerCase() : null,
+    website: null, countryCode, industry: null, description: null,
+    buyerType: null, buyingSignal: null,
+  });
+  // The winning role is a fact from the award notice — record with evidence.
+  await repo.upsertCompanyRole({ companyId: company.id, role: "tender_winner", sourceId });
+  return { companyId: company.id, resolution: "created_company" };
 }
 
 /** Ingest one award notice with its lots. Idempotent on reruns. */
@@ -128,14 +145,16 @@ export async function ingestAwardNotice(repo: Repository, input: AwardNoticeInpu
     let resolution: IngestedLot["resolution"] = "not_attempted";
 
     if (lotInput.winnerNameRaw?.trim()) {
-      try {
-        const resolved = await resolveWinnerCompany(
-          repo, lotInput.winnerNameRaw, input.countryCode ?? null, input.sourceId,
-        );
+      // No broad catch: a name that cannot be normalized returns null
+      // (legitimate unresolved); database / infrastructure failures throw
+      // and abort the run so they are visible and actionable.
+      const resolved = await resolveWinnerCompany(
+        repo, lotInput.winnerNameRaw, input.countryCode ?? null, input.sourceId,
+      );
+      if (resolved) {
         winnerCompanyId = resolved.companyId;
         resolution = resolved.resolution;
-      } catch {
-        winnerCompanyId = null;
+      } else {
         resolution = "unresolved";
       }
     } else {

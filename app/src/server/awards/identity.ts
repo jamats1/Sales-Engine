@@ -10,8 +10,10 @@
  *
  * The same notice re-ingested (even from a NEW source row) produces the same
  * key; distinct notices produce distinct keys. Lot keys combine lot number
- * with the normalized winner name so distinct lots never collapse while
- * identical re-ingestion dedupes.
+ * with the normalized winner name; when the portal publishes NO lot number,
+ * a hash of the lot's title + scope keeps distinct lots (e.g. the same
+ * winner awarded several unnumbered lots) from collapsing into one row,
+ * while identical re-ingestion still dedupes.
  */
 
 import { createHash } from "node:crypto";
@@ -35,8 +37,15 @@ export function awardIdentityKey(input: {
 export function awardLotKey(input: {
   lotNumber?: string | null;
   winnerNameRaw?: string | null;
+  title?: string | null;
+  scope?: string | null;
 }): string {
-  return `${norm(input.lotNumber ?? "")}|${norm(input.winnerNameRaw ?? "")}`;
+  const lotNumber = norm(input.lotNumber ?? "");
+  const winner = norm(input.winnerNameRaw ?? "");
+  if (lotNumber) return `${lotNumber}|${winner}`;
+  // No published lot number: the same winner can be awarded several distinct
+  // unnumbered lots — distinguish them by title/scope so they never collapse.
+  return `|${winner}|${md5(`${norm(input.title ?? "")}|${norm(input.scope ?? "")}`)}`;
 }
 
 export function requirementIdentityKey(input: {
