@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { SQLITE_SCHEMA } from "./schema-sqlite";
 import { applySqliteMigrations } from "./migrations-sqlite";
 import { normalizePersonName } from "@/server/normalize/name";
+import type { BusinessProfile } from "@/server/business-profile";
 import type {
   AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, Company,
   CompanyDetail, CompanyListItem, CompanyListQuery, CompanyStatus, Contact, ContactListItem,
@@ -56,6 +57,7 @@ function brandFromRow(r: any): Brand {
     active: !!r.active,
     targetConfig: parseJson<TargetConfig>(r.target_config, {} as TargetConfig),
     scoringConfig: parseJson<ScoringConfig>(r.scoring_config, { weights: { industry: 30, buyerRole: 25, sourcing: 20, signal: 15, geography: 10 } }),
+    businessProfile: parseJson<BusinessProfile | undefined>(r.business_profile, undefined),
     createdAt: r.created_at,
   };
 }
@@ -160,11 +162,12 @@ export class SqliteRepository implements Repository {
   async upsertBrand(b: Omit<Brand, "id" | "createdAt"> & { id?: string }): Promise<string> {
     const id = b.id ?? uuid();
     this.q(
-      `INSERT INTO brands (id, slug, name, domain, active, target_config, scoring_config)
-       VALUES (?, ?, ?, ?, ?, ?, ?)
+      `INSERT INTO brands (id, slug, name, domain, active, target_config, scoring_config, business_profile)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(slug) DO UPDATE SET name=excluded.name, domain=excluded.domain,
-         active=excluded.active, target_config=excluded.target_config, scoring_config=excluded.scoring_config`,
-    ).run(id, b.slug, b.name, b.domain, b.active ? 1 : 0, JSON.stringify(b.targetConfig), JSON.stringify(b.scoringConfig));
+         active=excluded.active, target_config=excluded.target_config, scoring_config=excluded.scoring_config,
+         business_profile=excluded.business_profile`,
+    ).run(id, b.slug, b.name, b.domain, b.active ? 1 : 0, JSON.stringify(b.targetConfig), JSON.stringify(b.scoringConfig), JSON.stringify(b.businessProfile ?? null));
     const r = this.q("SELECT id FROM brands WHERE slug = ?").get(b.slug) as any;
     return r.id as string;
   }
@@ -173,6 +176,10 @@ export class SqliteRepository implements Repository {
     this.q("UPDATE brands SET target_config = ?, scoring_config = ? WHERE id = ?").run(
       JSON.stringify(targetConfig), JSON.stringify(scoringConfig), id,
     );
+  }
+
+  async updateBusinessProfile(id: string, profile: BusinessProfile) {
+    this.q("UPDATE brands SET business_profile = ? WHERE id = ?").run(JSON.stringify(profile), id);
   }
 
   // ── companies ──────────────────────────────────────────────

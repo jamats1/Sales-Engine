@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import { normalizePersonName } from "@/server/normalize/name";
+import type { BusinessProfile } from "@/server/business-profile";
 import type {
   AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, Company,
   CompanyDetail, CompanyListItem, CompanyListQuery, CompanyStatus, Contact, ContactListItem,
@@ -41,7 +42,9 @@ function brandFromRow(r: any): Brand {
   return {
     id: r.id, slug: r.slug, name: r.name, domain: r.domain ?? null, active: !!r.active,
     targetConfig: r.target_config as TargetConfig,
-    scoringConfig: r.scoring_config as ScoringConfig, createdAt: r.created_at,
+    scoringConfig: r.scoring_config as ScoringConfig,
+    businessProfile: (r.business_profile ?? undefined) as BusinessProfile | undefined,
+    createdAt: r.created_at,
   };
 }
 function companyFromRow(r: any): Company {
@@ -231,6 +234,7 @@ export class SupabaseRepository implements Repository {
       await this.sb.from("brands").upsert({
         slug: b.slug, name: b.name, domain: b.domain, active: b.active,
         target_config: b.targetConfig, scoring_config: b.scoringConfig,
+        business_profile: b.businessProfile ?? null,
       }, { onConflict: "slug" }).select("id").single(),
     );
     return (r as any).id as string;
@@ -238,6 +242,10 @@ export class SupabaseRepository implements Repository {
 
   async updateBrandConfigs(id: string, targetConfig: TargetConfig, scoringConfig: ScoringConfig) {
     this.must(await this.sb.from("brands").update({ target_config: targetConfig, scoring_config: scoringConfig }).eq("id", id));
+  }
+
+  async updateBusinessProfile(id: string, profile: BusinessProfile) {
+    this.must(await this.sb.from("brands").update({ business_profile: profile }).eq("id", id));
   }
 
   // ── companies ──────────────────────────────────────────────

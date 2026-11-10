@@ -3,6 +3,7 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { getEnv } from "@/env";
 import { getRepository } from "@/server/db";
+import { isAuthorizedEmail } from "@/server/auth/allowlist";
 import type { SessionUser } from "@/server/db/types";
 
 /**
@@ -52,19 +53,27 @@ export async function getSessionUser(): Promise<SessionUser | null> {
   const env = getEnv();
   if (env.driver === "supabase") {
     const { getSupabaseSessionUser } = await import("./supabase-auth");
-    return getSupabaseSessionUser();
+    const user = await getSupabaseSessionUser();
+    // Re-checked on every request: sessions of emails that leave the
+    // allowlist stop working immediately (both auth drivers).
+    if (user && !isAuthorizedEmail(user.email)) return null;
+    return user;
   }
   const store = await cookies();
   const raw = store.get(SESSION_COOKIE)?.value;
   if (!raw) return null;
   const t = decodeToken(raw);
   if (!t) return null;
+  if (!isAuthorizedEmail(t.email)) return null;
   return { id: t.uid, email: t.email, name: t.name };
 }
 
 export type SignInResult = { ok: true } | { ok: false; error: string };
 
 export async function signIn(email: string, password: string): Promise<SignInResult> {
+  // Private-access gate: runs before any credential check or session mint.
+  // Generic message on purpose — no account enumeration.
+  if (!isAuthorizedEmail(email)) return { ok: false, error: "Invalid email or password." };
   const env = getEnv();
   if (env.driver === "supabase") {
     const { supabaseSignIn } = await import("./supabase-auth");

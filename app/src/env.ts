@@ -8,6 +8,10 @@ const envSchema = z.object({
   DATABASE_DRIVER: z.enum(["sqlite", "supabase"]).optional(),
   SQLITE_PATH: z.string().default(".data/sales-engine.db"),
 
+  // Private access allowlist (server-only). Comma/space separated emails.
+  // Unset/empty = open mode (local dev). See src/server/auth/allowlist.ts.
+  AUTHORIZED_EMAILS: z.string().optional(),
+
   NEXT_PUBLIC_SUPABASE_URL: z.string().url().optional().or(z.literal("")),
   NEXT_PUBLIC_SUPABASE_ANON_KEY: z.string().optional(),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional(),
@@ -39,7 +43,7 @@ const envSchema = z.object({
   JOB_MAX_ATTEMPTS: z.coerce.number().int().positive().default(3),
   DISCOVERY_USER_AGENT: z
     .string()
-    .default("SoleyHuandaSalesEngine/0.1 (+research bot; respects robots.txt)"),
+    .default("AISalesEngine/1.0 (+research bot; respects robots.txt)"),
 });
 
 export type Env = z.infer<typeof envSchema> & { driver: "sqlite" | "supabase" };

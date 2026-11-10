@@ -4,7 +4,7 @@ import { logoutAction, switchBrandAction } from "@/server/actions";
 import { Button } from "@/components/ui/button";
 import {
   LayoutDashboard, Building2, Radar, Globe2, ClipboardCheck, Settings, LogOut,
-  Target, Activity, Users, Plug, Gavel, Briefcase, Trophy, Factory,
+  Target, Activity, Users, Plug, Gavel, Briefcase, Trophy, Factory, Store,
 } from "lucide-react";
 
 const NAV = [
@@ -30,12 +30,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     <div className="flex min-h-screen">
       <aside className="flex w-60 flex-col border-r bg-card">
         <div className="border-b p-4">
-          <div className="text-sm font-semibold">Sales Engine</div>
-          <div className="text-xs text-muted-foreground">Soley + Huanda</div>
+          <div className="text-sm font-semibold">AI SALES</div>
+          <div className="text-xs text-muted-foreground">Global Commercial Intelligence</div>
         </div>
         <div className="border-b p-3">
           <form action={switchBrandAction}>
-            <label className="mb-1 block text-xs font-medium text-muted-foreground">Brand workspace</label>
+            <label className="mb-1 block text-xs font-medium text-muted-foreground">Business workspace</label>
             <div className="flex gap-2">
               <select
                 name="brandId"
@@ -66,6 +66,15 @@ export default async function AppLayout({ children }: { children: React.ReactNod
               {label}
             </Link>
           ))}
+          {ctx.brand.role === "admin" && (
+            <Link
+              href="/settings/businesses"
+              className="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-foreground/80 hover:bg-accent hover:text-foreground"
+            >
+              <Store className="h-4 w-4" />
+              Businesses
+            </Link>
+          )}
         </nav>
         <div className="border-t p-3">
           <div className="mb-2 truncate text-xs text-muted-foreground">{ctx.user.email}</div>

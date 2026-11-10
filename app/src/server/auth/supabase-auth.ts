@@ -25,6 +25,9 @@ export async function getSupabaseSessionUser(): Promise<SessionUser | null> {
   const sb = await makeClient();
   const { data, error } = await sb.auth.getUser();
   if (error || !data.user) return null;
+  // Verified-email requirement: unverified accounts never get a session,
+  // regardless of allowlist membership (checked one level up in session.ts).
+  if (!data.user.email_confirmed_at) return null;
   return {
     id: data.user.id,
     email: data.user.email ?? "",

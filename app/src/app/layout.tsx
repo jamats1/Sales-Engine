@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Soley + Huanda Sales Engine",
-  description: "Multi-brand B2B prospect research platform",
+  title: "AI Sales — Global Commercial Intelligence",
+  description:
+    "Discover buyers. Identify opportunities. Find suppliers. Close deals.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

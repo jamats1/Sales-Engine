@@ -11,13 +11,15 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
     <main className="flex min-h-screen items-center justify-center bg-muted/40 p-6">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle className="text-lg">Soley + Huanda Sales Engine</CardTitle>
-          <CardDescription>Sign in to your brand workspace</CardDescription>
+          <CardTitle className="text-lg">AI SALES</CardTitle>
+          <CardDescription>
+            Global Commercial Intelligence — Discover buyers. Identify opportunities. Find suppliers. Close deals.
+          </CardDescription>
         </CardHeader>
         <CardContent>
           {sp.error === "no_brand_access" && (
             <p className="mb-3 rounded-md bg-amber-50 p-2 text-sm text-amber-800">
-              Your account has no brand membership. Ask an admin to grant access.
+              Your account has no business workspace. Ask an administrator to grant access.
             </p>
           )}
           <LoginForm />

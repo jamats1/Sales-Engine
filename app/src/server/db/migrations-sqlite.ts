@@ -908,6 +908,12 @@ CREATE INDEX IF NOT EXISTS idx_sm_brand ON supplier_matches (brand_id, status);
 CREATE INDEX IF NOT EXISTS idx_sm_requirement ON supplier_matches (requirement_id);
 `,
   },
+  {
+    version: "0012_business_profile",
+    sql: `
+ALTER TABLE brands ADD COLUMN business_profile TEXT;
+`,
+  },
 ];
 
 /**

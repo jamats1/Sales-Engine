@@ -48,7 +48,7 @@ export async function robotsAllow(url: string): Promise<boolean> {
         const nl = g.indexOf("\n");
         const ua = nl === -1 ? g : g.slice(0, nl);
         const rest = nl === -1 ? "" : g.slice(nl);
-        if ((ua.trim() === "*" || ua.includes("soleyhuandasalesengine")) && /disallow:\s*\/\s*(\r?$|\n)/m.test(rest)) {
+        if ((ua.trim() === "*" || ua.includes("aisalesengine")) && /disallow:\s*\/\s*(\r?$|\n)/m.test(rest)) {
           allows = false;
           break;
         }

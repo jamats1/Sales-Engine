@@ -19,6 +19,8 @@ export interface Brand {
   active: boolean;
   targetConfig: TargetConfig;
   scoringConfig: ScoringConfig;
+  /** Extended business identity (migration 0012). Optional; see business-profile.ts. */
+  businessProfile?: import("@/server/business-profile").BusinessProfile;
   createdAt: string;
 }
 
@@ -520,6 +522,7 @@ export interface Repository {
   getBrand(idOrSlug: string): Promise<Brand | null>;
   upsertBrand(brand: Omit<Brand, "id" | "createdAt"> & { id?: string }): Promise<string>;
   updateBrandConfigs(id: string, targetConfig: TargetConfig, scoringConfig: ScoringConfig): Promise<void>;
+  updateBusinessProfile(brandId: string, profile: import("@/server/business-profile").BusinessProfile): Promise<void>;
 
   // ── companies ──────────────────────────────────────────────
   findCompanyByDomain(domain: string): Promise<Company | null>;
