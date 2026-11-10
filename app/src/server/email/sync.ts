@@ -101,7 +101,7 @@ export async function ingestInbound(
     classifiedAt: new Date().toISOString(),
   });
 
-  const attention = ["positive_interest", "rfq", "meeting_request", "needs_review"].includes(ai.classification);
+  const attention = ["positive_interest", "rfq", "meeting_request", "negotiation", "catalogue_request", "needs_review"].includes(ai.classification);
   await repo.updateThread(target.threadId, {
     lastMessageAt: msg.date, needsAttention: attention,
     ...(target.contactId ? { contactId: target.contactId } : {}),

@@ -23,7 +23,9 @@ export function InboxFilter({ current }: { current: string }) {
 const AI_LABEL: Record<string, string> = {
   positive_interest: "Positive interest", rfq: "Request for quotation", more_info: "Wants more info",
   meeting_request: "Meeting request", pricing_objection: "Pricing objection", not_interested: "Not interested",
-  wrong_contact: "Wrong contact", out_of_office: "Out of office", referral: "Referral", needs_review: "Needs review",
+  wrong_contact: "Wrong contact", out_of_office: "Out of office", referral: "Referral",
+  catalogue_request: "Catalogue request", negotiation: "Negotiation", follow_up_later: "Follow up later",
+  automated_response: "Automated response", needs_review: "Needs review",
 };
 
 export function ThreadActions({ threadId, status, starred }: { threadId: string; status: string; starred: boolean }) {

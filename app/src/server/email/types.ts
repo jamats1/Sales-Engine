@@ -192,11 +192,13 @@ export interface EmailSuppression {
 export type AiClassification =
   | "positive_interest" | "rfq" | "more_info" | "meeting_request"
   | "pricing_objection" | "not_interested" | "wrong_contact" | "out_of_office"
-  | "referral" | "needs_review";
+  | "referral" | "catalogue_request" | "negotiation" | "follow_up_later"
+  | "automated_response" | "needs_review";
 
 export const AI_CLASSIFICATIONS: AiClassification[] = [
   "positive_interest", "rfq", "more_info", "meeting_request", "pricing_objection",
-  "not_interested", "wrong_contact", "out_of_office", "referral", "needs_review",
+  "not_interested", "wrong_contact", "out_of_office", "referral",
+  "catalogue_request", "negotiation", "follow_up_later", "automated_response", "needs_review",
 ];
 
 /** What an adapter can do — declared per provider, never assumed. */
