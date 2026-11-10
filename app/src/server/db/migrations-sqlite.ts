@@ -335,6 +335,579 @@ INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabl
   ('gdelt',       'GDELT 2.0 news events',                     'discovery', 'free', 1, 0, 60, 'Free DOC API, no key; max 1 request per 5s per terms.');
 `,
   },
+  {
+    // Mirrors supabase/migrations/0006_supplier_registration.sql (Phase F Block 1).
+    version: "0006_supplier_registration",
+    sql: `
+CREATE TABLE IF NOT EXISTS supplier_registration_opportunities (
+  id TEXT PRIMARY KEY,
+  country_code TEXT NOT NULL
+    CHECK (length(country_code) = 2 AND country_code = upper(country_code)),
+  region TEXT CHECK (region IN ('africa','asia','europe','north_america','south_america','middle_east','oceania','multilateral')),
+  jurisdiction TEXT CHECK (jurisdiction IN ('national','state_province','municipal','soe','institutional','multilateral')),
+  institution TEXT NOT NULL,
+  portal_name TEXT,
+  registration_url TEXT,
+  instructions_url TEXT,
+  supplier_category TEXT NOT NULL DEFAULT '',
+  commodity_codes TEXT NOT NULL DEFAULT '[]',
+  eligibility_class TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (eligibility_class IN ('international_accepted','international_conditional',
+      'local_incorporation_mandatory','local_representative_mandatory','unknown')),
+  accepted_supplier_countries TEXT,
+  local_incorporation_required INTEGER,
+  local_representative_required INTEGER,
+  local_tax_registration_required INTEGER,
+  international_bank_accepted INTEGER,
+  local_language_required INTEGER,
+  required_certifications TEXT NOT NULL DEFAULT '[]',
+  registration_fee_amount REAL,
+  registration_fee_currency TEXT,
+  registration_duration TEXT,
+  renewal_notes TEXT,
+  registration_model TEXT NOT NULL DEFAULT 'unavailable'
+    CHECK (registration_model IN ('open','periodic','tender_specific','invitation_only','closed','unavailable')),
+  opens_at TEXT,
+  closes_at TEXT,
+  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  verification_status TEXT NOT NULL DEFAULT 'needs_verification'
+    CHECK (verification_status IN ('verified','needs_verification','unverifiable')),
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (country_code, institution, supplier_category),
+  CHECK (verification_status <> 'verified' OR (source_id IS NOT NULL AND last_checked_at IS NOT NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_sro_country ON supplier_registration_opportunities (country_code, region);
+CREATE INDEX IF NOT EXISTS idx_sro_model ON supplier_registration_opportunities (registration_model, closes_at);
+CREATE INDEX IF NOT EXISTS idx_sro_eligibility ON supplier_registration_opportunities (eligibility_class);
+
+CREATE TABLE IF NOT EXISTS supplier_registration_requirements (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT NOT NULL REFERENCES supplier_registration_opportunities(id) ON DELETE CASCADE,
+  requirement_type TEXT NOT NULL
+    CHECK (requirement_type IN ('document','eligibility','certification','financial','legal')),
+  name TEXT NOT NULL,
+  mandatory INTEGER NOT NULL DEFAULT 1,
+  applies_to TEXT NOT NULL DEFAULT '[]',
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (opportunity_id, name)
+);
+
+CREATE TABLE IF NOT EXISTS supplier_registration_brand_relevance (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT NOT NULL REFERENCES supplier_registration_opportunities(id) ON DELETE CASCADE,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  matched_categories TEXT NOT NULL DEFAULT '[]',
+  relevance TEXT CHECK (relevance IN ('low','medium','high')),
+  explanation TEXT,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','reviewed','dismissed','accepted')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (opportunity_id, brand_id)
+);
+CREATE INDEX IF NOT EXISTS idx_srbr_brand ON supplier_registration_brand_relevance (brand_id, status);
+
+CREATE TABLE IF NOT EXISTS supplier_document_library (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  category TEXT NOT NULL,
+  name TEXT NOT NULL,
+  storage_path TEXT NOT NULL,
+  issued_at TEXT,
+  expires_at TEXT,
+  verification_status TEXT NOT NULL DEFAULT 'uploaded'
+    CHECK (verification_status IN ('uploaded','verified','expired','rejected')),
+  uploaded_by TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, category, name),
+  UNIQUE (id, brand_id),
+  CHECK (storage_path LIKE brand_id || '/%')
+);
+CREATE INDEX IF NOT EXISTS idx_sdl_brand_expiry ON supplier_document_library (brand_id, expires_at);
+
+CREATE TABLE IF NOT EXISTS supplier_registration_applications (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  opportunity_id TEXT NOT NULL REFERENCES supplier_registration_opportunities(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'researching'
+    CHECK (status IN ('researching','preparing','ready','submitted_manually','approved','rejected','expired')),
+  eligibility_status TEXT
+    CHECK (eligibility_status IN ('eligible','potentially_eligible','ineligible','unknown')),
+  missing_requirements TEXT NOT NULL DEFAULT '[]',
+  blocking_requirements TEXT NOT NULL DEFAULT '[]',
+  next_action TEXT,
+  human_decision_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, opportunity_id),
+  UNIQUE (id, brand_id)
+);
+
+CREATE TABLE IF NOT EXISTS application_document_coverage (
+  application_id TEXT NOT NULL,
+  requirement_id TEXT NOT NULL REFERENCES supplier_registration_requirements(id) ON DELETE CASCADE,
+  document_id TEXT,
+  brand_id TEXT NOT NULL,
+  coverage TEXT NOT NULL DEFAULT 'missing'
+    CHECK (coverage IN ('missing','covered','expired','needs_renewal')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  PRIMARY KEY (application_id, requirement_id),
+  FOREIGN KEY (application_id, brand_id)
+    REFERENCES supplier_registration_applications (id, brand_id) ON DELETE CASCADE,
+  FOREIGN KEY (document_id, brand_id)
+    REFERENCES supplier_document_library (id, brand_id) ON DELETE SET NULL
+);
+
+CREATE TABLE IF NOT EXISTS supplier_registration_events (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT REFERENCES supplier_registration_opportunities(id) ON DELETE CASCADE,
+  application_id TEXT REFERENCES supplier_registration_applications(id) ON DELETE CASCADE,
+  brand_id TEXT REFERENCES brands(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  CHECK (opportunity_id IS NOT NULL OR application_id IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_sre_opportunity ON supplier_registration_events (opportunity_id);
+CREATE INDEX IF NOT EXISTS idx_sre_application ON supplier_registration_events (application_id);
+
+INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabled, cost_per_call_cents, priority, notes) VALUES
+  ('ungm',          'UN Global Marketplace',              'discovery', 'free', 1, 0, 20, 'Free supplier registration, international by design.'),
+  ('ted_eu',        'EU Tenders Electronic Daily',        'discovery', 'free', 1, 0, 21, 'Public TED search; eSender profiles.'),
+  ('sam_gov',       'SAM.gov (US federal)',               'discovery', 'free', 1, 0, 22, 'Entity registration; foreign entities need NCAGE + UEI.'),
+  ('supplier_portal_check', 'Portal availability checks', 'discovery', 'free', 1, 0, 23, 'Lightweight HTTP checks of official registration pages; failures recorded, never gap-filled.');
+`,
+  },
+  {
+    // Mirrors supabase/migrations/0007_coverage_document_delete_fix.sql.
+    // 0006 defined the composite document FK as ON DELETE SET NULL, which would
+    // attempt to null brand_id (NOT NULL) along with document_id on document
+    // delete. SQLite cannot alter constraints and does not support the
+    // column-list SET NULL form, so rebuild the table with ON DELETE RESTRICT:
+    // a document linked to coverage cannot be deleted until coverage rows are
+    // removed/relinked; unlinked documents delete normally; brand_id untouched.
+    version: "0007_coverage_document_delete_fix",
+    sql: `
+CREATE TABLE application_document_coverage_v7 (
+  application_id TEXT NOT NULL,
+  requirement_id TEXT NOT NULL REFERENCES supplier_registration_requirements(id) ON DELETE CASCADE,
+  document_id TEXT,
+  brand_id TEXT NOT NULL,
+  coverage TEXT NOT NULL DEFAULT 'missing'
+    CHECK (coverage IN ('missing','covered','expired','needs_renewal')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  PRIMARY KEY (application_id, requirement_id),
+  FOREIGN KEY (application_id, brand_id)
+    REFERENCES supplier_registration_applications (id, brand_id) ON DELETE CASCADE,
+  FOREIGN KEY (document_id, brand_id)
+    REFERENCES supplier_document_library (id, brand_id) ON DELETE RESTRICT
+);
+INSERT INTO application_document_coverage_v7 SELECT * FROM application_document_coverage;
+DROP TABLE application_document_coverage;
+ALTER TABLE application_document_coverage_v7 RENAME TO application_document_coverage;
+`,
+  },
+  {
+    // Mirrors supabase/migrations/0008_award_intelligence.sql (Stage 3a).
+    // Contacts cannot gain CHECK constraints via ALTER in SQLite, so it is
+    // rebuilt (0003 precedent) with the buyer-authority columns and the
+    // evidence CHECKs. All other tables are new.
+    version: "0008_award_intelligence",
+    sql: `
+CREATE TABLE IF NOT EXISTS contract_awards (
+  id TEXT PRIMARY KEY,
+  portal TEXT NOT NULL,
+  identity_key TEXT NOT NULL,
+  portal_award_id TEXT,
+  notice_ref TEXT,
+  tender_id TEXT REFERENCES tenders(id) ON DELETE SET NULL,
+  title TEXT NOT NULL,
+  institution TEXT NOT NULL,
+  country_code TEXT,
+  total_value REAL,
+  currency TEXT,
+  published_at TEXT,
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  raw TEXT NOT NULL DEFAULT '{}',
+  first_seen_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  last_seen_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (portal, identity_key)
+);
+CREATE INDEX IF NOT EXISTS idx_contract_awards_tender ON contract_awards (tender_id);
+CREATE INDEX IF NOT EXISTS idx_contract_awards_country ON contract_awards (country_code, published_at);
+
+CREATE TABLE IF NOT EXISTS award_lots (
+  id TEXT PRIMARY KEY,
+  award_id TEXT NOT NULL REFERENCES contract_awards(id) ON DELETE CASCADE,
+  lot_key TEXT NOT NULL,
+  lot_number TEXT,
+  title TEXT,
+  scope TEXT,
+  winner_company_id TEXT REFERENCES companies(id) ON DELETE SET NULL,
+  winner_name_raw TEXT,
+  winner_resolved_at TEXT,
+  lot_value REAL,
+  currency TEXT,
+  contract_duration TEXT,
+  awarded_at TEXT,
+  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (award_id, lot_key)
+);
+CREATE INDEX IF NOT EXISTS idx_award_lots_winner ON award_lots (winner_company_id);
+CREATE INDEX IF NOT EXISTS idx_award_lots_unresolved ON award_lots (award_id) WHERE winner_company_id IS NULL;
+
+CREATE TABLE IF NOT EXISTS company_roles (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN (
+    'prime_contractor','tender_winner','project_developer','distributor',
+    'importer','wholesaler','corporate_procurement','institutional_purchasing',
+    'manufacturer')),
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (company_id, role, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_company_roles_role ON company_roles (role, company_id);
+
+CREATE TABLE IF NOT EXISTS product_categories (
+  slug TEXT PRIMARY KEY,
+  label TEXT NOT NULL,
+  brand_relevance TEXT NOT NULL DEFAULT '{}',
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+
+CREATE TABLE IF NOT EXISTS product_requirements (
+  id TEXT PRIMARY KEY,
+  identity_key TEXT NOT NULL UNIQUE,
+  buyer_company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  award_lot_id TEXT REFERENCES award_lots(id) ON DELETE SET NULL,
+  category_slug TEXT NOT NULL REFERENCES product_categories(slug),
+  description TEXT NOT NULL,
+  specifications TEXT NOT NULL DEFAULT '{}',
+  quantity REAL,
+  unit TEXT,
+  target_price REAL,
+  currency TEXT,
+  target_delivery_date TEXT,
+  demand_class TEXT NOT NULL CHECK (demand_class IN
+    ('confirmed','publicly_announced','inferred','potential')),
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_product_requirements_buyer ON product_requirements (buyer_company_id, demand_class);
+CREATE INDEX IF NOT EXISTS idx_product_requirements_lot ON product_requirements (award_lot_id);
+
+CREATE TABLE IF NOT EXISTS research_tasks (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('award_buyer_research')),
+  company_id TEXT REFERENCES companies(id) ON DELETE CASCADE,
+  award_lot_id TEXT REFERENCES award_lots(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','running','done','failed')),
+  payload TEXT NOT NULL DEFAULT '{}',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (kind, award_lot_id)
+);
+
+-- Rebuild contacts with buyer-authority columns + evidence CHECKs.
+CREATE TABLE contacts_v8 (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL,
+  company_id TEXT NOT NULL,
+  full_name TEXT NOT NULL,
+  role TEXT,
+  department TEXT,
+  profile_url TEXT,
+  email TEXT,
+  email_status TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (email_status IN ('unknown','found','generated','verified','accept_all','invalid')),
+  email_source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  verification_provider TEXT,
+  verified_at TEXT,
+  influence TEXT,
+  confidence TEXT CHECK (confidence IN ('low','medium','high')),
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending','approved','rejected')),
+  phone TEXT,
+  discovered_by TEXT,
+  flags TEXT NOT NULL DEFAULT '[]',
+  published_title TEXT,
+  authority_class TEXT CHECK (authority_class IS NULL OR authority_class IN
+    ('decision_maker','influencer','gatekeeper','generic')),
+  authority_confidence TEXT CHECK (authority_confidence IS NULL OR authority_confidence IN
+    ('low','medium','high')),
+  authority_source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  authority_classified_at TEXT,
+  authority_verified_at TEXT,
+  normalized_name TEXT GENERATED ALWAYS AS (lower(trim(full_name))) STORED,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  FOREIGN KEY (brand_id, company_id)
+    REFERENCES brand_companies(brand_id, company_id) ON DELETE CASCADE,
+  UNIQUE (brand_id, company_id, normalized_name),
+  UNIQUE (id, brand_id),
+  CHECK (authority_class IS NULL OR
+    (authority_source_id IS NOT NULL AND authority_classified_at IS NOT NULL)),
+  CHECK (authority_class IS NOT 'decision_maker' OR published_title IS NOT NULL)
+);
+INSERT INTO contacts_v8 (id, brand_id, company_id, full_name, role, department,
+  profile_url, email, email_status, email_source_id, verification_provider,
+  verified_at, influence, confidence, source_id, review_status, phone,
+  discovered_by, flags, created_at, updated_at)
+SELECT id, brand_id, company_id, full_name, role, department,
+  profile_url, email, email_status, email_source_id, verification_provider,
+  verified_at, influence, confidence, source_id, review_status, phone,
+  discovered_by, flags, created_at, updated_at
+FROM contacts;
+DROP TABLE contacts;
+ALTER TABLE contacts_v8 RENAME TO contacts;
+CREATE INDEX IF NOT EXISTS idx_contacts_brand_review ON contacts(brand_id, review_status);
+CREATE INDEX IF NOT EXISTS idx_contacts_company ON contacts(brand_id, company_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_contacts_brand_email
+  ON contacts(brand_id, lower(email)) WHERE email IS NOT NULL;
+
+INSERT OR IGNORE INTO product_categories (slug, label, brand_relevance) VALUES
+  ('industrial-machinery',        'Industrial machinery',                 '{"soley-b2b": ["machinery","machine tools","pumps","valves","compressors","generators","conveyors"]}'),
+  ('construction-materials',      'Construction materials',               '{"soley-b2b": ["cement","concrete","bricks","steel","roofing","pipes","aggregates"]}'),
+  ('agricultural-inputs',         'Agricultural machinery and inputs',    '{"soley-b2b": ["tractors","harvesters","irrigation","fertilizer","seeds","greenhouse"]}'),
+  ('solar-electrical',            'Solar and electrical equipment',       '{"soley-b2b": ["solar","pv panels","inverters","batteries","transformers","cabling"]}'),
+  ('automotive-parts-tyres',      'Automotive parts and tyres',           '{"soley-b2b": ["auto parts","spare parts","tyres","brakes","filters","batteries"]}'),
+  ('pharmaceuticals-healthcare',  'Pharmaceuticals and healthcare products','{"soley-b2b": ["pharmaceuticals","medication","vaccines","healthcare products"]}'),
+  ('medical-consumables',         'Medical consumables',                  '{"soley-b2b": ["syringes","gloves","bandages","diagnostics","laboratory consumables"]}'),
+  ('furniture-homeware',          'Furniture and homeware',               '{"huanda-shop": ["furniture","chairs","tables","homeware","bedding","kitchenware","storage"]}'),
+  ('electronics',                 'Electronics',                          '{"soley-b2b": ["electronics","electrical devices"]}'),
+  ('office-equipment',            'Office equipment',                     '{"huanda-shop": ["office furniture","desks","office chairs","filing","workstations"]}'),
+  ('hospitality-supplies',        'Hospitality supplies',                 '{"huanda-shop": ["hotel supplies","catering equipment","hospitality","guest house"]}'),
+  ('general-wholesale',           'General wholesale commodities',        '{"soley-b2b": ["industrial supplies","consumables","tools","ppe"],"huanda-shop": ["household products","cleaning materials","toiletries"]}');
+`,
+  },
+  {
+    version: "0009_commercial_pipeline",
+    sql: `
+CREATE TABLE IF NOT EXISTS commercial_opportunities (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  buyer_company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  requirement_id TEXT REFERENCES product_requirements(id) ON DELETE SET NULL,
+  award_lot_id TEXT REFERENCES award_lots(id) ON DELETE SET NULL,
+  registration_opportunity_id TEXT REFERENCES supplier_registration_opportunities(id) ON DELETE SET NULL,
+  primary_contact_id TEXT,
+  origin TEXT NOT NULL CHECK (origin IN
+    ('contract_driven','independent_demand','vendor_registration','manual')),
+  stage TEXT NOT NULL DEFAULT 'discovered' CHECK (stage IN
+    ('discovered','researching','qualified','contact_identified','contact_approved',
+     'outreach_ready','rfq_received','sourcing','supplier_matched',
+     'quotation_submitted','negotiation','purchase_order','won','lost')),
+  demand_class TEXT NOT NULL DEFAULT 'potential' CHECK (demand_class IN
+    ('confirmed','publicly_announced','inferred','potential')),
+  estimated_value REAL,
+  currency TEXT,
+  value_basis TEXT CHECK (value_basis IN
+    ('rfq','quotation','published_price','manual_estimate')),
+  estimated_quantity REAL,
+  target_delivery_date TEXT,
+  commercial_fit REAL,
+  confidence REAL,
+  score_explanation TEXT NOT NULL DEFAULT '{}',
+  next_action TEXT,
+  owner_user_id TEXT,  -- no profiles table in SQLite (local dev store)
+  human_decision_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, requirement_id),
+  UNIQUE (id, brand_id),
+  CONSTRAINT co_primary_contact_same_brand
+    FOREIGN KEY (primary_contact_id, brand_id)
+    REFERENCES contacts (id, brand_id) ON DELETE RESTRICT,
+  CONSTRAINT co_value_needs_basis
+    CHECK (estimated_value IS NULL OR value_basis IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS idx_co_brand_stage ON commercial_opportunities (brand_id, stage);
+CREATE INDEX IF NOT EXISTS idx_co_buyer ON commercial_opportunities (buyer_company_id);
+CREATE INDEX IF NOT EXISTS idx_co_award_lot ON commercial_opportunities (award_lot_id);
+
+CREATE TABLE IF NOT EXISTS opportunity_events (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT NOT NULL,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  field TEXT NOT NULL,
+  old_value TEXT,
+  new_value TEXT,
+  actor_id TEXT,       -- no profiles table in SQLite (local dev store)
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  CONSTRAINT oe_opportunity_same_brand
+    FOREIGN KEY (opportunity_id, brand_id)
+    REFERENCES commercial_opportunities (id, brand_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_oe_opportunity ON opportunity_events (opportunity_id, created_at);
+
+CREATE TABLE IF NOT EXISTS rfqs (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT NOT NULL,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  received_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  reference TEXT,
+  specifications TEXT NOT NULL DEFAULT '{}',
+  quantities TEXT NOT NULL DEFAULT '{}',
+  target_price REAL,
+  currency TEXT,
+  response_deadline TEXT,
+  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  status TEXT NOT NULL DEFAULT 'received' CHECK (status IN
+    ('received','in_preparation','responded','expired','withdrawn')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (id, brand_id),
+  CONSTRAINT rfq_opportunity_same_brand
+    FOREIGN KEY (opportunity_id, brand_id)
+    REFERENCES commercial_opportunities (id, brand_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_rfqs_opportunity ON rfqs (opportunity_id);
+
+CREATE TABLE IF NOT EXISTS quotations (
+  id TEXT PRIMARY KEY,
+  opportunity_id TEXT NOT NULL,
+  rfq_id TEXT,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  items TEXT NOT NULL DEFAULT '{}',
+  total_amount REAL,
+  currency TEXT,
+  status TEXT NOT NULL DEFAULT 'draft' CHECK (status IN
+    ('draft','submitted','under_negotiation','accepted','rejected','expired')),
+  submitted_at TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  CONSTRAINT q_opportunity_same_brand
+    FOREIGN KEY (opportunity_id, brand_id)
+    REFERENCES commercial_opportunities (id, brand_id) ON DELETE CASCADE,
+  CONSTRAINT q_rfq_same_brand
+    FOREIGN KEY (rfq_id, brand_id)
+    REFERENCES rfqs (id, brand_id) ON DELETE RESTRICT
+);
+CREATE INDEX IF NOT EXISTS idx_quotations_opportunity ON quotations (opportunity_id);
+`,
+  },
+  {
+    version: "0010_corporate_registration",
+    sql: `
+-- Stage 3c: extend jurisdiction with 'corporate' (table rebuild; runner
+-- disables FK enforcement around migrations so children are preserved).
+CREATE TABLE IF NOT EXISTS sro_v10 (
+  id TEXT PRIMARY KEY,
+  country_code TEXT NOT NULL
+    CHECK (length(country_code) = 2 AND country_code = upper(country_code)),
+  region TEXT CHECK (region IN ('africa','asia','europe','north_america','south_america','middle_east','oceania','multilateral')),
+  jurisdiction TEXT CHECK (jurisdiction IN ('national','state_province','municipal','soe','institutional','multilateral','corporate')),
+  institution TEXT NOT NULL,
+  portal_name TEXT,
+  registration_url TEXT,
+  instructions_url TEXT,
+  supplier_category TEXT NOT NULL DEFAULT '',
+  commodity_codes TEXT NOT NULL DEFAULT '[]',
+  eligibility_class TEXT NOT NULL DEFAULT 'unknown'
+    CHECK (eligibility_class IN ('international_accepted','international_conditional',
+      'local_incorporation_mandatory','local_representative_mandatory','unknown')),
+  accepted_supplier_countries TEXT,
+  local_incorporation_required INTEGER,
+  local_representative_required INTEGER,
+  local_tax_registration_required INTEGER,
+  international_bank_accepted INTEGER,
+  local_language_required INTEGER,
+  required_certifications TEXT NOT NULL DEFAULT '[]',
+  registration_fee_amount REAL,
+  registration_fee_currency TEXT,
+  registration_duration TEXT,
+  renewal_notes TEXT,
+  registration_model TEXT NOT NULL DEFAULT 'unavailable'
+    CHECK (registration_model IN ('open','periodic','tender_specific','invitation_only','closed','unavailable')),
+  opens_at TEXT,
+  closes_at TEXT,
+  source_id TEXT REFERENCES sources(id) ON DELETE SET NULL,
+  verification_status TEXT NOT NULL DEFAULT 'needs_verification'
+    CHECK (verification_status IN ('verified','needs_verification','unverifiable')),
+  last_checked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (country_code, institution, supplier_category),
+  CHECK (verification_status <> 'verified' OR (source_id IS NOT NULL AND last_checked_at IS NOT NULL))
+);
+INSERT INTO sro_v10 (id, country_code, region, jurisdiction, institution,
+  portal_name, registration_url, instructions_url, supplier_category,
+  commodity_codes, eligibility_class, accepted_supplier_countries,
+  local_incorporation_required, local_representative_required,
+  local_tax_registration_required, international_bank_accepted,
+  local_language_required, required_certifications, registration_fee_amount,
+  registration_fee_currency, registration_duration, renewal_notes,
+  registration_model, opens_at, closes_at, source_id, verification_status,
+  last_checked_at, created_at, updated_at)
+SELECT id, country_code, region, jurisdiction, institution,
+  portal_name, registration_url, instructions_url, supplier_category,
+  commodity_codes, eligibility_class, accepted_supplier_countries,
+  local_incorporation_required, local_representative_required,
+  local_tax_registration_required, international_bank_accepted,
+  local_language_required, required_certifications, registration_fee_amount,
+  registration_fee_currency, registration_duration, renewal_notes,
+  registration_model, opens_at, closes_at, source_id, verification_status,
+  last_checked_at, created_at, updated_at
+FROM supplier_registration_opportunities;
+DROP TABLE supplier_registration_opportunities;
+ALTER TABLE sro_v10 RENAME TO supplier_registration_opportunities;
+CREATE INDEX IF NOT EXISTS idx_sro_country ON supplier_registration_opportunities (country_code, region);
+CREATE INDEX IF NOT EXISTS idx_sro_model ON supplier_registration_opportunities (registration_model, closes_at);
+CREATE INDEX IF NOT EXISTS idx_sro_eligibility ON supplier_registration_opportunities (eligibility_class);
+`,
+  },
+  {
+    version: "0011_manufacturer_matching",
+    sql: `
+CREATE TABLE IF NOT EXISTS manufacturer_capabilities (
+  id TEXT PRIMARY KEY,
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  category_slug TEXT NOT NULL REFERENCES product_categories(slug),
+  attributes TEXT NOT NULL DEFAULT '{}',
+  source_id TEXT NOT NULL REFERENCES sources(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (company_id, category_slug, source_id)
+);
+CREATE INDEX IF NOT EXISTS idx_mc_category ON manufacturer_capabilities (category_slug);
+CREATE INDEX IF NOT EXISTS idx_mc_company ON manufacturer_capabilities (company_id);
+
+CREATE TABLE IF NOT EXISTS supplier_matches (
+  id TEXT PRIMARY KEY,
+  requirement_id TEXT NOT NULL REFERENCES product_requirements(id) ON DELETE CASCADE,
+  manufacturer_company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  match_score REAL,
+  match_explanation TEXT NOT NULL DEFAULT '{}',
+  price_position TEXT CHECK (price_position IN ('below_target','at_target','above_target','unknown')),
+  quality_notes TEXT,
+  compliance_notes TEXT,
+  delivery_notes TEXT,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new','reviewed','dismissed','accepted')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (requirement_id, manufacturer_company_id, brand_id)
+);
+CREATE INDEX IF NOT EXISTS idx_sm_brand ON supplier_matches (brand_id, status);
+CREATE INDEX IF NOT EXISTS idx_sm_requirement ON supplier_matches (requirement_id);
+`,
+  },
 ];
 
 /**
@@ -350,6 +923,11 @@ export function applySqliteMigrations(exec: (sql: string) => void, has: (version
   const applied: string[] = [];
   for (const m of SQLITE_MIGRATIONS) {
     if (has(m.version)) continue;
+    // FK enforcement OFF around each migration: some migrations rebuild a
+    // parent table (0003 contacts, 0007 coverage, 0010 opportunities) and a
+    // naive DROP would cascade into child rows. Enforcement is restored
+    // immediately after — runtime behaviour is unchanged.
+    exec("PRAGMA foreign_keys=OFF");
     exec("BEGIN");
     try {
       exec(m.sql);
@@ -357,8 +935,10 @@ export function applySqliteMigrations(exec: (sql: string) => void, has: (version
       exec("COMMIT");
     } catch (err) {
       exec("ROLLBACK");
+      exec("PRAGMA foreign_keys=ON");
       throw err;
     }
+    exec("PRAGMA foreign_keys=ON");
     applied.push(m.version);
   }
   return applied;

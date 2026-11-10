@@ -11,6 +11,19 @@ import type {
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
   ScoringConfig, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
   Tender, TenderBrandRelevance, TenderDocument, TenderListItem, TenderListQuery, TenderRelevanceStatus,
+  NewSupplierRegistrationOpportunity, NewSupplierRegistrationRequirement, NewSupplierRegistrationRelevance,
+  NewSupplierDocument, NewSupplierRegistrationApplication, SupplierRegistrationOpportunity,
+  SupplierRegistrationRequirement, SupplierRegistrationBrandRelevance, SupplierDocument,
+  SupplierRegistrationApplication, DocumentCoverage, SupplierRegistrationEvent, RegistrationListQuery,
+  RegistrationApplicationStatus,
+  ContractAward, NewContractAward, AwardLot, NewAwardLot, CompanyRole, CompanyRoleRecord,
+  ProductCategory, ProductRequirement, NewProductRequirement, DemandClass, ResearchTask,
+  ResearchTaskStatus, BuyerAuthorityClass, ConfidenceLevel,
+  CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
+  OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
+  Quotation, NewQuotation, QuotationStatus,
+  ManufacturerCapability, NewManufacturerCapability, ManufacturerAttributes,
+  SupplierMatch, NewSupplierMatch, SupplierMatchStatus,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -108,6 +121,12 @@ function contactFromRow(r: any): Contact {
     sourceId: r.source_id, reviewStatus: r.review_status,
     phone: r.phone ?? null, discoveredBy: r.discovered_by ?? null,
     flags: (r.flags as string[] | null) ?? [],
+    publishedTitle: r.published_title ?? null,
+    authorityClass: (r.authority_class as Contact["authorityClass"]) ?? null,
+    authorityConfidence: (r.authority_confidence as Contact["authorityConfidence"]) ?? null,
+    authoritySourceId: r.authority_source_id ?? null,
+    authorityClassifiedAt: r.authority_classified_at ?? null,
+    authorityVerifiedAt: r.authority_verified_at ?? null,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
@@ -232,6 +251,12 @@ export class SupabaseRepository implements Repository {
     q = countryCode ? q.eq("country_code", countryCode) : q.is("country_code", null);
     const r = this.must(await q.limit(1).maybeSingle());
     return r ? companyFromRow(r) : null;
+  }
+
+  async countCompanies(): Promise<number> {
+    const r = await this.sb.from("companies").select("id", { count: "exact", head: true });
+    if (r.error) throw new Error(`Supabase: ${r.error.message}`);
+    return r.count ?? 0;
   }
 
   async insertCompany(c: NewCompany): Promise<Company> {
@@ -1128,6 +1153,672 @@ export class SupabaseRepository implements Repository {
     ) as any;
     return r ? sourceFromRow(r) : null;
   }
+
+  // ── supplier registration (Phase F) ────────────────────────
+
+  async upsertRegistrationOpportunity(o: NewSupplierRegistrationOpportunity) {
+    const base = {
+      country_code: o.countryCode, region: o.region, jurisdiction: o.jurisdiction,
+      institution: o.institution, portal_name: o.portalName,
+      registration_url: o.registrationUrl, instructions_url: o.instructionsUrl,
+      supplier_category: o.supplierCategory, commodity_codes: o.commodityCodes,
+      eligibility_class: o.eligibilityClass,
+      accepted_supplier_countries: o.acceptedSupplierCountries,
+      local_incorporation_required: o.localIncorporationRequired,
+      local_representative_required: o.localRepresentativeRequired,
+      local_tax_registration_required: o.localTaxRegistrationRequired,
+      international_bank_accepted: o.internationalBankAccepted,
+      local_language_required: o.localLanguageRequired,
+      required_certifications: o.requiredCertifications,
+      registration_fee_amount: o.registrationFeeAmount,
+      registration_fee_currency: o.registrationFeeCurrency,
+      registration_duration: o.registrationDuration, renewal_notes: o.renewalNotes,
+      registration_model: o.registrationModel, opens_at: o.opensAt, closes_at: o.closesAt,
+      verification_status: o.verificationStatus,
+    };
+    const found = await this.sb.from("supplier_registration_opportunities")
+      .select("*").eq("country_code", o.countryCode).eq("institution", o.institution)
+      .eq("supplier_category", o.supplierCategory).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    const watched: [keyof NewSupplierRegistrationOpportunity, string][] = [
+      ["eligibilityClass", "eligibility_class"], ["registrationModel", "registration_model"],
+      ["closesAt", "closes_at"], ["verificationStatus", "verification_status"],
+    ];
+    if (found.data) {
+      const ex = found.data as any;
+      // Evidence fields are never cleared by a null incoming value.
+      const row = this.must(
+        await this.sb.from("supplier_registration_opportunities")
+          .update({
+            ...base,
+            source_id: o.sourceId ?? ex.source_id,
+            last_checked_at: o.lastCheckedAt ?? ex.last_checked_at,
+            updated_at: now(),
+          })
+          .eq("id", ex.id).select("*").single(),
+      ) as any;
+      for (const [key, col] of watched) {
+        const oldV = ex[col] === null || ex[col] === undefined ? null : String(ex[col]);
+        const newRaw = o[key] as unknown;
+        const newV = newRaw === null || newRaw === undefined ? null : String(newRaw);
+        if (oldV !== newV) {
+          this.must(await this.sb.from("supplier_registration_events").insert({
+            opportunity_id: ex.id, brand_id: null, field: col, old_value: oldV, new_value: newV,
+          }).select("id").single());
+        }
+      }
+      return { opportunity: sroFromRow(row), created: false };
+    }
+    const row = this.must(
+      await this.sb.from("supplier_registration_opportunities")
+        .insert({ ...base, source_id: o.sourceId, last_checked_at: o.lastCheckedAt })
+        .select("*").single(),
+    ) as any;
+    return { opportunity: sroFromRow(row), created: true };
+  }
+
+  async upsertRegistrationRequirement(r: NewSupplierRegistrationRequirement) {
+    const found = await this.sb.from("supplier_registration_requirements")
+      .select("*").eq("opportunity_id", r.opportunityId).eq("name", r.name).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      const row = this.must(
+        await this.sb.from("supplier_registration_requirements")
+          .update({ requirement_type: r.requirementType, mandatory: r.mandatory, applies_to: r.appliesTo, notes: r.notes })
+          .eq("id", (found.data as any).id).select("*").single(),
+      ) as any;
+      return srrFromRow(row);
+    }
+    const row = this.must(
+      await this.sb.from("supplier_registration_requirements")
+        .insert({
+          opportunity_id: r.opportunityId, requirement_type: r.requirementType,
+          name: r.name, mandatory: r.mandatory, applies_to: r.appliesTo, notes: r.notes,
+        })
+        .select("*").single(),
+    ) as any;
+    return srrFromRow(row);
+  }
+
+  async upsertRegistrationRelevance(r: NewSupplierRegistrationRelevance) {
+    // FIX-1 pattern (same as tenders): human review status written only on insert.
+    const found = await this.sb.from("supplier_registration_brand_relevance")
+      .select("*").eq("opportunity_id", r.opportunityId).eq("brand_id", r.brandId).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      const row = this.must(
+        await this.sb.from("supplier_registration_brand_relevance")
+          .update({
+            matched_categories: r.matchedCategories, relevance: r.relevance,
+            explanation: r.explanation, updated_at: now(),
+          })
+          .eq("id", (found.data as any).id).select("*").single(),
+      ) as any;
+      return srbrFromRow(row);
+    }
+    const row = this.must(
+      await this.sb.from("supplier_registration_brand_relevance")
+        .insert({
+          opportunity_id: r.opportunityId, brand_id: r.brandId,
+          matched_categories: r.matchedCategories, relevance: r.relevance,
+          explanation: r.explanation, status: r.status ?? "new",
+        })
+        .select("*").single(),
+    ) as any;
+    return srbrFromRow(row);
+  }
+
+  async setRegistrationRelevanceStatus(brandId: string, relevanceId: string, status: TenderRelevanceStatus) {
+    this.must(
+      await this.sb.from("supplier_registration_brand_relevance")
+        .update({ status, updated_at: now() }).eq("id", relevanceId).eq("brand_id", brandId),
+    );
+  }
+
+  async upsertSupplierDocument(d: NewSupplierDocument) {
+    const found = await this.sb.from("supplier_document_library")
+      .select("*").eq("brand_id", d.brandId).eq("category", d.category).eq("name", d.name).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      // verificationStatus is a human/verification state — preserved on update.
+      const row = this.must(
+        await this.sb.from("supplier_document_library")
+          .update({
+            storage_path: d.storagePath, issued_at: d.issuedAt, expires_at: d.expiresAt,
+            uploaded_by: d.uploadedBy, updated_at: now(),
+          })
+          .eq("id", (found.data as any).id).select("*").single(),
+      ) as any;
+      return { document: sdlFromRow(row), created: false };
+    }
+    const row = this.must(
+      await this.sb.from("supplier_document_library")
+        .insert({
+          brand_id: d.brandId, category: d.category, name: d.name, storage_path: d.storagePath,
+          issued_at: d.issuedAt, expires_at: d.expiresAt,
+          verification_status: d.verificationStatus ?? "uploaded", uploaded_by: d.uploadedBy,
+        })
+        .select("*").single(),
+    ) as any;
+    return { document: sdlFromRow(row), created: true };
+  }
+
+  async listSupplierDocuments(brandId: string, opts?: { expiringWithinDays?: number }) {
+    let q = this.sb.from("supplier_document_library").select("*").eq("brand_id", brandId);
+    if (opts?.expiringWithinDays !== undefined) {
+      const cutoff = new Date(Date.now() + opts.expiringWithinDays * 86400000).toISOString().slice(0, 10);
+      q = q.not("expires_at", "is", null).lte("expires_at", cutoff);
+    }
+    q = q.order("expires_at", { ascending: true, nullsFirst: false }).order("name", { ascending: true });
+    const rows = this.must(await q) as any[];
+    return rows.map(sdlFromRow);
+  }
+
+  async upsertRegistrationApplication(a: NewSupplierRegistrationApplication) {
+    const found = await this.sb.from("supplier_registration_applications")
+      .select("*").eq("brand_id", a.brandId).eq("opportunity_id", a.opportunityId).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      // Eligibility data refreshes; status + human_decision_at preserved.
+      const row = this.must(
+        await this.sb.from("supplier_registration_applications")
+          .update({
+            eligibility_status: a.eligibilityStatus,
+            missing_requirements: a.missingRequirements,
+            blocking_requirements: a.blockingRequirements,
+            next_action: a.nextAction, updated_at: now(),
+          })
+          .eq("id", (found.data as any).id).select("*").single(),
+      ) as any;
+      return { application: sraFromRow(row), created: false };
+    }
+    const row = this.must(
+      await this.sb.from("supplier_registration_applications")
+        .insert({
+          brand_id: a.brandId, opportunity_id: a.opportunityId,
+          status: a.status ?? "researching", eligibility_status: a.eligibilityStatus,
+          missing_requirements: a.missingRequirements,
+          blocking_requirements: a.blockingRequirements,
+          next_action: a.nextAction, human_decision_at: a.humanDecisionAt,
+        })
+        .select("*").single(),
+    ) as any;
+    return { application: sraFromRow(row), created: true };
+  }
+
+  async setApplicationStatus(brandId: string, applicationId: string, status: RegistrationApplicationStatus) {
+    const existing = this.must(
+      await this.sb.from("supplier_registration_applications")
+        .select("*").eq("id", applicationId).eq("brand_id", brandId).single(),
+    ) as any;
+    this.must(
+      await this.sb.from("supplier_registration_applications")
+        .update({ status, human_decision_at: now(), updated_at: now() }).eq("id", applicationId),
+    );
+    this.must(
+      await this.sb.from("supplier_registration_events").insert({
+        application_id: applicationId, brand_id: brandId,
+        field: "status", old_value: existing.status, new_value: status,
+      }).select("id").single(),
+    );
+  }
+
+  async listRegistrationOpportunities(q: RegistrationListQuery) {
+    const joinRelevance = !!(q.brandId || q.relevanceStatus || q.minRelevance);
+    let query = this.sb.from("supplier_registration_opportunities")
+      .select("*, supplier_registration_brand_relevance(*)", { count: "exact" });
+    if (joinRelevance) {
+      query = this.sb.from("supplier_registration_opportunities")
+        .select("*, supplier_registration_brand_relevance!inner(*)", { count: "exact" });
+    }
+    if (q.brandId) query = query.eq("supplier_registration_brand_relevance.brand_id", q.brandId);
+    if (q.relevanceStatus) query = query.eq("supplier_registration_brand_relevance.status", q.relevanceStatus);
+    if (q.minRelevance) query = query.in("supplier_registration_brand_relevance.relevance",
+      q.minRelevance === "high" ? ["high"] : q.minRelevance === "medium" ? ["high", "medium"] : ["high", "medium", "low"]);
+    if (q.region) query = query.eq("region", q.region);
+    if (q.countryCode) query = query.eq("country_code", q.countryCode);
+    if (q.eligibilityClass) query = query.eq("eligibility_class", q.eligibilityClass);
+    if (q.registrationModel) query = query.eq("registration_model", q.registrationModel);
+    if (q.closingBefore) query = query.not("closes_at", "is", null).lte("closes_at", q.closingBefore);
+    const limit = Math.min(q.limit ?? 50, 500);
+    const offset = q.offset ?? 0;
+    query = query.order("closes_at", { ascending: true, nullsFirst: false })
+      .order("institution", { ascending: true })
+      .range(offset, offset + limit - 1);
+    const res = await query;
+    if (res.error) throw new Error(`Supabase: ${res.error.message}`);
+    const rows = (res.data ?? []) as any[];
+    const items = rows.map((r) => {
+      const relRows = (r.supplier_registration_brand_relevance ?? []) as any[];
+      const rel = q.brandId ? relRows.find((x) => x.brand_id === q.brandId) ?? relRows[0] : relRows[0];
+      const { supplier_registration_brand_relevance: _drop, ...oRow } = r;
+      return { ...sroFromRow(oRow), relevance: rel ? srbrFromRow(rel) : null };
+    });
+    return { items, total: res.count ?? items.length };
+  }
+
+  async getRegistrationRequirements(opportunityId: string) {
+    const rows = this.must(
+      await this.sb.from("supplier_registration_requirements").select("*")
+        .eq("opportunity_id", opportunityId)
+        .order("mandatory", { ascending: false }).order("name", { ascending: true }),
+    ) as any[];
+    return rows.map(srrFromRow);
+  }
+
+  async upsertDocumentCoverage(cv: Omit<DocumentCoverage, "createdAt" | "updatedAt">) {
+    const row = this.must(
+      await this.sb.from("application_document_coverage")
+        .upsert({
+          application_id: cv.applicationId, requirement_id: cv.requirementId,
+          document_id: cv.documentId, brand_id: cv.brandId, coverage: cv.coverage,
+          updated_at: now(),
+        }, { onConflict: "application_id,requirement_id" })
+        .select("*").single(),
+    ) as any;
+    return coverageFromRow(row);
+  }
+
+  async listDocumentCoverage(applicationId: string) {
+    const rows = this.must(
+      await this.sb.from("application_document_coverage").select("*").eq("application_id", applicationId),
+    ) as any[];
+    return rows.map(coverageFromRow);
+  }
+
+  async listRegistrationEvents(opts: { opportunityId?: string; applicationId?: string; brandId?: string; limit?: number }) {
+    let query = this.sb.from("supplier_registration_events").select("*");
+    if (opts.opportunityId) query = query.eq("opportunity_id", opts.opportunityId);
+    if (opts.applicationId) query = query.eq("application_id", opts.applicationId);
+    if (opts.brandId) query = query.or(`brand_id.eq.${opts.brandId},brand_id.is.null`);
+    query = query.order("created_at", { ascending: false }).limit(opts.limit ?? 100);
+    const rows = this.must(await query) as any[];
+    return rows.map(sreFromRow);
+  }
+
+  // ── Stage 3a: award & buyer intelligence ──────────────────────────────
+
+  async upsertContractAward(a: NewContractAward) {
+    const found = await this.sb.from("contract_awards").select("*")
+      .eq("portal", a.portal).eq("identity_key", a.identityKey).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    const base = {
+      portal_award_id: a.portalAwardId, notice_ref: a.noticeRef, tender_id: a.tenderId,
+      title: a.title, institution: a.institution, country_code: a.countryCode,
+      total_value: a.totalValue, currency: a.currency, published_at: a.publishedAt,
+      raw: a.raw,
+    };
+    if (found.data) {
+      const row = this.must(await this.sb.from("contract_awards")
+        .update({ ...base, last_seen_at: new Date().toISOString() })
+        .eq("id", (found.data as any).id).select("*").single());
+      return { award: awardFromRow(row), created: false };
+    }
+    const row = this.must(await this.sb.from("contract_awards")
+      .insert({ ...base, portal: a.portal, identity_key: a.identityKey, source_id: a.sourceId })
+      .select("*").single());
+    return { award: awardFromRow(row), created: true };
+  }
+
+  async listContractAwards(opts?: { tenderId?: string; limit?: number; offset?: number }) {
+    let query = this.sb.from("contract_awards").select("*");
+    if (opts?.tenderId) query = query.eq("tender_id", opts.tenderId);
+    query = query.order("published_at", { ascending: false, nullsFirst: false })
+      .range(opts?.offset ?? 0, (opts?.offset ?? 0) + (opts?.limit ?? 100) - 1);
+    const rows = this.must(await query) as any[];
+    return rows.map(awardFromRow);
+  }
+
+  async upsertAwardLot(l: NewAwardLot) {
+    const found = await this.sb.from("award_lots").select("*")
+      .eq("award_id", l.awardId).eq("lot_key", l.lotKey).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    const base = {
+      lot_number: l.lotNumber, title: l.title, scope: l.scope,
+      winner_name_raw: l.winnerNameRaw, lot_value: l.lotValue, currency: l.currency,
+      contract_duration: l.contractDuration, awarded_at: l.awardedAt, source_id: l.sourceId,
+    };
+    if (found.data) {
+      // Winner resolution is never undone by ingestion.
+      const row = this.must(await this.sb.from("award_lots")
+        .update(base).eq("id", (found.data as any).id).select("*").single());
+      return { lot: lotFromRow(row), created: false };
+    }
+    const row = this.must(await this.sb.from("award_lots")
+      .insert({
+        ...base, award_id: l.awardId, lot_key: l.lotKey, winner_company_id: l.winnerCompanyId,
+        winner_resolved_at: l.winnerCompanyId ? new Date().toISOString() : null,
+      })
+      .select("*").single());
+    return { lot: lotFromRow(row), created: true };
+  }
+
+  async listAwardLots(opts?: { awardId?: string; unresolvedOnly?: boolean; winnerCompanyId?: string; limit?: number }) {
+    let query = this.sb.from("award_lots").select("*");
+    if (opts?.awardId) query = query.eq("award_id", opts.awardId);
+    if (opts?.winnerCompanyId) query = query.eq("winner_company_id", opts.winnerCompanyId);
+    if (opts?.unresolvedOnly) query = query.is("winner_company_id", null);
+    query = query.order("created_at", { ascending: false }).limit(opts?.limit ?? 200);
+    const rows = this.must(await query) as any[];
+    return rows.map(lotFromRow);
+  }
+
+  async resolveAwardWinner(lotId: string, companyId: string | null) {
+    this.must(await this.sb.from("award_lots")
+      .update({
+        winner_company_id: companyId,
+        winner_resolved_at: companyId ? new Date().toISOString() : null,
+      }).eq("id", lotId).select("id"));
+  }
+
+  async upsertCompanyRole(r: { companyId: string; role: CompanyRole; sourceId: string }) {
+    const row = this.must(await this.sb.from("company_roles")
+      .upsert({ company_id: r.companyId, role: r.role, source_id: r.sourceId },
+        { onConflict: "company_id,role,source_id" })
+      .select("*").single());
+    return roleFromRow(row);
+  }
+
+  async listCompanyRoles(companyId: string) {
+    const rows = this.must(await this.sb.from("company_roles").select("*")
+      .eq("company_id", companyId).order("created_at", { ascending: false })) as any[];
+    return rows.map(roleFromRow);
+  }
+
+  async listProductCategories(activeOnly = true) {
+    let query = this.sb.from("product_categories").select("*").order("slug");
+    if (activeOnly) query = query.eq("active", true);
+    const rows = this.must(await query) as any[];
+    return rows.map(categoryFromRow);
+  }
+
+  async upsertProductRequirement(r: NewProductRequirement) {
+    const found = await this.sb.from("product_requirements").select("*")
+      .eq("identity_key", r.identityKey).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    const base = {
+      description: r.description, specifications: r.specifications, quantity: r.quantity,
+      unit: r.unit, target_price: r.targetPrice, currency: r.currency,
+      target_delivery_date: r.targetDeliveryDate, demand_class: r.demandClass,
+      source_id: r.sourceId, award_lot_id: r.awardLotId,
+    };
+    if (found.data) {
+      const row = this.must(await this.sb.from("product_requirements")
+        .update(base).eq("id", (found.data as any).id).select("*").single());
+      return { requirement: requirementFromRow(row), created: false };
+    }
+    const row = this.must(await this.sb.from("product_requirements")
+      .insert({ ...base, identity_key: r.identityKey, buyer_company_id: r.buyerCompanyId, category_slug: r.categorySlug })
+      .select("*").single());
+    return { requirement: requirementFromRow(row), created: true };
+  }
+
+  async listProductRequirements(opts?: { buyerCompanyId?: string; awardLotId?: string; demandClass?: DemandClass; limit?: number; offset?: number }) {
+    let query = this.sb.from("product_requirements").select("*");
+    if (opts?.buyerCompanyId) query = query.eq("buyer_company_id", opts.buyerCompanyId);
+    if (opts?.awardLotId) query = query.eq("award_lot_id", opts.awardLotId);
+    if (opts?.demandClass) query = query.eq("demand_class", opts.demandClass);
+    query = query.order("created_at", { ascending: false })
+      .range(opts?.offset ?? 0, (opts?.offset ?? 0) + (opts?.limit ?? 200) - 1);
+    const rows = this.must(await query) as any[];
+    return rows.map(requirementFromRow);
+  }
+
+  async setContactAuthority(brandId: string, contactId: string, a: {
+    publishedTitle: string | null; authorityClass: BuyerAuthorityClass;
+    authorityConfidence: ConfidenceLevel | null; authoritySourceId: string; authorityClassifiedAt: string;
+  }) {
+    // DB CHECKs enforce: classification needs source + timestamp; decision_maker needs title.
+    this.must(await this.sb.from("contacts").update({
+      published_title: a.publishedTitle, authority_class: a.authorityClass,
+      authority_confidence: a.authorityConfidence, authority_source_id: a.authoritySourceId,
+      authority_classified_at: a.authorityClassifiedAt,
+    }).eq("id", contactId).eq("brand_id", brandId).select("id"));
+  }
+
+  async verifyContactAuthority(brandId: string, contactId: string, verifiedAt: string) {
+    this.must(await this.sb.from("contacts")
+      .update({ authority_verified_at: verifiedAt })
+      .eq("id", contactId).eq("brand_id", brandId).select("id"));
+  }
+
+  async enqueueResearchTask(t: { kind: "award_buyer_research"; companyId: string | null; awardLotId: string; payload?: Record<string, unknown> }) {
+    const found = await this.sb.from("research_tasks").select("*")
+      .eq("kind", t.kind).eq("award_lot_id", t.awardLotId).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) return { task: taskFromRow(found.data), created: false };
+    const row = this.must(await this.sb.from("research_tasks")
+      .insert({ kind: t.kind, company_id: t.companyId, award_lot_id: t.awardLotId, payload: t.payload ?? {} })
+      .select("*").single());
+    return { task: taskFromRow(row), created: true };
+  }
+
+  async listResearchTasks(opts?: { status?: ResearchTaskStatus; kind?: string; limit?: number }) {
+    let query = this.sb.from("research_tasks").select("*");
+    if (opts?.status) query = query.eq("status", opts.status);
+    if (opts?.kind) query = query.eq("kind", opts.kind);
+    query = query.order("created_at", { ascending: false }).limit(opts?.limit ?? 100);
+    const rows = this.must(await query) as any[];
+    return rows.map(taskFromRow);
+  }
+
+  async updateResearchTask(id: string, patch: Partial<Pick<ResearchTask, "status" | "attempts" | "lastError" | "payload" | "companyId">>) {
+    const update: Record<string, unknown> = {};
+    if (patch.status !== undefined) update.status = patch.status;
+    if (patch.attempts !== undefined) update.attempts = patch.attempts;
+    if (patch.lastError !== undefined) update.last_error = patch.lastError;
+    if (patch.payload !== undefined) update.payload = patch.payload;
+    if (patch.companyId !== undefined) update.company_id = patch.companyId;
+    this.must(await this.sb.from("research_tasks").update(update).eq("id", id).select("id"));
+  }
+
+  // ── Stage 3b: commercial opportunity pipeline ──────────────────────────
+
+  async createOpportunity(o: NewCommercialOpportunity) {
+    const row = this.must(await this.sb.from("commercial_opportunities").insert({
+      brand_id: o.brandId, buyer_company_id: o.buyerCompanyId,
+      requirement_id: o.requirementId, award_lot_id: o.awardLotId,
+      registration_opportunity_id: o.registrationOpportunityId,
+      primary_contact_id: o.primaryContactId, origin: o.origin, stage: o.stage,
+      demand_class: o.demandClass, estimated_value: o.estimatedValue,
+      currency: o.currency, value_basis: o.valueBasis,
+      estimated_quantity: o.estimatedQuantity,
+      target_delivery_date: o.targetDeliveryDate,
+      commercial_fit: o.commercialFit ?? null, confidence: o.confidence ?? null,
+      score_explanation: o.scoreExplanation ?? {}, next_action: o.nextAction,
+      owner_user_id: o.ownerUserId, human_decision_at: o.humanDecisionAt ?? null,
+    }).select("*").single());
+    return opportunityFromRow(row);
+  }
+
+  async findOpportunityByRequirement(brandId: string, requirementId: string) {
+    const { data, error } = await this.sb.from("commercial_opportunities").select("*")
+      .eq("brand_id", brandId).eq("requirement_id", requirementId).maybeSingle();
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return data ? opportunityFromRow(data) : null;
+  }
+
+  async getOpportunity(brandId: string, id: string) {
+    const { data, error } = await this.sb.from("commercial_opportunities").select("*")
+      .eq("brand_id", brandId).eq("id", id).maybeSingle();
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return data ? opportunityFromRow(data) : null;
+  }
+
+  async listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; limit?: number; offset?: number }) {
+    let query = this.sb.from("commercial_opportunities").select("*", { count: "exact" })
+      .eq("brand_id", brandId);
+    if (opts?.stage) query = query.eq("stage", opts.stage);
+    if (opts?.origin) query = query.eq("origin", opts.origin);
+    query = query.order("created_at", { ascending: false })
+      .range(opts?.offset ?? 0, (opts?.offset ?? 0) + (opts?.limit ?? 100) - 1);
+    const { data, count, error } = await query;
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return { items: (data ?? []).map(opportunityFromRow), total: count ?? 0 };
+  }
+
+  async updateOpportunity(brandId: string, id: string, patch: OpportunityPatch) {
+    const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.stage !== undefined) update.stage = patch.stage;
+    if (patch.demandClass !== undefined) update.demand_class = patch.demandClass;
+    if (patch.estimatedValue !== undefined) update.estimated_value = patch.estimatedValue;
+    if (patch.currency !== undefined) update.currency = patch.currency;
+    if (patch.valueBasis !== undefined) update.value_basis = patch.valueBasis;
+    if (patch.estimatedQuantity !== undefined) update.estimated_quantity = patch.estimatedQuantity;
+    if (patch.targetDeliveryDate !== undefined) update.target_delivery_date = patch.targetDeliveryDate;
+    if (patch.commercialFit !== undefined) update.commercial_fit = patch.commercialFit;
+    if (patch.confidence !== undefined) update.confidence = patch.confidence;
+    if (patch.scoreExplanation !== undefined) update.score_explanation = patch.scoreExplanation;
+    if (patch.nextAction !== undefined) update.next_action = patch.nextAction;
+    if (patch.ownerUserId !== undefined) update.owner_user_id = patch.ownerUserId;
+    if (patch.primaryContactId !== undefined) update.primary_contact_id = patch.primaryContactId;
+    if (patch.humanDecisionAt !== undefined) update.human_decision_at = patch.humanDecisionAt;
+    const { data, error } = await this.sb.from("commercial_opportunities")
+      .update(update).eq("brand_id", brandId).eq("id", id).select("*");
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return data?.[0] ? opportunityFromRow(data[0]) : null;
+  }
+
+  async recordOpportunityEvent(e: { opportunityId: string; brandId: string; field: string; oldValue: string | null; newValue: string | null; actorId?: string | null }) {
+    this.must(await this.sb.from("opportunity_events").insert({
+      opportunity_id: e.opportunityId, brand_id: e.brandId, field: e.field,
+      old_value: e.oldValue, new_value: e.newValue, actor_id: e.actorId ?? null,
+    }).select("id"));
+  }
+
+  async listOpportunityEvents(brandId: string, opportunityId: string) {
+    const rows = this.must(await this.sb.from("opportunity_events").select("*")
+      .eq("brand_id", brandId).eq("opportunity_id", opportunityId)
+      .order("created_at", { ascending: true }));
+    return rows.map(eventFromRow);
+  }
+
+  async createRfq(r: NewRfq) {
+    const row = this.must(await this.sb.from("rfqs").insert({
+      opportunity_id: r.opportunityId, brand_id: r.brandId,
+      received_at: r.receivedAt ?? new Date().toISOString(), reference: r.reference,
+      specifications: r.specifications ?? {}, quantities: r.quantities ?? {},
+      target_price: r.targetPrice, currency: r.currency,
+      response_deadline: r.responseDeadline, source_id: r.sourceId,
+      status: r.status ?? "received",
+    }).select("*").single());
+    return rfqFromRow(row);
+  }
+
+  async listRfqs(brandId: string, opportunityId: string) {
+    const rows = this.must(await this.sb.from("rfqs").select("*")
+      .eq("brand_id", brandId).eq("opportunity_id", opportunityId)
+      .order("received_at", { ascending: false }));
+    return rows.map(rfqFromRow);
+  }
+
+  async updateRfqStatus(brandId: string, id: string, status: RfqStatus) {
+    this.must(await this.sb.from("rfqs")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("brand_id", brandId).eq("id", id).select("id"));
+  }
+
+  async createQuotation(qt: NewQuotation) {
+    const row = this.must(await this.sb.from("quotations").insert({
+      opportunity_id: qt.opportunityId, rfq_id: qt.rfqId, brand_id: qt.brandId,
+      items: qt.items ?? {}, total_amount: qt.totalAmount, currency: qt.currency,
+      status: qt.status ?? "draft", submitted_at: qt.submittedAt ?? null, notes: qt.notes,
+    }).select("*").single());
+    return quotationFromRow(row);
+  }
+
+  async listQuotations(brandId: string, opportunityId: string) {
+    const rows = this.must(await this.sb.from("quotations").select("*")
+      .eq("brand_id", brandId).eq("opportunity_id", opportunityId)
+      .order("created_at", { ascending: false }));
+    return rows.map(quotationFromRow);
+  }
+
+  async updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null) {
+    const update: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
+    if (submittedAt !== undefined) update.submitted_at = submittedAt;
+    this.must(await this.sb.from("quotations")
+      .update(update).eq("brand_id", brandId).eq("id", id).select("id"));
+  }
+
+  // ── Stage 3d: manufacturer capabilities & supplier matching ────────────
+
+  async upsertManufacturerCapability(c: NewManufacturerCapability) {
+    const found = await this.sb.from("manufacturer_capabilities").select("*")
+      .eq("company_id", c.companyId).eq("category_slug", c.categorySlug)
+      .eq("source_id", c.sourceId).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      // Merge: new evidence enriches the record, never wipes prior attributes.
+      const merged = {
+        ...(((found.data as any).attributes as ManufacturerAttributes) ?? {}),
+        ...(c.attributes ?? {}),
+      };
+      const row = this.must(await this.sb.from("manufacturer_capabilities")
+        .update({ attributes: merged, updated_at: new Date().toISOString() })
+        .eq("id", (found.data as any).id).select("*").single());
+      return { capability: capabilityFromRow(row), created: false };
+    }
+    const row = this.must(await this.sb.from("manufacturer_capabilities").insert({
+      company_id: c.companyId, category_slug: c.categorySlug,
+      attributes: c.attributes ?? {}, source_id: c.sourceId,
+    }).select("*").single());
+    return { capability: capabilityFromRow(row), created: true };
+  }
+
+  async listManufacturerCapabilities(opts?: { companyId?: string; categorySlug?: string; limit?: number }) {
+    let query = this.sb.from("manufacturer_capabilities").select("*");
+    if (opts?.companyId) query = query.eq("company_id", opts.companyId);
+    if (opts?.categorySlug) query = query.eq("category_slug", opts.categorySlug);
+    query = query.order("created_at", { ascending: false }).limit(opts?.limit ?? 500);
+    const rows = this.must(await query) as any[];
+    return rows.map(capabilityFromRow);
+  }
+
+  async upsertSupplierMatch(m: NewSupplierMatch) {
+    const found = await this.sb.from("supplier_matches").select("*")
+      .eq("requirement_id", m.requirementId)
+      .eq("manufacturer_company_id", m.manufacturerCompanyId)
+      .eq("brand_id", m.brandId).maybeSingle();
+    if (found.error) throw new Error(`Supabase: ${found.error.message}`);
+    if (found.data) {
+      // Re-score refreshes match data only — the human review status survives.
+      const row = this.must(await this.sb.from("supplier_matches").update({
+        match_score: m.matchScore, match_explanation: m.matchExplanation ?? {},
+        price_position: m.pricePosition, quality_notes: m.qualityNotes,
+        compliance_notes: m.complianceNotes, delivery_notes: m.deliveryNotes,
+        updated_at: new Date().toISOString(),
+      }).eq("id", (found.data as any).id).select("*").single());
+      return { match: matchFromRow(row), created: false };
+    }
+    const row = this.must(await this.sb.from("supplier_matches").insert({
+      requirement_id: m.requirementId, manufacturer_company_id: m.manufacturerCompanyId,
+      brand_id: m.brandId, match_score: m.matchScore,
+      match_explanation: m.matchExplanation ?? {}, price_position: m.pricePosition,
+      quality_notes: m.qualityNotes, compliance_notes: m.complianceNotes,
+      delivery_notes: m.deliveryNotes, status: m.status ?? "new",
+    }).select("*").single());
+    return { match: matchFromRow(row), created: true };
+  }
+
+  async listSupplierMatches(brandId: string, opts?: { requirementId?: string; status?: SupplierMatchStatus; limit?: number; offset?: number }) {
+    let query = this.sb.from("supplier_matches").select("*", { count: "exact" })
+      .eq("brand_id", brandId);
+    if (opts?.requirementId) query = query.eq("requirement_id", opts.requirementId);
+    if (opts?.status) query = query.eq("status", opts.status);
+    query = query.order("match_score", { ascending: false, nullsFirst: false })
+      .order("created_at", { ascending: false })
+      .range(opts?.offset ?? 0, (opts?.offset ?? 0) + (opts?.limit ?? 200) - 1);
+    const { data, count, error } = await query;
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return { items: (data ?? []).map(matchFromRow), total: count ?? 0 };
+  }
+
+  async setSupplierMatchStatus(brandId: string, matchId: string, status: SupplierMatchStatus) {
+    this.must(await this.sb.from("supplier_matches")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("brand_id", brandId).eq("id", matchId).select("id"));
+  }
 }
 
 function sourceFromRow(r: any): Source {
@@ -1166,5 +1857,217 @@ function tenderRelevanceFromRow(r: any): TenderBrandRelevance {
     matchedKeywords: Array.isArray(r.matched_keywords) ? r.matched_keywords : [],
     relevance: r.relevance ?? null, explanation: r.explanation ?? null,
     status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+
+function sroFromRow(r: any): SupplierRegistrationOpportunity {
+  return {
+    id: r.id, countryCode: r.country_code, region: r.region ?? null, jurisdiction: r.jurisdiction ?? null,
+    institution: r.institution, portalName: r.portal_name ?? null,
+    registrationUrl: r.registration_url ?? null, instructionsUrl: r.instructions_url ?? null,
+    supplierCategory: r.supplier_category ?? "",
+    commodityCodes: r.commodity_codes ?? [],
+    eligibilityClass: r.eligibility_class,
+    acceptedSupplierCountries: r.accepted_supplier_countries ?? null,
+    localIncorporationRequired: r.local_incorporation_required ?? null,
+    localRepresentativeRequired: r.local_representative_required ?? null,
+    localTaxRegistrationRequired: r.local_tax_registration_required ?? null,
+    internationalBankAccepted: r.international_bank_accepted ?? null,
+    localLanguageRequired: r.local_language_required ?? null,
+    requiredCertifications: r.required_certifications ?? [],
+    registrationFeeAmount: r.registration_fee_amount ?? null,
+    registrationFeeCurrency: r.registration_fee_currency ?? null,
+    registrationDuration: r.registration_duration ?? null,
+    renewalNotes: r.renewal_notes ?? null,
+    registrationModel: r.registration_model,
+    opensAt: r.opens_at ?? null, closesAt: r.closes_at ?? null,
+    sourceId: r.source_id ?? null,
+    verificationStatus: r.verification_status,
+    lastCheckedAt: r.last_checked_at ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function srrFromRow(r: any): SupplierRegistrationRequirement {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, requirementType: r.requirement_type,
+    name: r.name, mandatory: !!r.mandatory, appliesTo: r.applies_to ?? [],
+    notes: r.notes ?? null, createdAt: r.created_at,
+  };
+}
+
+function srbrFromRow(r: any): SupplierRegistrationBrandRelevance {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, brandId: r.brand_id,
+    matchedCategories: r.matched_categories ?? [],
+    relevance: r.relevance ?? null, explanation: r.explanation ?? null,
+    status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function sdlFromRow(r: any): SupplierDocument {
+  return {
+    id: r.id, brandId: r.brand_id, category: r.category, name: r.name,
+    storagePath: r.storage_path, issuedAt: r.issued_at ?? null, expiresAt: r.expires_at ?? null,
+    verificationStatus: r.verification_status, uploadedBy: r.uploaded_by ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function sraFromRow(r: any): SupplierRegistrationApplication {
+  return {
+    id: r.id, brandId: r.brand_id, opportunityId: r.opportunity_id,
+    status: r.status, eligibilityStatus: r.eligibility_status ?? null,
+    missingRequirements: r.missing_requirements ?? [],
+    blockingRequirements: r.blocking_requirements ?? [],
+    nextAction: r.next_action ?? null, humanDecisionAt: r.human_decision_at ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function coverageFromRow(r: any): DocumentCoverage {
+  return {
+    applicationId: r.application_id, requirementId: r.requirement_id,
+    documentId: r.document_id ?? null, brandId: r.brand_id, coverage: r.coverage,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function sreFromRow(r: any): SupplierRegistrationEvent {
+  return {
+    id: r.id, opportunityId: r.opportunity_id ?? null, applicationId: r.application_id ?? null,
+    brandId: r.brand_id ?? null, field: r.field, oldValue: r.old_value ?? null,
+    newValue: r.new_value ?? null, createdAt: r.created_at,
+  };
+}
+
+function awardFromRow(r: any): ContractAward {
+  return {
+    id: r.id, portal: r.portal, identityKey: r.identity_key,
+    portalAwardId: r.portal_award_id ?? null, noticeRef: r.notice_ref ?? null,
+    tenderId: r.tender_id ?? null, title: r.title, institution: r.institution,
+    countryCode: r.country_code ?? null, totalValue: r.total_value ?? null,
+    currency: r.currency ?? null, publishedAt: r.published_at ?? null,
+    sourceId: r.source_id, raw: (r.raw as Record<string, unknown>) ?? {},
+    firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function lotFromRow(r: any): AwardLot {
+  return {
+    id: r.id, awardId: r.award_id, lotKey: r.lot_key, lotNumber: r.lot_number ?? null,
+    title: r.title ?? null, scope: r.scope ?? null,
+    winnerCompanyId: r.winner_company_id ?? null, winnerNameRaw: r.winner_name_raw ?? null,
+    winnerResolvedAt: r.winner_resolved_at ?? null,
+    lotValue: r.lot_value ?? null, currency: r.currency ?? null,
+    contractDuration: r.contract_duration ?? null, awardedAt: r.awarded_at ?? null,
+    sourceId: r.source_id ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function roleFromRow(r: any): CompanyRoleRecord {
+  return { id: r.id, companyId: r.company_id, role: r.role, sourceId: r.source_id, createdAt: r.created_at };
+}
+
+function categoryFromRow(r: any): ProductCategory {
+  return {
+    slug: r.slug, label: r.label,
+    brandRelevance: (r.brand_relevance as Record<string, string[]>) ?? {},
+    active: !!r.active, createdAt: r.created_at,
+  };
+}
+
+function requirementFromRow(r: any): ProductRequirement {
+  return {
+    id: r.id, identityKey: r.identity_key, buyerCompanyId: r.buyer_company_id,
+    awardLotId: r.award_lot_id ?? null, categorySlug: r.category_slug,
+    description: r.description,
+    specifications: (r.specifications as Record<string, unknown>) ?? {},
+    quantity: r.quantity ?? null, unit: r.unit ?? null,
+    targetPrice: r.target_price ?? null, currency: r.currency ?? null,
+    targetDeliveryDate: r.target_delivery_date ?? null,
+    demandClass: r.demand_class, sourceId: r.source_id,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function taskFromRow(r: any): ResearchTask {
+  return {
+    id: r.id, kind: r.kind, companyId: r.companyId ?? r.company_id ?? null,
+    awardLotId: r.awardLotId ?? r.award_lot_id ?? null,
+    status: r.status, payload: (r.payload as Record<string, unknown>) ?? {},
+    attempts: r.attempts, lastError: r.last_error ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function opportunityFromRow(r: any): CommercialOpportunity {
+  return {
+    id: r.id, brandId: r.brand_id, buyerCompanyId: r.buyer_company_id,
+    requirementId: r.requirement_id ?? null, awardLotId: r.award_lot_id ?? null,
+    registrationOpportunityId: r.registration_opportunity_id ?? null,
+    primaryContactId: r.primary_contact_id ?? null,
+    origin: r.origin, stage: r.stage, demandClass: r.demand_class,
+    estimatedValue: r.estimated_value ?? null, currency: r.currency ?? null,
+    valueBasis: r.value_basis ?? null, estimatedQuantity: r.estimated_quantity ?? null,
+    targetDeliveryDate: r.target_delivery_date ?? null,
+    commercialFit: r.commercial_fit ?? null, confidence: r.confidence ?? null,
+    scoreExplanation: (r.score_explanation as Record<string, unknown>) ?? {},
+    nextAction: r.next_action ?? null, ownerUserId: r.owner_user_id ?? null,
+    humanDecisionAt: r.human_decision_at ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function eventFromRow(r: any): OpportunityEvent {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, brandId: r.brand_id,
+    field: r.field, oldValue: r.old_value ?? null, newValue: r.new_value ?? null,
+    actorId: r.actor_id ?? null, createdAt: r.created_at,
+  };
+}
+
+function rfqFromRow(r: any): Rfq {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, brandId: r.brand_id,
+    receivedAt: r.received_at, reference: r.reference ?? null,
+    specifications: (r.specifications as Record<string, unknown>) ?? {},
+    quantities: (r.quantities as Record<string, unknown>) ?? {},
+    targetPrice: r.target_price ?? null, currency: r.currency ?? null,
+    responseDeadline: r.response_deadline ?? null, sourceId: r.source_id ?? null,
+    status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function quotationFromRow(r: any): Quotation {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, rfqId: r.rfq_id ?? null,
+    brandId: r.brand_id, items: (r.items as Record<string, unknown>) ?? {},
+    totalAmount: r.total_amount ?? null, currency: r.currency ?? null,
+    status: r.status, submittedAt: r.submitted_at ?? null, notes: r.notes ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function capabilityFromRow(r: any): ManufacturerCapability {
+  return {
+    id: r.id, companyId: r.company_id, categorySlug: r.category_slug,
+    attributes: (r.attributes as ManufacturerAttributes) ?? {},
+    sourceId: r.source_id, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function matchFromRow(r: any): SupplierMatch {
+  return {
+    id: r.id, requirementId: r.requirement_id,
+    manufacturerCompanyId: r.manufacturer_company_id, brandId: r.brand_id,
+    matchScore: r.match_score ?? null,
+    matchExplanation: (r.match_explanation as Record<string, unknown>) ?? {},
+    pricePosition: r.price_position ?? null,
+    qualityNotes: r.quality_notes ?? null, complianceNotes: r.compliance_notes ?? null,
+    deliveryNotes: r.delivery_notes ?? null, status: r.status,
+    createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }

@@ -49,6 +49,8 @@ export interface ScoringWeights {
 
 export interface ScoringConfig {
   weights: ScoringWeights;
+  /** Optional per-brand override of the commercial scoring weights (§9). */
+  commercial?: Partial<CommercialWeights>;
 }
 
 export interface SessionUser {
@@ -367,11 +369,22 @@ export interface Contact {
   discoveredBy: string | null;
   /** Attribution/quality markers (migration 0004): 'group_domain_uncertain' | 'third_party_domain_reassigned' | … */
   flags: string[];
+  /** Buyer-authority evidence (migration 0008). Classification requires
+   *  authoritySourceId + authorityClassifiedAt (DB CHECK); decision_maker
+   *  additionally requires publishedTitle (DB CHECK). */
+  publishedTitle: string | null;
+  authorityClass: BuyerAuthorityClass | null;
+  authorityConfidence: ConfidenceLevel | null;
+  authoritySourceId: string | null;
+  authorityClassifiedAt: string | null;
+  authorityVerifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
-export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt" | "phone" | "discoveredBy" | "flags"> & {
+export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt" | "phone" | "discoveredBy" | "flags" |
+  "publishedTitle" | "authorityClass" | "authorityConfidence" | "authoritySourceId" |
+  "authorityClassifiedAt" | "authorityVerifiedAt"> & {
   phone?: string | null;
   discoveredBy?: string | null;
   flags?: string[];
@@ -511,6 +524,8 @@ export interface Repository {
   // ── companies ──────────────────────────────────────────────
   findCompanyByDomain(domain: string): Promise<Company | null>;
   findCompanyByNameCountry(canonicalName: string, countryCode: string | null): Promise<Company | null>;
+  /** Global registry size — used by ingestion integrity checks. */
+  countCompanies(): Promise<number>;
   insertCompany(c: NewCompany): Promise<Company>;
   updateCompany(brandId: string, companyId: string, patch: Partial<NewCompany>, actorId: string | null): Promise<void>;
   getBrandCompany(brandId: string, companyId: string): Promise<BrandCompany | null>;
@@ -616,6 +631,89 @@ export interface Repository {
   /** Dedupe helper: find a source row by its URL (signal/article dedupe). */
   findSourceByUrl(url: string): Promise<Source | null>;
 
+  // ── supplier registration (Phase F) ────────────────────────
+  /** Insert or refresh an opportunity. Identity: (countryCode, institution,
+   *  supplierCategory). Watched-field changes log supplier_registration_events.
+   *  Evidence fields (sourceId, lastCheckedAt) are never cleared by a null
+   *  incoming value. */
+  upsertRegistrationOpportunity(o: NewSupplierRegistrationOpportunity): Promise<{ opportunity: SupplierRegistrationOpportunity; created: boolean }>;
+  upsertRegistrationRequirement(r: NewSupplierRegistrationRequirement): Promise<SupplierRegistrationRequirement>;
+  /** Per-brand relevance; human review status preserved on reruns (FIX-1 pattern). */
+  upsertRegistrationRelevance(r: NewSupplierRegistrationRelevance): Promise<SupplierRegistrationBrandRelevance>;
+  setRegistrationRelevanceStatus(brandId: string, relevanceId: string, status: TenderRelevanceStatus): Promise<void>;
+  /** Dedupe by (brand, category, name); verificationStatus preserved on update. */
+  upsertSupplierDocument(d: NewSupplierDocument): Promise<{ document: SupplierDocument; created: boolean }>;
+  listSupplierDocuments(brandId: string, opts?: { expiringWithinDays?: number }): Promise<SupplierDocument[]>;
+  /** On existing rows refreshes eligibility data only; status + humanDecisionAt preserved. */
+  upsertRegistrationApplication(a: NewSupplierRegistrationApplication): Promise<{ application: SupplierRegistrationApplication; created: boolean }>;
+  /** Human workflow transition: sets humanDecisionAt + logs an event. */
+  setApplicationStatus(brandId: string, applicationId: string, status: RegistrationApplicationStatus): Promise<void>;
+  listRegistrationOpportunities(q: RegistrationListQuery): Promise<{ items: RegistrationListItem[]; total: number }>;
+  getRegistrationRequirements(opportunityId: string): Promise<SupplierRegistrationRequirement[]>;
+  upsertDocumentCoverage(c: Omit<DocumentCoverage, "createdAt" | "updatedAt">): Promise<DocumentCoverage>;
+  listDocumentCoverage(applicationId: string): Promise<DocumentCoverage[]>;
+  listRegistrationEvents(opts: { opportunityId?: string; applicationId?: string; brandId?: string; limit?: number }): Promise<SupplierRegistrationEvent[]>;
+
+  // ── Stage 3a: award & buyer intelligence ──────────────────────────────
+  /** Identity: (portal, identityKey). Repeat ingestion refreshes lastSeenAt
+   *  and mutable fields; never duplicates. */
+  upsertContractAward(a: NewContractAward): Promise<{ award: ContractAward; created: boolean }>;
+  listContractAwards(opts?: { tenderId?: string; limit?: number; offset?: number }): Promise<ContractAward[]>;
+  /** Identity: (awardId, lotKey). Distinct lots never collapse. */
+  upsertAwardLot(l: NewAwardLot): Promise<{ lot: AwardLot; created: boolean }>;
+  listAwardLots(opts?: { awardId?: string; unresolvedOnly?: boolean; winnerCompanyId?: string; limit?: number }): Promise<AwardLot[]>;
+  /** Auditable winner resolution; null re-opens (unresolves). */
+  resolveAwardWinner(lotId: string, companyId: string | null): Promise<void>;
+  upsertCompanyRole(r: { companyId: string; role: CompanyRole; sourceId: string }): Promise<CompanyRoleRecord>;
+  listCompanyRoles(companyId: string): Promise<CompanyRoleRecord[]>;
+  listProductCategories(activeOnly?: boolean): Promise<ProductCategory[]>;
+  /** Identity: identityKey. Rerun-safe. */
+  upsertProductRequirement(r: NewProductRequirement): Promise<{ requirement: ProductRequirement; created: boolean }>;
+  listProductRequirements(opts?: { buyerCompanyId?: string; awardLotId?: string; demandClass?: DemandClass; limit?: number; offset?: number }): Promise<ProductRequirement[]>;
+  /** Evidence-backed authority classification (DB CHECKs enforce evidence). */
+  setContactAuthority(brandId: string, contactId: string, a: {
+    publishedTitle: string | null;
+    authorityClass: BuyerAuthorityClass;
+    authorityConfidence: ConfidenceLevel | null;
+    authoritySourceId: string;
+    authorityClassifiedAt: string;
+  }): Promise<void>;
+  /** Human verification of an existing classification. */
+  verifyContactAuthority(brandId: string, contactId: string, verifiedAt: string): Promise<void>;
+  /** One research task per (kind, awardLotId) — dedupe built in. */
+  enqueueResearchTask(t: { kind: "award_buyer_research"; companyId: string | null; awardLotId: string; payload?: Record<string, unknown> }): Promise<{ task: ResearchTask; created: boolean }>;
+  listResearchTasks(opts?: { status?: ResearchTaskStatus; kind?: string; limit?: number }): Promise<ResearchTask[]>;
+  updateResearchTask(id: string, patch: Partial<Pick<ResearchTask, "status" | "attempts" | "lastError" | "payload" | "companyId">>): Promise<void>;
+
+  // ── Stage 3b: commercial opportunity pipeline ─────────────────────────
+  /** One opportunity per brand per requirement (service enforces via
+   *  findOpportunityByRequirement + insert; DB unique backs it up). */
+  createOpportunity(o: NewCommercialOpportunity): Promise<CommercialOpportunity>;
+  findOpportunityByRequirement(brandId: string, requirementId: string): Promise<CommercialOpportunity | null>;
+  getOpportunity(brandId: string, id: string): Promise<CommercialOpportunity | null>;
+  listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; limit?: number; offset?: number }): Promise<{ items: CommercialOpportunity[]; total: number }>;
+  /** Service-controlled patch; stage changes go through the pipeline service
+   *  which also logs an event + humanDecisionAt. */
+  updateOpportunity(brandId: string, id: string, patch: OpportunityPatch): Promise<CommercialOpportunity | null>;
+  recordOpportunityEvent(e: { opportunityId: string; brandId: string; field: string; oldValue: string | null; newValue: string | null; actorId?: string | null }): Promise<void>;
+  listOpportunityEvents(brandId: string, opportunityId: string): Promise<OpportunityEvent[]>;
+  createRfq(r: NewRfq): Promise<Rfq>;
+  listRfqs(brandId: string, opportunityId: string): Promise<Rfq[]>;
+  updateRfqStatus(brandId: string, id: string, status: RfqStatus): Promise<void>;
+  createQuotation(q: NewQuotation): Promise<Quotation>;
+  listQuotations(brandId: string, opportunityId: string): Promise<Quotation[]>;
+  updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null): Promise<void>;
+
+  // ── Stage 3d: manufacturer capabilities & supplier matching ───────────
+  /** Identity: (companyId, categorySlug, sourceId). Evidence-bound. */
+  upsertManufacturerCapability(c: NewManufacturerCapability): Promise<{ capability: ManufacturerCapability; created: boolean }>;
+  listManufacturerCapabilities(opts?: { companyId?: string; categorySlug?: string; limit?: number }): Promise<ManufacturerCapability[]>;
+  /** Identity: (requirementId, manufacturerCompanyId, brandId). Re-scoring
+   *  refreshes match data but NEVER overwrites the human review status. */
+  upsertSupplierMatch(m: NewSupplierMatch): Promise<{ match: SupplierMatch; created: boolean }>;
+  listSupplierMatches(brandId: string, opts?: { requirementId?: string; status?: SupplierMatchStatus; limit?: number; offset?: number }): Promise<{ items: SupplierMatch[]; total: number }>;
+  setSupplierMatchStatus(brandId: string, matchId: string, status: SupplierMatchStatus): Promise<void>;
+
   close?(): void;
 }
 
@@ -696,3 +794,449 @@ export interface TenderListQuery {
   limit?: number;
   offset?: number;
 }
+
+// ── Phase F: supplier registration intelligence (worldwide) ──
+
+export type RegistrationRegion =
+  | "africa" | "asia" | "europe" | "north_america" | "south_america"
+  | "middle_east" | "oceania" | "multilateral";
+export type RegistrationJurisdiction =
+  | "national" | "state_province" | "municipal" | "soe" | "institutional"
+  | "multilateral" | "corporate";
+export type RegistrationEligibilityClass =
+  | "international_accepted" | "international_conditional"
+  | "local_incorporation_mandatory" | "local_representative_mandatory" | "unknown";
+export type RegistrationModel =
+  | "open" | "periodic" | "tender_specific" | "invitation_only" | "closed" | "unavailable";
+export type RegistrationVerification = "verified" | "needs_verification" | "unverifiable";
+export type RegistrationApplicationStatus =
+  | "researching" | "preparing" | "ready" | "submitted_manually" | "approved" | "rejected" | "expired";
+export type RegistrationEligibilityStatus =
+  | "eligible" | "potentially_eligible" | "ineligible" | "unknown";
+export type SupplierDocumentStatus = "uploaded" | "verified" | "expired" | "rejected";
+export type DocumentCoverageState = "missing" | "covered" | "expired" | "needs_renewal";
+export type RegistrationRequirementType = "document" | "eligibility" | "certification" | "financial" | "legal";
+
+export interface SupplierRegistrationOpportunity {
+  id: string;
+  countryCode: string; // ISO-3166 alpha-2; 'XX' = multilateral
+  region: RegistrationRegion | null;
+  jurisdiction: RegistrationJurisdiction | null;
+  institution: string;
+  portalName: string | null;
+  registrationUrl: string | null;
+  instructionsUrl: string | null;
+  supplierCategory: string; // '' = general
+  commodityCodes: string[];
+  eligibilityClass: RegistrationEligibilityClass;
+  acceptedSupplierCountries: string[] | null;
+  localIncorporationRequired: boolean | null;
+  localRepresentativeRequired: boolean | null;
+  localTaxRegistrationRequired: boolean | null;
+  internationalBankAccepted: boolean | null;
+  localLanguageRequired: boolean | null;
+  requiredCertifications: string[];
+  registrationFeeAmount: number | null;
+  registrationFeeCurrency: string | null;
+  registrationDuration: string | null;
+  renewalNotes: string | null;
+  registrationModel: RegistrationModel;
+  opensAt: string | null;
+  closesAt: string | null;
+  sourceId: string | null;
+  verificationStatus: RegistrationVerification;
+  lastCheckedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierRegistrationOpportunity =
+  Omit<SupplierRegistrationOpportunity, "id" | "createdAt" | "updatedAt">;
+
+export interface SupplierRegistrationRequirement {
+  id: string;
+  opportunityId: string;
+  requirementType: RegistrationRequirementType;
+  name: string;
+  mandatory: boolean;
+  appliesTo: string[];
+  notes: string | null;
+  createdAt: string;
+}
+export type NewSupplierRegistrationRequirement =
+  Omit<SupplierRegistrationRequirement, "id" | "createdAt">;
+
+export interface SupplierRegistrationBrandRelevance {
+  id: string;
+  opportunityId: string;
+  brandId: string;
+  matchedCategories: string[];
+  relevance: ConfidenceLevel | null; // null = not relevant to this brand
+  explanation: string | null;
+  status: TenderRelevanceStatus; // human decision — preserved on reruns
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierRegistrationRelevance =
+  Omit<SupplierRegistrationBrandRelevance, "id" | "createdAt" | "updatedAt">;
+
+export interface SupplierDocument {
+  id: string;
+  brandId: string;
+  category: string; // company | financial | compliance | product
+  name: string;
+  storagePath: string; // brand-prefixed private key, never a public URL
+  issuedAt: string | null;
+  expiresAt: string | null;
+  verificationStatus: SupplierDocumentStatus;
+  uploadedBy: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierDocument = Omit<SupplierDocument, "id" | "createdAt" | "updatedAt">;
+
+export interface SupplierRegistrationApplication {
+  id: string;
+  brandId: string;
+  opportunityId: string;
+  status: RegistrationApplicationStatus; // human workflow — preserved on reruns
+  eligibilityStatus: RegistrationEligibilityStatus | null;
+  missingRequirements: string[];
+  blockingRequirements: string[];
+  nextAction: string | null;
+  humanDecisionAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierRegistrationApplication =
+  Omit<SupplierRegistrationApplication, "id" | "createdAt" | "updatedAt">;
+
+export interface DocumentCoverage {
+  applicationId: string;
+  requirementId: string;
+  documentId: string | null;
+  brandId: string;
+  coverage: DocumentCoverageState;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface SupplierRegistrationEvent {
+  id: string;
+  opportunityId: string | null;
+  applicationId: string | null;
+  brandId: string | null; // null = opportunity-level (shared)
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+  createdAt: string;
+}
+
+export interface RegistrationListQuery {
+  brandId?: string;
+  region?: RegistrationRegion;
+  countryCode?: string;
+  eligibilityClass?: RegistrationEligibilityClass;
+  registrationModel?: RegistrationModel;
+  relevanceStatus?: TenderRelevanceStatus;
+  minRelevance?: ConfidenceLevel;
+  closingBefore?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface RegistrationListItem extends SupplierRegistrationOpportunity {
+  relevance: SupplierRegistrationBrandRelevance | null;
+}
+
+// ── Stage 3a: award & buyer intelligence (migration 0008) ──
+
+export type CompanyRole =
+  | "prime_contractor" | "tender_winner" | "project_developer" | "distributor"
+  | "importer" | "wholesaler" | "corporate_procurement"
+  | "institutional_purchasing" | "manufacturer";
+export type DemandClass = "confirmed" | "publicly_announced" | "inferred" | "potential";
+export type BuyerAuthorityClass = "decision_maker" | "influencer" | "gatekeeper" | "generic";
+export type ResearchTaskStatus = "pending" | "running" | "done" | "failed";
+
+export interface ContractAward {
+  id: string;
+  portal: string;
+  /** App-computed identity: tier1 portal_award_id / tier2 notice_ref+institution / tier3 fallback hash. */
+  identityKey: string;
+  portalAwardId: string | null;
+  noticeRef: string | null;
+  tenderId: string | null;
+  title: string;
+  institution: string;
+  countryCode: string | null;
+  /** Published contract value — the buyer's contract, NEVER our revenue. */
+  totalValue: number | null;
+  currency: string | null;
+  publishedAt: string | null;
+  sourceId: string;
+  raw: Record<string, unknown>;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewContractAward = Omit<ContractAward, "id" | "firstSeenAt" | "lastSeenAt" | "createdAt" | "updatedAt">;
+
+export interface AwardLot {
+  id: string;
+  awardId: string;
+  /** App-computed: lotNumber|lower(trim(winnerNameRaw)) — distinct lots never collapse. */
+  lotKey: string;
+  lotNumber: string | null;
+  title: string | null;
+  scope: string | null;
+  /** null = winner UNRESOLVED (never guessed). */
+  winnerCompanyId: string | null;
+  winnerNameRaw: string | null;
+  winnerResolvedAt: string | null;
+  lotValue: number | null;
+  currency: string | null;
+  contractDuration: string | null;
+  awardedAt: string | null;
+  sourceId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewAwardLot = Omit<AwardLot, "id" | "winnerResolvedAt" | "createdAt" | "updatedAt">;
+
+export interface CompanyRoleRecord {
+  id: string;
+  companyId: string;
+  role: CompanyRole;
+  sourceId: string;
+  createdAt: string;
+}
+
+export interface ProductCategory {
+  slug: string;
+  label: string;
+  brandRelevance: Record<string, string[]>;
+  active: boolean;
+  createdAt: string;
+}
+
+export interface ProductRequirement {
+  id: string;
+  /** App-computed dedupe: buyer|category|description|awardLot. */
+  identityKey: string;
+  buyerCompanyId: string;
+  awardLotId: string | null;
+  categorySlug: string;
+  description: string;
+  specifications: Record<string, unknown>;
+  quantity: number | null;      // null unless published — never invented
+  unit: string | null;
+  targetPrice: number | null;   // null unless published
+  currency: string | null;
+  targetDeliveryDate: string | null;
+  demandClass: DemandClass;
+  sourceId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewProductRequirement = Omit<ProductRequirement, "id" | "createdAt" | "updatedAt">;
+
+export interface ResearchTask {
+  id: string;
+  kind: "award_buyer_research";
+  companyId: string | null;
+  awardLotId: string | null;
+  status: ResearchTaskStatus;
+  payload: Record<string, unknown>;
+  attempts: number;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+
+// ── Stage 3b: commercial opportunity pipeline ───────────────────────────
+
+export type OpportunityStage =
+  | "discovered" | "researching" | "qualified" | "contact_identified"
+  | "contact_approved" | "outreach_ready" | "rfq_received" | "sourcing"
+  | "supplier_matched" | "quotation_submitted" | "negotiation"
+  | "purchase_order" | "won" | "lost";
+
+export type OpportunityOrigin =
+  | "contract_driven" | "independent_demand" | "vendor_registration" | "manual";
+
+export type ValueBasis = "rfq" | "quotation" | "published_price" | "manual_estimate";
+
+export type RfqStatus = "received" | "in_preparation" | "responded" | "expired" | "withdrawn";
+
+export type QuotationStatus =
+  | "draft" | "submitted" | "under_negotiation" | "accepted" | "rejected" | "expired";
+
+export interface CommercialOpportunity {
+  id: string;
+  brandId: string;
+  buyerCompanyId: string;
+  requirementId: string | null;
+  awardLotId: string | null;
+  registrationOpportunityId: string | null;
+  primaryContactId: string | null;
+  origin: OpportunityOrigin;
+  stage: OpportunityStage;
+  demandClass: DemandClass;
+  /** OUR potential sales value — never an award/contract value. */
+  estimatedValue: number | null;
+  currency: string | null;
+  /** Required whenever estimatedValue is set (DB CHECK enforces). */
+  valueBasis: ValueBasis | null;
+  estimatedQuantity: number | null;
+  targetDeliveryDate: string | null;
+  /** 0–100, explainable; capped by demand class (inferred ≤60, potential ≤40). */
+  commercialFit: number | null;
+  /** 0–1, evidence completeness — computed separately from fit. */
+  confidence: number | null;
+  scoreExplanation: Record<string, unknown>;
+  nextAction: string | null;
+  ownerUserId: string | null;
+  humanDecisionAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewCommercialOpportunity = Omit<CommercialOpportunity,
+  "id" | "createdAt" | "updatedAt" | "humanDecisionAt" | "commercialFit" |
+  "confidence" | "scoreExplanation"> & {
+  humanDecisionAt?: string | null;
+  commercialFit?: number | null;
+  confidence?: number | null;
+  scoreExplanation?: Record<string, unknown>;
+};
+export type OpportunityPatch = Partial<Pick<CommercialOpportunity,
+  "stage" | "demandClass" | "estimatedValue" | "currency" | "valueBasis" |
+  "estimatedQuantity" | "targetDeliveryDate" | "commercialFit" | "confidence" |
+  "scoreExplanation" | "nextAction" | "ownerUserId" | "primaryContactId" |
+  "humanDecisionAt">>;
+
+export interface OpportunityEvent {
+  id: string;
+  opportunityId: string;
+  brandId: string;
+  field: string;
+  oldValue: string | null;
+  newValue: string | null;
+  actorId: string | null;
+  createdAt: string;
+}
+
+export interface Rfq {
+  id: string;
+  opportunityId: string;
+  brandId: string;
+  receivedAt: string;
+  reference: string | null;
+  specifications: Record<string, unknown>;
+  quantities: Record<string, unknown>;
+  targetPrice: number | null;
+  currency: string | null;
+  responseDeadline: string | null;
+  sourceId: string | null;
+  status: RfqStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewRfq = Omit<Rfq, "id" | "createdAt" | "updatedAt" | "status" | "receivedAt"> & {
+  status?: RfqStatus;
+  receivedAt?: string;
+};
+
+export interface Quotation {
+  id: string;
+  opportunityId: string;
+  rfqId: string | null;
+  brandId: string;
+  items: Record<string, unknown>;
+  totalAmount: number | null;
+  currency: string | null;
+  status: QuotationStatus;
+  submittedAt: string | null;
+  notes: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewQuotation = Omit<Quotation, "id" | "createdAt" | "updatedAt" | "status" | "submittedAt"> & {
+  status?: QuotationStatus;
+  submittedAt?: string | null;
+};
+
+/** Commercial scoring component weights (design §9). Defaults in
+ *  src/server/pipeline/scoring.ts; brands may override via
+ *  scoringConfig.commercial (per-brand pattern). */
+export interface CommercialWeights {
+  demandEvidence: number;
+  buyerCredibility: number;
+  buyerAuthority: number;
+  productMatch: number;
+  quantityValue: number;
+  buyerAccessibility: number;
+  supplierAvailability: number;
+  regulatoryFeasibility: number;
+  shippingFeasibility: number;
+  expectedMargin: number;
+  timeSensitivity: number;
+}
+
+
+// ── Stage 3d: manufacturer capabilities & supplier matching ─────────────
+
+/** Evidenced manufacturer attributes (all optional — only what the
+ *  source actually states; nothing is inferred). */
+export interface ManufacturerAttributes {
+  factoryName?: string | null;
+  factoryCountry?: string | null;         // ISO-3166 alpha-2
+  certifications?: string[];              // e.g. ["ISO 9001","CE","SABS"]
+  monthlyCapacity?: number | null;
+  capacityUnit?: string | null;
+  moq?: number | null;                    // minimum order quantity
+  moqUnit?: string | null;
+  leadTimeDays?: number | null;
+  packaging?: string[] | null;
+  shippingOptions?: string[];             // e.g. ["FOB","CIF","EXW","air","sea"]
+  exportCountries?: string[];             // where they already ship
+  priceIndication?: number | null;        // published price point only
+  priceCurrency?: string | null;
+  priceUnit?: string | null;
+}
+
+export interface ManufacturerCapability {
+  id: string;
+  companyId: string;
+  categorySlug: string;
+  attributes: ManufacturerAttributes;
+  sourceId: string;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewManufacturerCapability =
+  Omit<ManufacturerCapability, "id" | "createdAt" | "updatedAt">;
+
+export type SupplierMatchStatus = "new" | "reviewed" | "dismissed" | "accepted";
+export type PricePosition = "below_target" | "at_target" | "above_target" | "unknown";
+
+export interface SupplierMatch {
+  id: string;
+  requirementId: string;
+  manufacturerCompanyId: string;
+  brandId: string;
+  matchScore: number | null;              // 0–100, explainable
+  matchExplanation: Record<string, unknown>;
+  pricePosition: PricePosition | null;
+  qualityNotes: string | null;
+  complianceNotes: string | null;
+  deliveryNotes: string | null;
+  /** Human decision — preserved on every re-score. */
+  status: SupplierMatchStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+export type NewSupplierMatch = Omit<SupplierMatch, "id" | "createdAt" | "updatedAt" | "status"> & {
+  status?: SupplierMatchStatus;
+};

@@ -650,3 +650,45 @@ export async function verifyContactEmailAction(formData: FormData) {
   }
   revalidatePath("/contacts");
 }
+
+
+// ── Stage 3e: pipeline + matching actions ────────────────────────────────
+
+const OPPORTUNITY_STAGES = [
+  "discovered", "researching", "qualified", "contact_identified", "contact_approved",
+  "outreach_ready", "rfq_received", "sourcing", "supplier_matched",
+  "quotation_submitted", "negotiation", "purchase_order", "won", "lost",
+];
+
+export async function transitionOpportunityStageAction(formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) throw new Error(deny.error);
+  const opportunityId = String(formData.get("opportunityId") ?? "");
+  const stage = String(formData.get("stage") ?? "");
+  if (!OPPORTUNITY_STAGES.includes(stage)) throw new Error("Invalid stage");
+  const repo = getRepository();
+  const { transitionStage } = await import("@/server/pipeline/opportunities");
+  await transitionStage(repo, ctx.brand.id, opportunityId, stage as never, ctx.user.id);
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "commercial_opportunity",
+    entityId: opportunityId, action: `stage:${stage}`, metadata: {},
+  });
+  revalidatePath("/pipeline");
+}
+
+export async function setSupplierMatchStatusAction(formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) throw new Error(deny.error);
+  const matchId = String(formData.get("matchId") ?? "");
+  const status = String(formData.get("status") ?? "");
+  if (!["new", "reviewed", "dismissed", "accepted"].includes(status)) throw new Error("Invalid status");
+  const repo = getRepository();
+  await repo.setSupplierMatchStatus(ctx.brand.id, matchId, status as never);
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "supplier_match",
+    entityId: matchId, action: `status:${status}`, metadata: {},
+  });
+  revalidatePath("/matching");
+}

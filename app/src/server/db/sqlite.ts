@@ -16,6 +16,19 @@ import type {
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
   ScoringConfig, ScoringWeights, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
   Tender, TenderBrandRelevance, TenderDocument, TenderListItem, TenderListQuery, TenderRelevanceStatus,
+  NewSupplierRegistrationOpportunity, NewSupplierRegistrationRequirement, NewSupplierRegistrationRelevance,
+  NewSupplierDocument, NewSupplierRegistrationApplication, SupplierRegistrationOpportunity,
+  SupplierRegistrationRequirement, SupplierRegistrationBrandRelevance, SupplierDocument,
+  SupplierRegistrationApplication, DocumentCoverage, SupplierRegistrationEvent, RegistrationListQuery,
+  RegistrationApplicationStatus,
+  ContractAward, NewContractAward, AwardLot, NewAwardLot, CompanyRole, CompanyRoleRecord,
+  ProductCategory, ProductRequirement, NewProductRequirement, DemandClass, ResearchTask,
+  ResearchTaskStatus, BuyerAuthorityClass, ConfidenceLevel,
+  CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
+  OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
+  Quotation, NewQuotation, QuotationStatus,
+  ManufacturerCapability, NewManufacturerCapability, ManufacturerAttributes,
+  SupplierMatch, NewSupplierMatch, SupplierMatchStatus,
 } from "./types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -173,6 +186,11 @@ export class SqliteRepository implements Repository {
       "SELECT * FROM companies WHERE canonical_name = ? AND COALESCE(country_code,'') = COALESCE(?, '') LIMIT 1",
     ).get(canonicalName, countryCode) as any;
     return r ? companyFromRow(r) : null;
+  }
+
+  async countCompanies(): Promise<number> {
+    const r = this.q("SELECT COUNT(*) AS n FROM companies").get() as any;
+    return r.n as number;
   }
 
   async insertCompany(c: NewCompany): Promise<Company> {
@@ -1101,6 +1119,686 @@ export class SqliteRepository implements Repository {
     return r ? sourceFromRow(r) : null;
   }
 
+  // ── supplier registration (Phase F) ────────────────────────
+
+  async upsertRegistrationOpportunity(o: NewSupplierRegistrationOpportunity) {
+    const existing = this.q(
+      "SELECT * FROM supplier_registration_opportunities WHERE country_code = ? AND institution = ? AND supplier_category = ?",
+    ).get(o.countryCode, o.institution, o.supplierCategory) as any;
+    const watched: [keyof NewSupplierRegistrationOpportunity, string][] = [
+      ["eligibilityClass", "eligibility_class"], ["registrationModel", "registration_model"],
+      ["closesAt", "closes_at"], ["verificationStatus", "verification_status"],
+    ];
+    if (existing) {
+      // Evidence fields are never cleared by a null incoming value.
+      const sourceId = o.sourceId ?? existing.source_id;
+      const lastCheckedAt = o.lastCheckedAt ?? existing.last_checked_at;
+      this.q(
+        `UPDATE supplier_registration_opportunities SET
+          region = ?, jurisdiction = ?, portal_name = ?, registration_url = ?, instructions_url = ?,
+          commodity_codes = ?, eligibility_class = ?, accepted_supplier_countries = ?,
+          local_incorporation_required = ?, local_representative_required = ?,
+          local_tax_registration_required = ?, international_bank_accepted = ?, local_language_required = ?,
+          required_certifications = ?, registration_fee_amount = ?, registration_fee_currency = ?,
+          registration_duration = ?, renewal_notes = ?, registration_model = ?, opens_at = ?, closes_at = ?,
+          source_id = ?, verification_status = ?, last_checked_at = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(o.region, o.jurisdiction, o.portalName, o.registrationUrl, o.instructionsUrl,
+        JSON.stringify(o.commodityCodes), o.eligibilityClass,
+        o.acceptedSupplierCountries === null ? null : JSON.stringify(o.acceptedSupplierCountries),
+        boolInt(o.localIncorporationRequired), boolInt(o.localRepresentativeRequired),
+        boolInt(o.localTaxRegistrationRequired), boolInt(o.internationalBankAccepted), boolInt(o.localLanguageRequired),
+        JSON.stringify(o.requiredCertifications), o.registrationFeeAmount, o.registrationFeeCurrency,
+        o.registrationDuration, o.renewalNotes, o.registrationModel, o.opensAt, o.closesAt,
+        sourceId, o.verificationStatus, lastCheckedAt, now(), existing.id);
+      // Lifecycle events for watched fields.
+      for (const [key, col] of watched) {
+        const oldV = existing[col] === null || existing[col] === undefined ? null : String(existing[col]);
+        const newRaw = o[key] as unknown;
+        const newV = newRaw === null || newRaw === undefined ? null : String(newRaw);
+        if (oldV !== newV) {
+          this.q(
+            "INSERT INTO supplier_registration_events (id, opportunity_id, brand_id, field, old_value, new_value) VALUES (?, ?, NULL, ?, ?, ?)",
+          ).run(uuid(), existing.id, col, oldV, newV);
+        }
+      }
+      const row = this.q("SELECT * FROM supplier_registration_opportunities WHERE id = ?").get(existing.id);
+      return { opportunity: sroFromRow(row), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO supplier_registration_opportunities (
+        id, country_code, region, jurisdiction, institution, portal_name, registration_url, instructions_url,
+        supplier_category, commodity_codes, eligibility_class, accepted_supplier_countries,
+        local_incorporation_required, local_representative_required, local_tax_registration_required,
+        international_bank_accepted, local_language_required, required_certifications,
+        registration_fee_amount, registration_fee_currency, registration_duration, renewal_notes,
+        registration_model, opens_at, closes_at, source_id, verification_status, last_checked_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, o.countryCode, o.region, o.jurisdiction, o.institution, o.portalName, o.registrationUrl,
+      o.instructionsUrl, o.supplierCategory, JSON.stringify(o.commodityCodes), o.eligibilityClass,
+      o.acceptedSupplierCountries === null ? null : JSON.stringify(o.acceptedSupplierCountries),
+      boolInt(o.localIncorporationRequired), boolInt(o.localRepresentativeRequired),
+      boolInt(o.localTaxRegistrationRequired), boolInt(o.internationalBankAccepted), boolInt(o.localLanguageRequired),
+      JSON.stringify(o.requiredCertifications), o.registrationFeeAmount, o.registrationFeeCurrency,
+      o.registrationDuration, o.renewalNotes, o.registrationModel, o.opensAt, o.closesAt,
+      o.sourceId, o.verificationStatus, o.lastCheckedAt);
+    const row = this.q("SELECT * FROM supplier_registration_opportunities WHERE id = ?").get(id);
+    return { opportunity: sroFromRow(row), created: true };
+  }
+
+  async upsertRegistrationRequirement(r: NewSupplierRegistrationRequirement) {
+    const existing = this.q(
+      "SELECT * FROM supplier_registration_requirements WHERE opportunity_id = ? AND name = ?",
+    ).get(r.opportunityId, r.name) as any;
+    if (existing) {
+      this.q(
+        "UPDATE supplier_registration_requirements SET requirement_type = ?, mandatory = ?, applies_to = ?, notes = ? WHERE id = ?",
+      ).run(r.requirementType, r.mandatory ? 1 : 0, JSON.stringify(r.appliesTo), r.notes, existing.id);
+      return srrFromRow(this.q("SELECT * FROM supplier_registration_requirements WHERE id = ?").get(existing.id));
+    }
+    const id = uuid();
+    this.q(
+      "INSERT INTO supplier_registration_requirements (id, opportunity_id, requirement_type, name, mandatory, applies_to, notes) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, r.opportunityId, r.requirementType, r.name, r.mandatory ? 1 : 0, JSON.stringify(r.appliesTo), r.notes);
+    return srrFromRow(this.q("SELECT * FROM supplier_registration_requirements WHERE id = ?").get(id));
+  }
+
+  async upsertRegistrationRelevance(r: NewSupplierRegistrationRelevance) {
+    // FIX-1 pattern: human review status is written only on insert.
+    const existing = this.q(
+      "SELECT * FROM supplier_registration_brand_relevance WHERE opportunity_id = ? AND brand_id = ?",
+    ).get(r.opportunityId, r.brandId) as any;
+    if (existing) {
+      this.q(
+        "UPDATE supplier_registration_brand_relevance SET matched_categories = ?, relevance = ?, explanation = ?, updated_at = ? WHERE id = ?",
+      ).run(JSON.stringify(r.matchedCategories), r.relevance, r.explanation, now(), existing.id);
+      return srbrFromRow(this.q("SELECT * FROM supplier_registration_brand_relevance WHERE id = ?").get(existing.id));
+    }
+    const id = uuid();
+    this.q(
+      "INSERT INTO supplier_registration_brand_relevance (id, opportunity_id, brand_id, matched_categories, relevance, explanation, status) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, r.opportunityId, r.brandId, JSON.stringify(r.matchedCategories), r.relevance, r.explanation, r.status ?? "new");
+    return srbrFromRow(this.q("SELECT * FROM supplier_registration_brand_relevance WHERE id = ?").get(id));
+  }
+
+  async setRegistrationRelevanceStatus(brandId: string, relevanceId: string, status: TenderRelevanceStatus) {
+    this.q(
+      "UPDATE supplier_registration_brand_relevance SET status = ?, updated_at = ? WHERE id = ? AND brand_id = ?",
+    ).run(status, now(), relevanceId, brandId);
+  }
+
+  async upsertSupplierDocument(d: NewSupplierDocument) {
+    const existing = this.q(
+      "SELECT * FROM supplier_document_library WHERE brand_id = ? AND category = ? AND name = ?",
+    ).get(d.brandId, d.category, d.name) as any;
+    if (existing) {
+      // verificationStatus is a human/verification state — preserved on update.
+      this.q(
+        "UPDATE supplier_document_library SET storage_path = ?, issued_at = ?, expires_at = ?, uploaded_by = ?, updated_at = ? WHERE id = ?",
+      ).run(d.storagePath, d.issuedAt, d.expiresAt, d.uploadedBy, now(), existing.id);
+      return { document: sdlFromRow(this.q("SELECT * FROM supplier_document_library WHERE id = ?").get(existing.id)), created: false };
+    }
+    const id = uuid();
+    this.q(
+      "INSERT INTO supplier_document_library (id, brand_id, category, name, storage_path, issued_at, expires_at, verification_status, uploaded_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, d.brandId, d.category, d.name, d.storagePath, d.issuedAt, d.expiresAt, d.verificationStatus ?? "uploaded", d.uploadedBy);
+    return { document: sdlFromRow(this.q("SELECT * FROM supplier_document_library WHERE id = ?").get(id)), created: true };
+  }
+
+  async listSupplierDocuments(brandId: string, opts?: { expiringWithinDays?: number }) {
+    let sql = "SELECT * FROM supplier_document_library WHERE brand_id = ?";
+    const params: (string | number)[] = [brandId];
+    if (opts?.expiringWithinDays !== undefined) {
+      sql += " AND expires_at IS NOT NULL AND expires_at <= ?";
+      params.push(new Date(Date.now() + opts.expiringWithinDays * 86400000).toISOString().slice(0, 10));
+    }
+    sql += " ORDER BY expires_at IS NULL, expires_at ASC, name ASC";
+    return (this.q(sql).all(...params) as any[]).map(sdlFromRow);
+  }
+
+  async upsertRegistrationApplication(a: NewSupplierRegistrationApplication) {
+    const existing = this.q(
+      "SELECT * FROM supplier_registration_applications WHERE brand_id = ? AND opportunity_id = ?",
+    ).get(a.brandId, a.opportunityId) as any;
+    if (existing) {
+      // Eligibility data refreshes; status + human_decision_at are human decisions — preserved.
+      this.q(
+        "UPDATE supplier_registration_applications SET eligibility_status = ?, missing_requirements = ?, blocking_requirements = ?, next_action = ?, updated_at = ? WHERE id = ?",
+      ).run(a.eligibilityStatus, JSON.stringify(a.missingRequirements), JSON.stringify(a.blockingRequirements),
+        a.nextAction, now(), existing.id);
+      return { application: sraFromRow(this.q("SELECT * FROM supplier_registration_applications WHERE id = ?").get(existing.id)), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO supplier_registration_applications (id, brand_id, opportunity_id, status, eligibility_status,
+        missing_requirements, blocking_requirements, next_action, human_decision_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, a.brandId, a.opportunityId, a.status ?? "researching", a.eligibilityStatus,
+      JSON.stringify(a.missingRequirements), JSON.stringify(a.blockingRequirements), a.nextAction, a.humanDecisionAt);
+    return { application: sraFromRow(this.q("SELECT * FROM supplier_registration_applications WHERE id = ?").get(id)), created: true };
+  }
+
+  async setApplicationStatus(brandId: string, applicationId: string, status: RegistrationApplicationStatus) {
+    const existing = this.q("SELECT * FROM supplier_registration_applications WHERE id = ? AND brand_id = ?").get(applicationId, brandId) as any;
+    if (!existing) throw new Error("application not found for brand");
+    this.q(
+      "UPDATE supplier_registration_applications SET status = ?, human_decision_at = ?, updated_at = ? WHERE id = ?",
+    ).run(status, now(), now(), applicationId);
+    this.q(
+      "INSERT INTO supplier_registration_events (id, opportunity_id, application_id, brand_id, field, old_value, new_value) VALUES (?, NULL, ?, ?, ?, ?, ?)",
+    ).run(uuid(), applicationId, brandId, "status", existing.status, status);
+  }
+
+  async listRegistrationOpportunities(q: RegistrationListQuery) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (q.brandId) { where.push("br.brand_id = ?"); params.push(q.brandId); }
+    if (q.region) { where.push("o.region = ?"); params.push(q.region); }
+    if (q.countryCode) { where.push("o.country_code = ?"); params.push(q.countryCode); }
+    if (q.eligibilityClass) { where.push("o.eligibility_class = ?"); params.push(q.eligibilityClass); }
+    if (q.registrationModel) { where.push("o.registration_model = ?"); params.push(q.registrationModel); }
+    if (q.relevanceStatus) { where.push("br.status = ?"); params.push(q.relevanceStatus); }
+    if (q.minRelevance) { where.push("br.relevance = ?"); params.push(q.minRelevance); }
+    if (q.closingBefore) { where.push("o.closes_at IS NOT NULL AND o.closes_at <= ?"); params.push(q.closingBefore); }
+    const join = q.brandId || q.relevanceStatus || q.minRelevance
+      ? "JOIN supplier_registration_brand_relevance br ON br.opportunity_id = o.id"
+      : "LEFT JOIN supplier_registration_brand_relevance br ON br.opportunity_id = o.id AND 1=0";
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const total = (this.q(
+      `SELECT COUNT(*) AS n FROM supplier_registration_opportunities o ${join} ${whereSql}`,
+    ).get(...params) as any).n as number;
+    const limit = q.limit ?? 50;
+    const offset = q.offset ?? 0;
+    const rows = this.q(
+      `SELECT o.*, br.id AS br_id, br.brand_id AS br_brand_id, br.matched_categories AS br_matched_categories,
+        br.relevance AS br_relevance, br.explanation AS br_explanation, br.status AS br_status,
+        br.created_at AS br_created_at, br.updated_at AS br_updated_at
+       FROM supplier_registration_opportunities o ${join} ${whereSql}
+       ORDER BY o.closes_at IS NULL, o.closes_at ASC, o.institution ASC LIMIT ? OFFSET ?`,
+    ).all(...params, limit, offset) as any[];
+    const items = rows.map((r) => ({
+      ...sroFromRow(r),
+      relevance: r.br_id ? srbrFromRow({
+        id: r.br_id, opportunity_id: r.id, brand_id: r.br_brand_id,
+        matched_categories: r.br_matched_categories, relevance: r.relevance,
+        explanation: r.br_explanation, status: r.br_status,
+        created_at: r.br_created_at, updated_at: r.br_updated_at,
+      }) : null,
+    }));
+    return { items, total };
+  }
+
+  async getRegistrationRequirements(opportunityId: string) {
+    return (this.q(
+      "SELECT * FROM supplier_registration_requirements WHERE opportunity_id = ? ORDER BY mandatory DESC, name ASC",
+    ).all(opportunityId) as any[]).map(srrFromRow);
+  }
+
+  async upsertDocumentCoverage(cv: Omit<DocumentCoverage, "createdAt" | "updatedAt">) {
+    this.q(
+      `INSERT INTO application_document_coverage (application_id, requirement_id, document_id, brand_id, coverage)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(application_id, requirement_id) DO UPDATE SET document_id = excluded.document_id, coverage = excluded.coverage, updated_at = ?`,
+    ).run(cv.applicationId, cv.requirementId, cv.documentId, cv.brandId, cv.coverage, now());
+    return coverageFromRow(this.q(
+      "SELECT * FROM application_document_coverage WHERE application_id = ? AND requirement_id = ?",
+    ).get(cv.applicationId, cv.requirementId));
+  }
+
+  async listDocumentCoverage(applicationId: string) {
+    return (this.q(
+      "SELECT * FROM application_document_coverage WHERE application_id = ?",
+    ).all(applicationId) as any[]).map(coverageFromRow);
+  }
+
+  async listRegistrationEvents(opts: { opportunityId?: string; applicationId?: string; brandId?: string; limit?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts.opportunityId) { where.push("opportunity_id = ?"); params.push(opts.opportunityId); }
+    if (opts.applicationId) { where.push("application_id = ?"); params.push(opts.applicationId); }
+    if (opts.brandId) { where.push("(brand_id = ? OR brand_id IS NULL)"); params.push(opts.brandId); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return (this.q(
+      `SELECT * FROM supplier_registration_events ${whereSql} ORDER BY created_at DESC LIMIT ?`,
+    ).all(...params, opts.limit ?? 100) as any[]).map(sreFromRow);
+  }
+
+  // ── Stage 3a: award & buyer intelligence ──────────────────────────────
+
+  async upsertContractAward(a: NewContractAward) {
+    const existing = this.q(
+      "SELECT * FROM contract_awards WHERE portal = ? AND identity_key = ?",
+    ).get(a.portal, a.identityKey) as any;
+    if (existing) {
+      // Repeat ingestion refreshes mutable fields + last_seen; identity immutable.
+      this.q(
+        `UPDATE contract_awards SET portal_award_id = ?, notice_ref = ?, tender_id = ?,
+          title = ?, institution = ?, country_code = ?, total_value = ?, currency = ?,
+          published_at = ?, raw = ?, last_seen_at = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(a.portalAwardId, a.noticeRef, a.tenderId, a.title, a.institution, a.countryCode,
+        a.totalValue, a.currency, a.publishedAt, JSON.stringify(a.raw), now(), now(), existing.id);
+      const row = this.q("SELECT * FROM contract_awards WHERE id = ?").get(existing.id);
+      return { award: awardFromRow(row), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO contract_awards (id, portal, identity_key, portal_award_id, notice_ref,
+        tender_id, title, institution, country_code, total_value, currency, published_at,
+        source_id, raw)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, a.portal, a.identityKey, a.portalAwardId, a.noticeRef, a.tenderId, a.title,
+      a.institution, a.countryCode, a.totalValue, a.currency, a.publishedAt, a.sourceId,
+      JSON.stringify(a.raw));
+    const row = this.q("SELECT * FROM contract_awards WHERE id = ?").get(id);
+    return { award: awardFromRow(row), created: true };
+  }
+
+  async listContractAwards(opts?: { tenderId?: string; limit?: number; offset?: number }) {
+    const where = opts?.tenderId ? "WHERE tender_id = ?" : "";
+    const params: (string | number)[] = opts?.tenderId ? [opts.tenderId] : [];
+    return (this.q(
+      `SELECT * FROM contract_awards ${where} ORDER BY published_at DESC NULLS LAST, created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...params, opts?.limit ?? 100, opts?.offset ?? 0) as any[]).map(awardFromRow);
+  }
+
+  async upsertAwardLot(l: NewAwardLot) {
+    const existing = this.q(
+      "SELECT * FROM award_lots WHERE award_id = ? AND lot_key = ?",
+    ).get(l.awardId, l.lotKey) as any;
+    if (existing) {
+      // Winner resolution is never undone by ingestion (only resolveAwardWinner changes it).
+      this.q(
+        `UPDATE award_lots SET lot_number = ?, title = ?, scope = ?, winner_name_raw = ?,
+          lot_value = ?, currency = ?, contract_duration = ?, awarded_at = ?, source_id = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(l.lotNumber, l.title, l.scope, l.winnerNameRaw, l.lotValue, l.currency,
+        l.contractDuration, l.awardedAt, l.sourceId, now(), existing.id);
+      const row = this.q("SELECT * FROM award_lots WHERE id = ?").get(existing.id);
+      return { lot: lotFromRow(row), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO award_lots (id, award_id, lot_key, lot_number, title, scope,
+        winner_company_id, winner_resolved_at, winner_name_raw, lot_value, currency, contract_duration,
+        awarded_at, source_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, l.awardId, l.lotKey, l.lotNumber, l.title, l.scope, l.winnerCompanyId,
+      l.winnerCompanyId ? now() : null,
+      l.winnerNameRaw, l.lotValue, l.currency, l.contractDuration, l.awardedAt, l.sourceId);
+    const row = this.q("SELECT * FROM award_lots WHERE id = ?").get(id);
+    return { lot: lotFromRow(row), created: true };
+  }
+
+  async listAwardLots(opts?: { awardId?: string; unresolvedOnly?: boolean; winnerCompanyId?: string; limit?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.awardId) { where.push("award_id = ?"); params.push(opts.awardId); }
+    if (opts?.winnerCompanyId) { where.push("winner_company_id = ?"); params.push(opts.winnerCompanyId); }
+    if (opts?.unresolvedOnly) { where.push("winner_company_id IS NULL"); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return (this.q(
+      `SELECT * FROM award_lots ${whereSql} ORDER BY created_at DESC LIMIT ?`,
+    ).all(...params, opts?.limit ?? 200) as any[]).map(lotFromRow);
+  }
+
+  async resolveAwardWinner(lotId: string, companyId: string | null) {
+    this.q(
+      "UPDATE award_lots SET winner_company_id = ?, winner_resolved_at = ?, updated_at = ? WHERE id = ?",
+    ).run(companyId, companyId ? now() : null, now(), lotId);
+  }
+
+  async upsertCompanyRole(r: { companyId: string; role: CompanyRole; sourceId: string }) {
+    const existing = this.q(
+      "SELECT * FROM company_roles WHERE company_id = ? AND role = ? AND source_id = ?",
+    ).get(r.companyId, r.role, r.sourceId) as any;
+    if (existing) return roleFromRow(existing);
+    const id = uuid();
+    this.q(
+      "INSERT INTO company_roles (id, company_id, role, source_id) VALUES (?, ?, ?, ?)",
+    ).run(id, r.companyId, r.role, r.sourceId);
+    return roleFromRow(this.q("SELECT * FROM company_roles WHERE id = ?").get(id));
+  }
+
+  async listCompanyRoles(companyId: string) {
+    return (this.q(
+      "SELECT * FROM company_roles WHERE company_id = ? ORDER BY created_at DESC",
+    ).all(companyId) as any[]).map(roleFromRow);
+  }
+
+  async listProductCategories(activeOnly = true) {
+    const rows = this.q(
+      `SELECT * FROM product_categories ${activeOnly ? "WHERE active = 1" : ""} ORDER BY slug`,
+    ).all() as any[];
+    return rows.map(categoryFromRow);
+  }
+
+  async upsertProductRequirement(r: NewProductRequirement) {
+    const existing = this.q(
+      "SELECT * FROM product_requirements WHERE identity_key = ?",
+    ).get(r.identityKey) as any;
+    if (existing) {
+      this.q(
+        `UPDATE product_requirements SET description = ?, specifications = ?, quantity = ?,
+          unit = ?, target_price = ?, currency = ?, target_delivery_date = ?, demand_class = ?,
+          source_id = ?, award_lot_id = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(r.description, JSON.stringify(r.specifications), r.quantity, r.unit, r.targetPrice,
+        r.currency, r.targetDeliveryDate, r.demandClass, r.sourceId, r.awardLotId, now(), existing.id);
+      const row = this.q("SELECT * FROM product_requirements WHERE id = ?").get(existing.id);
+      return { requirement: requirementFromRow(row), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO product_requirements (id, identity_key, buyer_company_id, award_lot_id,
+        category_slug, description, specifications, quantity, unit, target_price, currency,
+        target_delivery_date, demand_class, source_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, r.identityKey, r.buyerCompanyId, r.awardLotId, r.categorySlug, r.description,
+      JSON.stringify(r.specifications), r.quantity, r.unit, r.targetPrice, r.currency,
+      r.targetDeliveryDate, r.demandClass, r.sourceId);
+    const row = this.q("SELECT * FROM product_requirements WHERE id = ?").get(id);
+    return { requirement: requirementFromRow(row), created: true };
+  }
+
+  async listProductRequirements(opts?: { buyerCompanyId?: string; awardLotId?: string; demandClass?: DemandClass; limit?: number; offset?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.buyerCompanyId) { where.push("buyer_company_id = ?"); params.push(opts.buyerCompanyId); }
+    if (opts?.awardLotId) { where.push("award_lot_id = ?"); params.push(opts.awardLotId); }
+    if (opts?.demandClass) { where.push("demand_class = ?"); params.push(opts.demandClass); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return (this.q(
+      `SELECT * FROM product_requirements ${whereSql} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...params, opts?.limit ?? 200, opts?.offset ?? 0) as any[]).map(requirementFromRow);
+  }
+
+  async setContactAuthority(brandId: string, contactId: string, a: {
+    publishedTitle: string | null; authorityClass: BuyerAuthorityClass;
+    authorityConfidence: ConfidenceLevel | null; authoritySourceId: string; authorityClassifiedAt: string;
+  }) {
+    // DB CHECKs enforce: classification needs source + timestamp; decision_maker needs title.
+    this.q(
+      `UPDATE contacts SET published_title = ?, authority_class = ?, authority_confidence = ?,
+        authority_source_id = ?, authority_classified_at = ?, updated_at = ?
+      WHERE id = ? AND brand_id = ?`,
+    ).run(a.publishedTitle, a.authorityClass, a.authorityConfidence, a.authoritySourceId,
+      a.authorityClassifiedAt, now(), contactId, brandId);
+  }
+
+  async verifyContactAuthority(brandId: string, contactId: string, verifiedAt: string) {
+    this.q(
+      "UPDATE contacts SET authority_verified_at = ?, updated_at = ? WHERE id = ? AND brand_id = ?",
+    ).run(verifiedAt, now(), contactId, brandId);
+  }
+
+  async enqueueResearchTask(t: { kind: "award_buyer_research"; companyId: string | null; awardLotId: string; payload?: Record<string, unknown> }) {
+    const existing = this.q(
+      "SELECT * FROM research_tasks WHERE kind = ? AND award_lot_id = ?",
+    ).get(t.kind, t.awardLotId) as any;
+    if (existing) return { task: taskFromRow(existing), created: false };
+    const id = uuid();
+    this.q(
+      "INSERT INTO research_tasks (id, kind, company_id, award_lot_id, payload) VALUES (?, ?, ?, ?, ?)",
+    ).run(id, t.kind, t.companyId, t.awardLotId, JSON.stringify(t.payload ?? {}));
+    return { task: taskFromRow(this.q("SELECT * FROM research_tasks WHERE id = ?").get(id)), created: true };
+  }
+
+  async listResearchTasks(opts?: { status?: ResearchTaskStatus; kind?: string; limit?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.status) { where.push("status = ?"); params.push(opts.status); }
+    if (opts?.kind) { where.push("kind = ?"); params.push(opts.kind); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return (this.q(
+      `SELECT * FROM research_tasks ${whereSql} ORDER BY created_at DESC LIMIT ?`,
+    ).all(...params, opts?.limit ?? 100) as any[]).map(taskFromRow);
+  }
+
+  async updateResearchTask(id: string, patch: Partial<Pick<ResearchTask, "status" | "attempts" | "lastError" | "payload" | "companyId">>) {
+    const existing = this.q("SELECT * FROM research_tasks WHERE id = ?").get(id) as any;
+    if (!existing) return;
+    this.q(
+      "UPDATE research_tasks SET status = ?, attempts = ?, last_error = ?, payload = ?, company_id = ?, updated_at = ? WHERE id = ?",
+    ).run(patch.status ?? existing.status, patch.attempts ?? existing.attempts,
+      patch.lastError !== undefined ? patch.lastError : existing.last_error,
+      patch.payload ? JSON.stringify(patch.payload) : existing.payload,
+      patch.companyId !== undefined ? patch.companyId : existing.company_id, now(), id);
+  }
+
+  // ── Stage 3b: commercial opportunity pipeline ──────────────────────────
+
+  async createOpportunity(o: NewCommercialOpportunity) {
+    const id = uuid();
+    this.q(
+      `INSERT INTO commercial_opportunities (id, brand_id, buyer_company_id,
+        requirement_id, award_lot_id, registration_opportunity_id,
+        primary_contact_id, origin, stage, demand_class, estimated_value,
+        currency, value_basis, estimated_quantity, target_delivery_date,
+        commercial_fit, confidence, score_explanation, next_action,
+        owner_user_id, human_decision_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, o.brandId, o.buyerCompanyId, o.requirementId, o.awardLotId,
+      o.registrationOpportunityId, o.primaryContactId, o.origin, o.stage,
+      o.demandClass, o.estimatedValue, o.currency, o.valueBasis,
+      o.estimatedQuantity, o.targetDeliveryDate, o.commercialFit ?? null,
+      o.confidence ?? null, JSON.stringify(o.scoreExplanation ?? {}),
+      o.nextAction, o.ownerUserId, o.humanDecisionAt ?? null);
+    return opportunityFromRow(this.q("SELECT * FROM commercial_opportunities WHERE id = ?").get(id));
+  }
+
+  async findOpportunityByRequirement(brandId: string, requirementId: string) {
+    const row = this.q(
+      "SELECT * FROM commercial_opportunities WHERE brand_id = ? AND requirement_id = ?",
+    ).get(brandId, requirementId) as any;
+    return row ? opportunityFromRow(row) : null;
+  }
+
+  async getOpportunity(brandId: string, id: string) {
+    const row = this.q(
+      "SELECT * FROM commercial_opportunities WHERE brand_id = ? AND id = ?",
+    ).get(brandId, id) as any;
+    return row ? opportunityFromRow(row) : null;
+  }
+
+  async listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; limit?: number; offset?: number }) {
+    const where = ["brand_id = ?"];
+    const params: (string | number)[] = [brandId];
+    if (opts?.stage) { where.push("stage = ?"); params.push(opts.stage); }
+    if (opts?.origin) { where.push("origin = ?"); params.push(opts.origin); }
+    const whereSql = `WHERE ${where.join(" AND ")}`;
+    const total = (this.q(
+      `SELECT COUNT(*) AS c FROM commercial_opportunities ${whereSql}`,
+    ).get(...params) as any).c as number;
+    const rows = this.q(
+      `SELECT * FROM commercial_opportunities ${whereSql}
+       ORDER BY created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...params, opts?.limit ?? 100, opts?.offset ?? 0) as any[];
+    return { items: rows.map(opportunityFromRow), total };
+  }
+
+  async updateOpportunity(brandId: string, id: string, patch: OpportunityPatch) {
+    const existing = this.q(
+      "SELECT * FROM commercial_opportunities WHERE brand_id = ? AND id = ?",
+    ).get(brandId, id) as any;
+    if (!existing) return null;
+    const value = <K extends keyof OpportunityPatch>(k: K, col: string) =>
+      patch[k] !== undefined ? patch[k] : existing[col];
+    this.q(
+      `UPDATE commercial_opportunities SET stage = ?, demand_class = ?,
+        estimated_value = ?, currency = ?, value_basis = ?,
+        estimated_quantity = ?, target_delivery_date = ?, commercial_fit = ?,
+        confidence = ?, score_explanation = ?, next_action = ?,
+        owner_user_id = ?, primary_contact_id = ?, human_decision_at = ?,
+        updated_at = ?
+      WHERE brand_id = ? AND id = ?`,
+    ).run(
+      value("stage", "stage"), value("demandClass", "demand_class"),
+      value("estimatedValue", "estimated_value"), value("currency", "currency"),
+      value("valueBasis", "value_basis"), value("estimatedQuantity", "estimated_quantity"),
+      value("targetDeliveryDate", "target_delivery_date"),
+      value("commercialFit", "commercial_fit"), value("confidence", "confidence"),
+      patch.scoreExplanation !== undefined ? JSON.stringify(patch.scoreExplanation) : existing.score_explanation,
+      value("nextAction", "next_action"), value("ownerUserId", "owner_user_id"),
+      value("primaryContactId", "primary_contact_id"),
+      value("humanDecisionAt", "human_decision_at"),
+      now(), brandId, id);
+    return opportunityFromRow(this.q(
+      "SELECT * FROM commercial_opportunities WHERE brand_id = ? AND id = ?",
+    ).get(brandId, id));
+  }
+
+  async recordOpportunityEvent(e: { opportunityId: string; brandId: string; field: string; oldValue: string | null; newValue: string | null; actorId?: string | null }) {
+    this.q(
+      `INSERT INTO opportunity_events (id, opportunity_id, brand_id, field, old_value, new_value, actor_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(uuid(), e.opportunityId, e.brandId, e.field, e.oldValue, e.newValue, e.actorId ?? null);
+  }
+
+  async listOpportunityEvents(brandId: string, opportunityId: string) {
+    const rows = this.q(
+      `SELECT * FROM opportunity_events WHERE brand_id = ? AND opportunity_id = ?
+       ORDER BY created_at ASC`,
+    ).all(brandId, opportunityId) as any[];
+    return rows.map(eventFromRow);
+  }
+
+  async createRfq(r: NewRfq) {
+    const id = uuid();
+    this.q(
+      `INSERT INTO rfqs (id, opportunity_id, brand_id, received_at, reference,
+        specifications, quantities, target_price, currency, response_deadline,
+        source_id, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, r.opportunityId, r.brandId, r.receivedAt ?? now(), r.reference,
+      JSON.stringify(r.specifications ?? {}), JSON.stringify(r.quantities ?? {}),
+      r.targetPrice, r.currency, r.responseDeadline, r.sourceId, r.status ?? "received");
+    return rfqFromRow(this.q("SELECT * FROM rfqs WHERE id = ?").get(id));
+  }
+
+  async listRfqs(brandId: string, opportunityId: string) {
+    const rows = this.q(
+      "SELECT * FROM rfqs WHERE brand_id = ? AND opportunity_id = ? ORDER BY received_at DESC",
+    ).all(brandId, opportunityId) as any[];
+    return rows.map(rfqFromRow);
+  }
+
+  async updateRfqStatus(brandId: string, id: string, status: RfqStatus) {
+    this.q("UPDATE rfqs SET status = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
+      .run(status, now(), brandId, id);
+  }
+
+  async createQuotation(qt: NewQuotation) {
+    const id = uuid();
+    this.q(
+      `INSERT INTO quotations (id, opportunity_id, rfq_id, brand_id, items,
+        total_amount, currency, status, submitted_at, notes)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, qt.opportunityId, qt.rfqId, qt.brandId, JSON.stringify(qt.items ?? {}),
+      qt.totalAmount, qt.currency, qt.status ?? "draft", qt.submittedAt ?? null, qt.notes);
+    return quotationFromRow(this.q("SELECT * FROM quotations WHERE id = ?").get(id));
+  }
+
+  async listQuotations(brandId: string, opportunityId: string) {
+    const rows = this.q(
+      "SELECT * FROM quotations WHERE brand_id = ? AND opportunity_id = ? ORDER BY created_at DESC",
+    ).all(brandId, opportunityId) as any[];
+    return rows.map(quotationFromRow);
+  }
+
+  async updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null) {
+    const existing = this.q("SELECT * FROM quotations WHERE brand_id = ? AND id = ?").get(brandId, id) as any;
+    if (!existing) return;
+    this.q("UPDATE quotations SET status = ?, submitted_at = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
+      .run(status, submittedAt !== undefined ? submittedAt : existing.submitted_at, now(), brandId, id);
+  }
+
+  // ── Stage 3d: manufacturer capabilities & supplier matching ────────────
+
+  async upsertManufacturerCapability(c: NewManufacturerCapability) {
+    const existing = this.q(
+      `SELECT * FROM manufacturer_capabilities
+       WHERE company_id = ? AND category_slug = ? AND source_id = ?`,
+    ).get(c.companyId, c.categorySlug, c.sourceId) as any;
+    if (existing) {
+      // Merge: new evidence enriches the record, never wipes prior attributes.
+      const merged = {
+        ...parseJson<ManufacturerAttributes>(existing.attributes, {}),
+        ...(c.attributes ?? {}),
+      };
+      this.q(
+        "UPDATE manufacturer_capabilities SET attributes = ?, updated_at = ? WHERE id = ?",
+      ).run(JSON.stringify(merged), now(), existing.id);
+      return { capability: capabilityFromRow(this.q("SELECT * FROM manufacturer_capabilities WHERE id = ?").get(existing.id)), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO manufacturer_capabilities (id, company_id, category_slug, attributes, source_id)
+       VALUES (?, ?, ?, ?, ?)`,
+    ).run(id, c.companyId, c.categorySlug, JSON.stringify(c.attributes ?? {}), c.sourceId);
+    return { capability: capabilityFromRow(this.q("SELECT * FROM manufacturer_capabilities WHERE id = ?").get(id)), created: true };
+  }
+
+  async listManufacturerCapabilities(opts?: { companyId?: string; categorySlug?: string; limit?: number }) {
+    const where: string[] = [];
+    const params: (string | number)[] = [];
+    if (opts?.companyId) { where.push("company_id = ?"); params.push(opts.companyId); }
+    if (opts?.categorySlug) { where.push("category_slug = ?"); params.push(opts.categorySlug); }
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    const rows = this.q(
+      `SELECT * FROM manufacturer_capabilities ${whereSql} ORDER BY created_at DESC LIMIT ?`,
+    ).all(...params, opts?.limit ?? 500) as any[];
+    return rows.map(capabilityFromRow);
+  }
+
+  async upsertSupplierMatch(m: NewSupplierMatch) {
+    const existing = this.q(
+      `SELECT * FROM supplier_matches
+       WHERE requirement_id = ? AND manufacturer_company_id = ? AND brand_id = ?`,
+    ).get(m.requirementId, m.manufacturerCompanyId, m.brandId) as any;
+    if (existing) {
+      // Re-score refreshes match data only — the human review status survives.
+      this.q(
+        `UPDATE supplier_matches SET match_score = ?, match_explanation = ?,
+          price_position = ?, quality_notes = ?, compliance_notes = ?,
+          delivery_notes = ?, updated_at = ?
+        WHERE id = ?`,
+      ).run(m.matchScore, JSON.stringify(m.matchExplanation ?? {}),
+        m.pricePosition, m.qualityNotes, m.complianceNotes, m.deliveryNotes,
+        now(), existing.id);
+      return { match: matchFromRow(this.q("SELECT * FROM supplier_matches WHERE id = ?").get(existing.id)), created: false };
+    }
+    const id = uuid();
+    this.q(
+      `INSERT INTO supplier_matches (id, requirement_id, manufacturer_company_id,
+        brand_id, match_score, match_explanation, price_position, quality_notes,
+        compliance_notes, delivery_notes, status)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, m.requirementId, m.manufacturerCompanyId, m.brandId, m.matchScore,
+      JSON.stringify(m.matchExplanation ?? {}), m.pricePosition, m.qualityNotes,
+      m.complianceNotes, m.deliveryNotes, m.status ?? "new");
+    return { match: matchFromRow(this.q("SELECT * FROM supplier_matches WHERE id = ?").get(id)), created: true };
+  }
+
+  async listSupplierMatches(brandId: string, opts?: { requirementId?: string; status?: SupplierMatchStatus; limit?: number; offset?: number }) {
+    const where = ["brand_id = ?"];
+    const params: (string | number)[] = [brandId];
+    if (opts?.requirementId) { where.push("requirement_id = ?"); params.push(opts.requirementId); }
+    if (opts?.status) { where.push("status = ?"); params.push(opts.status); }
+    const whereSql = `WHERE ${where.join(" AND ")}`;
+    const total = (this.q(`SELECT COUNT(*) AS c FROM supplier_matches ${whereSql}`).get(...params) as any).c as number;
+    const rows = this.q(
+      `SELECT * FROM supplier_matches ${whereSql}
+       ORDER BY match_score DESC NULLS LAST, created_at DESC LIMIT ? OFFSET ?`,
+    ).all(...params, opts?.limit ?? 200, opts?.offset ?? 0) as any[];
+    return { items: rows.map(matchFromRow), total };
+  }
+
+  async setSupplierMatchStatus(brandId: string, matchId: string, status: SupplierMatchStatus) {
+    this.q("UPDATE supplier_matches SET status = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
+      .run(status, now(), brandId, matchId);
+  }
+
   close() {
     this.db.close();
   }
@@ -1162,6 +1860,12 @@ function contactFromRow(r: any): Contact {
     sourceId: r.source_id, reviewStatus: r.review_status,
     phone: r.phone ?? null, discoveredBy: r.discovered_by ?? null,
     flags: parseJson<string[]>(r.flags, []),
+    publishedTitle: r.published_title ?? null,
+    authorityClass: r.authority_class ?? null,
+    authorityConfidence: r.authority_confidence ?? null,
+    authoritySourceId: r.authority_source_id ?? null,
+    authorityClassifiedAt: r.authority_classified_at ?? null,
+    authorityVerifiedAt: r.authority_verified_at ?? null,
     createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
@@ -1232,5 +1936,226 @@ function tenderRelevanceFromRow(r: any): TenderBrandRelevance {
     matchedKeywords: parseJson<string[]>(r.matched_keywords, []),
     relevance: r.relevance ?? null, explanation: r.explanation ?? null,
     status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+
+function boolInt(v: boolean | null): number | null {
+  return v === null ? null : v ? 1 : 0;
+}
+
+function nullableBool(v: unknown): boolean | null {
+  return v === null || v === undefined ? null : !!v;
+}
+
+function sroFromRow(r: any): SupplierRegistrationOpportunity {
+  return {
+    id: r.id, countryCode: r.country_code, region: r.region ?? null, jurisdiction: r.jurisdiction ?? null,
+    institution: r.institution, portalName: r.portal_name ?? null,
+    registrationUrl: r.registration_url ?? null, instructionsUrl: r.instructions_url ?? null,
+    supplierCategory: r.supplier_category ?? "",
+    commodityCodes: parseJson<string[]>(r.commodity_codes, []),
+    eligibilityClass: r.eligibility_class,
+    acceptedSupplierCountries: r.accepted_supplier_countries === null || r.accepted_supplier_countries === undefined
+      ? null : parseJson<string[]>(r.accepted_supplier_countries, []),
+    localIncorporationRequired: nullableBool(r.local_incorporation_required),
+    localRepresentativeRequired: nullableBool(r.local_representative_required),
+    localTaxRegistrationRequired: nullableBool(r.local_tax_registration_required),
+    internationalBankAccepted: nullableBool(r.international_bank_accepted),
+    localLanguageRequired: nullableBool(r.local_language_required),
+    requiredCertifications: parseJson<string[]>(r.required_certifications, []),
+    registrationFeeAmount: r.registration_fee_amount ?? null,
+    registrationFeeCurrency: r.registration_fee_currency ?? null,
+    registrationDuration: r.registration_duration ?? null,
+    renewalNotes: r.renewal_notes ?? null,
+    registrationModel: r.registration_model,
+    opensAt: r.opens_at ?? null, closesAt: r.closes_at ?? null,
+    sourceId: r.source_id ?? null,
+    verificationStatus: r.verification_status,
+    lastCheckedAt: r.last_checked_at ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function srrFromRow(r: any): SupplierRegistrationRequirement {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, requirementType: r.requirement_type,
+    name: r.name, mandatory: !!r.mandatory, appliesTo: parseJson<string[]>(r.applies_to, []),
+    notes: r.notes ?? null, createdAt: r.created_at,
+  };
+}
+
+function srbrFromRow(r: any): SupplierRegistrationBrandRelevance {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, brandId: r.brand_id,
+    matchedCategories: parseJson<string[]>(r.matched_categories, []),
+    relevance: r.relevance ?? null, explanation: r.explanation ?? null,
+    status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function sdlFromRow(r: any): SupplierDocument {
+  return {
+    id: r.id, brandId: r.brand_id, category: r.category, name: r.name,
+    storagePath: r.storage_path, issuedAt: r.issued_at ?? null, expiresAt: r.expires_at ?? null,
+    verificationStatus: r.verification_status, uploadedBy: r.uploaded_by ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function sraFromRow(r: any): SupplierRegistrationApplication {
+  return {
+    id: r.id, brandId: r.brand_id, opportunityId: r.opportunity_id,
+    status: r.status, eligibilityStatus: r.eligibility_status ?? null,
+    missingRequirements: parseJson<string[]>(r.missing_requirements, []),
+    blockingRequirements: parseJson<string[]>(r.blocking_requirements, []),
+    nextAction: r.next_action ?? null, humanDecisionAt: r.human_decision_at ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function coverageFromRow(r: any): DocumentCoverage {
+  return {
+    applicationId: r.application_id, requirementId: r.requirement_id,
+    documentId: r.document_id ?? null, brandId: r.brand_id, coverage: r.coverage,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function sreFromRow(r: any): SupplierRegistrationEvent {
+  return {
+    id: r.id, opportunityId: r.opportunity_id ?? null, applicationId: r.application_id ?? null,
+    brandId: r.brand_id ?? null, field: r.field, oldValue: r.old_value ?? null,
+    newValue: r.new_value ?? null, createdAt: r.created_at,
+  };
+}
+
+function awardFromRow(r: any): ContractAward {
+  return {
+    id: r.id, portal: r.portal, identityKey: r.identity_key,
+    portalAwardId: r.portal_award_id ?? null, noticeRef: r.notice_ref ?? null,
+    tenderId: r.tender_id ?? null, title: r.title, institution: r.institution,
+    countryCode: r.country_code ?? null, totalValue: r.total_value ?? null,
+    currency: r.currency ?? null, publishedAt: r.published_at ?? null,
+    sourceId: r.source_id, raw: parseJson<Record<string, unknown>>(r.raw, {}),
+    firstSeenAt: r.first_seen_at, lastSeenAt: r.last_seen_at,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function lotFromRow(r: any): AwardLot {
+  return {
+    id: r.id, awardId: r.award_id, lotKey: r.lot_key, lotNumber: r.lot_number ?? null,
+    title: r.title ?? null, scope: r.scope ?? null,
+    winnerCompanyId: r.winner_company_id ?? null, winnerNameRaw: r.winner_name_raw ?? null,
+    winnerResolvedAt: r.winner_resolved_at ?? null,
+    lotValue: r.lot_value ?? null, currency: r.currency ?? null,
+    contractDuration: r.contract_duration ?? null, awardedAt: r.awarded_at ?? null,
+    sourceId: r.source_id ?? null, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function roleFromRow(r: any): CompanyRoleRecord {
+  return { id: r.id, companyId: r.company_id, role: r.role, sourceId: r.source_id, createdAt: r.created_at };
+}
+
+function categoryFromRow(r: any): ProductCategory {
+  return {
+    slug: r.slug, label: r.label,
+    brandRelevance: parseJson<Record<string, string[]>>(r.brand_relevance, {}),
+    active: !!r.active, createdAt: r.created_at,
+  };
+}
+
+function requirementFromRow(r: any): ProductRequirement {
+  return {
+    id: r.id, identityKey: r.identity_key, buyerCompanyId: r.buyer_company_id,
+    awardLotId: r.award_lot_id ?? null, categorySlug: r.category_slug,
+    description: r.description,
+    specifications: parseJson<Record<string, unknown>>(r.specifications, {}),
+    quantity: r.quantity ?? null, unit: r.unit ?? null,
+    targetPrice: r.target_price ?? null, currency: r.currency ?? null,
+    targetDeliveryDate: r.target_delivery_date ?? null,
+    demandClass: r.demand_class, sourceId: r.source_id,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function taskFromRow(r: any): ResearchTask {
+  return {
+    id: r.id, kind: r.kind, companyId: r.company_id ?? null, awardLotId: r.award_lot_id ?? null,
+    status: r.status, payload: parseJson<Record<string, unknown>>(r.payload, {}),
+    attempts: r.attempts, lastError: r.last_error ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function opportunityFromRow(r: any): CommercialOpportunity {
+  return {
+    id: r.id, brandId: r.brand_id, buyerCompanyId: r.buyer_company_id,
+    requirementId: r.requirement_id ?? null, awardLotId: r.award_lot_id ?? null,
+    registrationOpportunityId: r.registration_opportunity_id ?? null,
+    primaryContactId: r.primary_contact_id ?? null,
+    origin: r.origin, stage: r.stage, demandClass: r.demand_class,
+    estimatedValue: r.estimated_value ?? null, currency: r.currency ?? null,
+    valueBasis: r.value_basis ?? null, estimatedQuantity: r.estimated_quantity ?? null,
+    targetDeliveryDate: r.target_delivery_date ?? null,
+    commercialFit: r.commercial_fit ?? null, confidence: r.confidence ?? null,
+    scoreExplanation: parseJson<Record<string, unknown>>(r.score_explanation, {}),
+    nextAction: r.next_action ?? null, ownerUserId: r.owner_user_id ?? null,
+    humanDecisionAt: r.human_decision_at ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function eventFromRow(r: any): OpportunityEvent {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, brandId: r.brand_id,
+    field: r.field, oldValue: r.old_value ?? null, newValue: r.new_value ?? null,
+    actorId: r.actor_id ?? null, createdAt: r.created_at,
+  };
+}
+
+function rfqFromRow(r: any): Rfq {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, brandId: r.brand_id,
+    receivedAt: r.received_at, reference: r.reference ?? null,
+    specifications: parseJson<Record<string, unknown>>(r.specifications, {}),
+    quantities: parseJson<Record<string, unknown>>(r.quantities, {}),
+    targetPrice: r.target_price ?? null, currency: r.currency ?? null,
+    responseDeadline: r.response_deadline ?? null, sourceId: r.source_id ?? null,
+    status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function quotationFromRow(r: any): Quotation {
+  return {
+    id: r.id, opportunityId: r.opportunity_id, rfqId: r.rfq_id ?? null,
+    brandId: r.brand_id,
+    items: parseJson<Record<string, unknown>>(r.items, {}),
+    totalAmount: r.total_amount ?? null, currency: r.currency ?? null,
+    status: r.status, submittedAt: r.submitted_at ?? null, notes: r.notes ?? null,
+    createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function capabilityFromRow(r: any): ManufacturerCapability {
+  return {
+    id: r.id, companyId: r.company_id, categorySlug: r.category_slug,
+    attributes: parseJson<ManufacturerAttributes>(r.attributes, {}),
+    sourceId: r.source_id, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function matchFromRow(r: any): SupplierMatch {
+  return {
+    id: r.id, requirementId: r.requirement_id,
+    manufacturerCompanyId: r.manufacturer_company_id, brandId: r.brand_id,
+    matchScore: r.match_score ?? null,
+    matchExplanation: parseJson<Record<string, unknown>>(r.match_explanation, {}),
+    pricePosition: r.price_position ?? null,
+    qualityNotes: r.quality_notes ?? null, complianceNotes: r.compliance_notes ?? null,
+    deliveryNotes: r.delivery_notes ?? null, status: r.status,
+    createdAt: r.created_at, updatedAt: r.updated_at,
   };
 }
