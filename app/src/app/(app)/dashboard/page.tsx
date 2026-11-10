@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { countryName } from "@/lib/countries";
 import { formatDate } from "@/lib/utils";
 import { DailyTargets } from "./daily-targets";
-import { ArrowRight, Radar } from "lucide-react";
+import { ArrowRight, Radar, Building2, ClipboardCheck, DatabaseZap } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -32,23 +32,23 @@ export default async function DashboardPage() {
     year: "numeric",
   });
 
-  const groups: { title: string; metrics: { label: string; value: number; hint: string }[] }[] = [
+  const groups: { title: string; icon: typeof Radar; tint: string; metrics: { label: string; value: number; hint: string }[] }[] = [
     {
-      title: "Prospecting",
+      title: "Prospecting", icon: Building2, tint: "text-sky-400",
       metrics: [
         { label: "Discovered", value: stats.totalCompanies, hint: "companies linked to this business" },
         { label: "New", value: stats.byStatus.new, hint: "awaiting triage" },
       ],
     },
     {
-      title: "Review & approval",
+      title: "Review & approval", icon: ClipboardCheck, tint: "text-emerald-400",
       metrics: [
         { label: "Needs review", value: stats.byStatus.needs_review, hint: "flagged for a human decision" },
         { label: "Approved", value: stats.byStatus.approved, hint: "qualified prospects" },
       ],
     },
     {
-      title: "Discovery jobs",
+      title: "Discovery jobs", icon: DatabaseZap, tint: "text-violet-400",
       metrics: [
         { label: "In progress", value: stats.jobs.queued + stats.jobs.running, hint: `of ${stats.jobs.total} total` },
         { label: "Duplicates caught", value: stats.duplicates, hint: `${stats.jobs.failed} failed` },
@@ -76,9 +76,11 @@ export default async function DashboardPage() {
       {/* KPI groups */}
       <div className="grid gap-4 md:grid-cols-3">
         {groups.map((g) => (
-          <Card key={g.title}>
+          <Card key={g.title} className="card-hover">
             <CardHeader className="border-b px-5 py-3">
-              <CardTitle className="text-sm font-semibold">{g.title}</CardTitle>
+              <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+                <g.icon className={`h-4 w-4 ${g.tint}`} /> {g.title}
+              </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-2 divide-x p-0">
               {g.metrics.map((m, i) => (

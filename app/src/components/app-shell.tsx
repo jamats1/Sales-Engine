@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ThemeSwitcher } from "@/components/theme-switcher";
+import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/ui/button";
 
 interface NavEntry {
@@ -90,11 +91,6 @@ function pageTitle(pathname: string): string {
   return "AI Sales";
 }
 
-function initials(name: string | null, email: string): string {
-  const src = (name ?? email).trim();
-  return src.slice(0, 1).toUpperCase();
-}
-
 export function AppShell({
   user,
   brands,
@@ -156,25 +152,31 @@ export function AppShell({
 
       <div className={cn("border-b px-3 py-3", collapsed && "px-2")}>
         {collapsed ? (
-          <div className="flex h-9 items-center justify-center rounded-md border bg-muted/50 text-[11px] font-semibold" title={activeBrandName}>
-            {activeBrandName.slice(0, 2).toUpperCase()}
+          <div className="flex justify-center" title={activeBrandName}>
+            <Avatar name={activeBrandName} size="sm" />
           </div>
         ) : (
-          <form action={switchBrandAction}>
-            <label className="field-label text-muted-foreground">Business workspace</label>
-            <div className="flex gap-1.5">
-              <select
-                name="brandId"
-                defaultValue={activeBrandId}
-                className="h-9 w-full rounded-md border border-input bg-background px-2 text-[13px]"
-              >
-                {brands.map((b) => (
-                  <option key={b.id} value={b.id}>{b.name}</option>
-                ))}
-              </select>
-              <Button type="submit" variant="outline" size="sm" className="h-9">Switch</Button>
+          <div className="rounded-lg border bg-secondary/50 p-2.5">
+            <div className="mb-2 flex items-center gap-2">
+              <Avatar name={activeBrandName} size="sm" />
+              <span className="truncate text-[13px] font-semibold">{activeBrandName}</span>
             </div>
-          </form>
+            <form action={switchBrandAction}>
+              <label className="mb-1 block text-[10.5px] font-medium uppercase tracking-wide text-muted-foreground/70">Business workspace</label>
+              <div className="flex gap-1.5">
+                <select
+                  name="brandId"
+                  defaultValue={activeBrandId}
+                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-[12.5px]"
+                >
+                  {brands.map((b) => (
+                    <option key={b.id} value={b.id}>{b.name}</option>
+                  ))}
+                </select>
+                <Button type="submit" variant="outline" size="sm" className="h-8 px-2.5 text-xs">Switch</Button>
+              </div>
+            </form>
+          </div>
         )}
       </div>
 
@@ -222,9 +224,7 @@ export function AppShell({
           aria-haspopup="menu"
           aria-expanded={menuOpen}
         >
-          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary/10 text-[13px] font-semibold text-primary">
-            {initials(user.name, user.email)}
-          </span>
+          <Avatar name={user.name} email={user.email} size="md" />
           {!collapsed && (
             <>
               <span className="min-w-0 flex-1">

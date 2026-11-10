@@ -14,7 +14,9 @@ function resolve(theme: Theme): "light" | "dark" {
 }
 
 function apply(theme: Theme) {
-  document.documentElement.classList.toggle("dark", resolve(theme) === "dark");
+  const dark = resolve(theme) === "dark";
+  document.documentElement.classList.toggle("dark", dark);
+  document.documentElement.classList.toggle("light", !dark);
 }
 
 export function setTheme(theme: Theme) {

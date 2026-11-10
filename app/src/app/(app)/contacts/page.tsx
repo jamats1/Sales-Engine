@@ -3,6 +3,7 @@ import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import { setContactReviewAction, verifyContactEmailAction } from "@/server/actions";
 import { Badge } from "@/components/ui/badge";
+import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
@@ -92,52 +93,57 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
           {items.length === 0 ? (
             <p className="p-6 text-sm text-muted-foreground">No contacts recorded{filter ? ` with status "${filter}"` : ""}.</p>
           ) : (
-            <table className="w-full text-sm">
+            <table className="data-table">
               <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-6 font-medium">Name</th>
-                  <th className="font-medium">Role</th>
-                  <th className="font-medium">Company</th>
-                  <th className="font-medium">Email</th>
-                  <th className="font-medium">Email status</th>
-                  <th className="font-medium">Confidence</th>
-                  <th className="font-medium">Review</th>
-                  <th className="font-medium">Added</th>
-                  {canEdit && <th className="pr-6 font-medium">Actions</th>}
+                <tr>
+                  <th className="pl-2">Name</th>
+                  <th>Role</th>
+                  <th>Company</th>
+                  <th>Email</th>
+                  <th>Email status</th>
+                  <th>Confidence</th>
+                  <th>Review</th>
+                  <th>Added</th>
+                  {canEdit && <th className="text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody>
                 {items.map((c) => (
-                  <tr key={c.id} className="border-b align-top last:border-0">
-                    <td className="py-2 pl-6">
-                      <div className="font-medium">{c.fullName}</div>
-                      {c.profileUrl && (
-                        <a href={c.profileUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">profile ↗</a>
-                      )}
+                  <tr key={c.id}>
+                    <td>
+                      <div className="flex items-center gap-2.5">
+                        <Avatar name={c.fullName} email={c.email} size="sm" />
+                        <div>
+                          <div className="font-medium">{c.fullName}</div>
+                          {c.profileUrl && (
+                            <a href={c.profileUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">profile ↗</a>
+                          )}
+                        </div>
+                      </div>
                     </td>
-                    <td className="pr-3">
+                    <td>
                       <div>{c.role ?? "—"}</div>
                       {c.department && <div className="text-xs text-muted-foreground">{c.department}</div>}
                     </td>
-                    <td className="pr-3">
+                    <td>
                       <Link href={`/companies/${c.companyId}`} className="text-primary hover:underline">
                         {c.companyName ?? "—"}
                       </Link>
                     </td>
-                    <td className="pr-3 text-xs">{c.email ?? "—"}</td>
-                    <td className="pr-3">
+                    <td className="text-xs">{c.email ?? "—"}</td>
+                    <td>
                       <Badge variant={emailBadgeVariant(c.emailStatus)}>{c.emailStatus}</Badge>
                       {c.discoveredBy && (
                         <div className="mt-0.5 text-[10px] text-muted-foreground">via {c.discoveredBy}</div>
                       )}
                     </td>
-                    <td className="pr-3 text-xs">{c.confidence ?? "—"}</td>
-                    <td className="pr-3">
+                    <td className="text-xs">{c.confidence ?? "—"}</td>
+                    <td>
                       <Badge variant={c.reviewStatus === "approved" ? "success" : c.reviewStatus === "rejected" ? "destructive" : "warning"}>
                         {c.reviewStatus}
                       </Badge>
                     </td>
-                    <td className="whitespace-nowrap pr-3 text-xs">{formatDate(c.createdAt)}</td>
+                    <td className="whitespace-nowrap text-xs">{formatDate(c.createdAt)}</td>
                     {canEdit && (
                       <td className="whitespace-nowrap pr-6">
                         <div className="flex gap-1">
