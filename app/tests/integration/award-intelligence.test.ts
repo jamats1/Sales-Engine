@@ -225,7 +225,7 @@ describe("review fixes: winner roles, failure visibility, unnumbered lots", () =
   });
 
   it("FIX 2: garbage winner name is legitimately unresolved — no throw, no company created", async () => {
-    const companiesBefore = (await repo.listAwardLots({})).length;
+    const companiesBefore = await repo.countCompanies(); // global registry size
     const result = await ingestAwardNotice(repo, {
       portal: "ungm", portalAwardId: "UNGM-AWD-2",
       title: "Office Supplies", institution: "UNDP", countryCode: "XX",
@@ -234,7 +234,7 @@ describe("review fixes: winner roles, failure visibility, unnumbered lots", () =
     });
     expect(result.lots[0]!.resolution).toBe("unresolved");
     expect(result.lots[0]!.lot.winnerCompanyId).toBeNull();
-    expect(companiesBefore).toBeGreaterThanOrEqual(0);
+    expect(await repo.countCompanies()).toBe(companiesBefore); // no junk company row
   });
 
   it("FIX 2: database / infrastructure failures propagate — never swallowed into 'unresolved'", async () => {
@@ -278,6 +278,28 @@ describe("review fixes: winner roles, failure visibility, unnumbered lots", () =
     expect(lots).toHaveLength(3);
     const roles = await repo.listCompanyRoles([...companyIds][0]!);
     expect(roles.filter((r) => r.role === "tender_winner")).toHaveLength(1);
+  });
+
+  it("EDGE CASE: unnumbered lots with NO title and NO scope are indistinguishable — documented limitation", async () => {
+    // When the portal publishes neither lot numbers nor any descriptive
+    // text, two same-winner lots carry zero distinguishing information.
+    // We cannot invent identity, so they dedupe onto ONE row (safe
+    // direction: no duplicates) — genuinely distinct content-free lots
+    // cannot be separated without an official lot identifier.
+    const notice: AwardNoticeInput = {
+      portal: "tenders_ng", portalAwardId: "NG-AWD-5",
+      title: "General Supplies", institution: "State Ministry", countryCode: "NG",
+      sourceId,
+      lots: [
+        { lotNumber: null, winnerNameRaw: "Lagos General Trading" },
+        { lotNumber: null, winnerNameRaw: "Lagos General Trading" },
+      ],
+    };
+    const result = await ingestAwardNotice(repo, notice);
+    expect(result.lots).toHaveLength(2); // two input lots processed
+    const stored = await repo.listAwardLots({ awardId: result.award.id });
+    expect(stored).toHaveLength(1); // but they collapse to one row — documented
+    expect(result.lots[0]!.lot.id).toBe(result.lots[1]!.lot.id);
   });
 });
 

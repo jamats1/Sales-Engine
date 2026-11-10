@@ -188,6 +188,11 @@ export class SqliteRepository implements Repository {
     return r ? companyFromRow(r) : null;
   }
 
+  async countCompanies(): Promise<number> {
+    const r = this.q("SELECT COUNT(*) AS n FROM companies").get() as any;
+    return r.n as number;
+  }
+
   async insertCompany(c: NewCompany): Promise<Company> {
     const id = uuid();
     this.q(

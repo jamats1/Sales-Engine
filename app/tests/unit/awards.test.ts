@@ -64,6 +64,14 @@ describe("award lot keys: distinct lots never collapse", () => {
     const b = awardLotKey({ lotNumber: null, winnerNameRaw: " Acme  Construction ", title: " borehole  pumps ", scope: "Supply only" });
     expect(a).toBe(b);
   });
+
+  it("EDGE CASE: same winner, no lot number, no title, no scope → identical keys (documented limitation)", () => {
+    // No distinguishing information exists — keys MUST be equal so the lots
+    // dedupe rather than duplicate. We never invent identity.
+    const a = awardLotKey({ lotNumber: null, winnerNameRaw: "Acme Construction" });
+    const b = awardLotKey({ lotNumber: null, winnerNameRaw: "acme construction" });
+    expect(a).toBe(b);
+  });
 });
 
 describe("requirement identity", () => {

@@ -14,6 +14,12 @@
  * a hash of the lot's title + scope keeps distinct lots (e.g. the same
  * winner awarded several unnumbered lots) from collapsing into one row,
  * while identical re-ingestion still dedupes.
+ *
+ * DOCUMENTED LIMITATION: an unnumbered lot whose title AND scope are both
+ * unpublished carries no distinguishing information beyond the winner name.
+ * Two such lots for the same winner are INDISTINGUISHABLE and dedupe onto
+ * one row. We never invent identity — without an official lot identifier,
+ * content-free lots cannot be separated (safe direction: no duplicates).
  */
 
 import { createHash } from "node:crypto";

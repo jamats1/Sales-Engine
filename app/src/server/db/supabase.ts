@@ -253,6 +253,12 @@ export class SupabaseRepository implements Repository {
     return r ? companyFromRow(r) : null;
   }
 
+  async countCompanies(): Promise<number> {
+    const r = await this.sb.from("companies").select("id", { count: "exact", head: true });
+    if (r.error) throw new Error(`Supabase: ${r.error.message}`);
+    return r.count ?? 0;
+  }
+
   async insertCompany(c: NewCompany): Promise<Company> {
     const r = this.must(await this.sb.from("companies").insert({
       canonical_name: c.canonicalName, display_name: c.displayName,

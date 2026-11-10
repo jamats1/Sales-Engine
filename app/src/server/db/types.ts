@@ -524,6 +524,8 @@ export interface Repository {
   // ── companies ──────────────────────────────────────────────
   findCompanyByDomain(domain: string): Promise<Company | null>;
   findCompanyByNameCountry(canonicalName: string, countryCode: string | null): Promise<Company | null>;
+  /** Global registry size — used by ingestion integrity checks. */
+  countCompanies(): Promise<number>;
   insertCompany(c: NewCompany): Promise<Company>;
   updateCompany(brandId: string, companyId: string, patch: Partial<NewCompany>, actorId: string | null): Promise<void>;
   getBrandCompany(brandId: string, companyId: string): Promise<BrandCompany | null>;
