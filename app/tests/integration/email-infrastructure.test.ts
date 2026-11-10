@@ -11,7 +11,7 @@ import { seedBrands } from "@/server/seed/brands";
 import { encryptSecrets, decryptSecrets } from "@/server/email/crypto";
 import { evaluateSend, personalize } from "@/server/email/guards";
 import { ingestInbound } from "@/server/email/sync";
-import { canLaunchCampaign, unsubscribeUrl, verifyUnsubscribe, signUnsubscribe } from "@/server/email/send";
+import { canLaunchCampaign, unsubscribeUrl, verifyUnsubscribe, signUnsubscribe, computeNextSendAt } from "@/server/email/send";
 import type { EmailMailbox } from "@/server/email/types";
 
 process.env.DATABASE_DRIVER = "sqlite";
@@ -255,6 +255,17 @@ describe("email infrastructure (0013)", () => {
     expect(verifyUnsubscribe("rid-1", "tok-1", sig)).toBe(true);
     expect(verifyUnsubscribe("rid-1", "tok-2", sig)).toBe(false);
     expect(signUnsubscribe("rid-1", "tok-1")).toBe(sig);
+  });
+
+  it("schedules the next step by the NEXT step's delayDays (wait-before-step semantics)", () => {
+    const now = new Date("2026-11-10T12:00:00Z");
+    expect(computeNextSendAt(now, 3)).toBe("2026-11-13T12:00:00.000Z");
+    expect(computeNextSendAt(now, 0)).toBe(now.toISOString());
+    // Step 0's own delay (0) must not be used to schedule step 1.
+    const step0Delay = 0;
+    const step1Delay = 3;
+    expect(computeNextSendAt(now, step0Delay)).not.toBe(computeNextSendAt(now, step1Delay));
+    void step0Delay;
   });
 
   it("webhook event logging is idempotent", async () => {

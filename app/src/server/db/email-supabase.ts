@@ -275,14 +275,19 @@ export const emailSupabaseMethods: Pick<Repository,
   async listDueRecipients(nowIso: string, limit: number) {
     const sb = (this as any).sb as Sb;
     // Two-step: active campaigns, then due recipients within them (PostgREST
-    // can't join-filter on another table's columns in one go here).
+    // can't join-filter on another table's columns in one go here). NULL
+    // schedule_at / next_send_at means "not scheduled yet" and MUST be
+    // treated as due — a plain .lte() would silently exclude NULLs (the
+    // SQLite query uses explicit IS NULL OR ... for the same reason).
     const { data: campaigns, error: cErr } = await sb.from("email_campaigns")
-      .select("id").eq("status", "active").lte("schedule_at", nowIso);
+      .select("id").eq("status", "active")
+      .or(`schedule_at.lte.${nowIso},schedule_at.is.null`);
     if (cErr) throw new Error(`Supabase: ${cErr.message}`);
     const ids = (campaigns ?? []).map((c: any) => c.id);
     if (!ids.length) return [];
     const { data, error } = await sb.from("email_campaign_recipients").select("*")
-      .in("campaign_id", ids).eq("status", "pending").lte("next_send_at", nowIso)
+      .in("campaign_id", ids).eq("status", "pending")
+      .or(`next_send_at.lte.${nowIso},next_send_at.is.null`)
       .order("next_send_at", { ascending: true, nullsFirst: true }).limit(limit);
     if (error) throw new Error(`Supabase: ${error.message}`);
     return (data ?? []).map(recipientFromRow);
@@ -559,15 +564,25 @@ export const emailSupabaseMethods: Pick<Repository,
   },
   async getContactBrief(contactId: string) {
     const sb = (this as any).sb as Sb;
+    // contacts has no direct FK to companies (composite FK via
+    // brand_companies), so embedding companies here is unresolvable for
+    // PostgREST — resolve the company in a second query instead.
     const { data, error } = await sb.from("contacts")
-      .select("email, full_name, role, companies(display_name, industry, country_code, website)")
+      .select("email, full_name, role, company_id")
       .eq("id", contactId).maybeSingle();
     if (error) throw new Error(`Supabase: ${error.message}`);
     if (!data) return null;
+    let company: any = null;
+    if (data.company_id) {
+      const res = await sb.from("companies")
+        .select("display_name, industry, country_code, website")
+        .eq("id", data.company_id).maybeSingle();
+      if (!res.error) company = res.data;
+    }
     return {
       email: data.email ?? null, fullName: data.full_name ?? null, title: data.role ?? null,
-      companyName: data.companies?.display_name ?? null, industry: data.companies?.industry ?? null,
-      country: data.companies?.country_code ?? null, website: data.companies?.website ?? null,
+      companyName: company?.display_name ?? null, industry: company?.industry ?? null,
+      country: company?.country_code ?? null, website: company?.website ?? null,
     };
   },
 };

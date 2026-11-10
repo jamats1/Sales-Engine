@@ -45,6 +45,11 @@ export interface SendOneResult {
   messageId?: string;
 }
 
+/** delayDays = "wait N days before this step". Exported for unit testing. */
+export function computeNextSendAt(now: Date, nextStepDelayDays: number): string {
+  return new Date(now.getTime() + nextStepDelayDays * 86_400_000).toISOString();
+}
+
 /**
  * Send the recipient's current sequence step. Idempotent by contract: the
  * caller only invokes this for recipients in "pending" status, and a
@@ -127,14 +132,16 @@ export async function sendCampaignStep(
     await repo.addEvent({ brandId: campaign.brandId, messageId, type: "sent", provider: mailbox!.provider, payload: { providerMessageId } });
 
     const steps = await repo.listSequenceSteps(campaign.id);
-    const hasNext = steps.some((s) => s.stepIndex === recipient.currentStep + 1);
+    const nextStep = steps.find((s) => s.stepIndex === recipient.currentStep + 1);
     const now = new Date();
-    const nextAt = hasNext
-      ? new Date(now.getTime() + step!.delayDays * 86_400_000).toISOString()
+    // delayDays means "wait N days BEFORE this step", so the next send is
+    // scheduled by the NEXT step's delay — not the one just sent.
+    const nextAt = nextStep
+      ? computeNextSendAt(now, nextStep.delayDays)
       : null;
     await repo.updateRecipient(recipient.id, {
-      status: hasNext ? "pending" : "sent",
-      currentStep: hasNext ? recipient.currentStep + 1 : recipient.currentStep,
+      status: nextStep ? "pending" : "sent",
+      currentStep: nextStep ? recipient.currentStep + 1 : recipient.currentStep,
       sentCount: recipient.sentCount + 1,
       nextSendAt: nextAt,
       lastEventAt: now.toISOString(),

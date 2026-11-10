@@ -75,6 +75,11 @@ export async function ingestInbound(
   },
 ): Promise<{ ingested: boolean; classification?: AiClassification }> {
   const repo = getRepository();
+  // Ignore echoes of our own outbound mail (some providers deliver a copy of
+  // sent mail back to the same mailbox, especially when sender == recipient).
+  if (msg.fromAddress.trim().toLowerCase() === mailbox.emailAddress.trim().toLowerCase()) {
+    return { ingested: false };
+  }
   const existing = await repo.getMessageByRfc(mailbox.id, msg.rfcMessageId);
   if (existing) return { ingested: false };
 
