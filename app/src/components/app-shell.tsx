@@ -5,11 +5,12 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import {
   Activity, Ban, BarChart3, Building2, Briefcase, CalendarClock, ChevronDown, ClipboardCheck,
-  Factory, Gavel, Globe2, Inbox as InboxIcon, LayoutDashboard, LogOut, Mail, Menu, PanelLeftClose,
-  PanelLeftOpen, Plug, Radar, Radio, Send, Settings, Target, Trophy, Users, FolderKanban,
+  Factory, Gavel, Globe2, Inbox as InboxIcon, LayoutDashboard, LogOut, Mail, Menu, Monitor,
+  Moon, PanelLeftClose, PanelLeftOpen, Plug, Radar, Radio, Send, Settings, Sun, Target, Trophy,
+  Users, FolderKanban,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { ThemeSwitcher } from "@/components/theme-switcher";
+import { getTheme, setTheme } from "@/components/theme-switcher";
 import { Avatar } from "@/components/avatar";
 import { Button } from "@/components/ui/button";
 
@@ -114,6 +115,11 @@ export function AppShell({
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [activeTheme, setActiveTheme] = useState<"light" | "dark" | "system">("system");
+
+  useEffect(() => {
+    setActiveTheme(getTheme());
+  }, []);
 
   useEffect(() => {
     try {
@@ -239,19 +245,44 @@ export function AppShell({
         {menuOpen && (
           <>
             <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden="true" />
-            <div className="absolute bottom-full left-2 right-2 z-50 mb-1 rounded-md border bg-card p-1.5 shadow-lg">
+            <div className="absolute bottom-full left-2 right-2 z-50 mb-1 w-72 rounded-md border bg-card p-2 shadow-lg">
               <div className="px-2 py-1.5">
                 <div className="text-[13px] font-medium">{user.name ?? user.email}</div>
                 <div className="truncate text-[11px] text-muted-foreground">{user.email}</div>
               </div>
-              <div className="my-1 border-t" />
+              <div className="my-1.5 border-t" />
               <Link href="/settings" onClick={() => setMenuOpen(false)} className="nav-item !mx-0">My Profile</Link>
               <Link href="/settings" onClick={() => setMenuOpen(false)} className="nav-item !mx-0">Preferences</Link>
-              <div className="flex items-center justify-between gap-2 px-2 py-1.5">
-                <span className="text-[13px] font-medium text-foreground/75">Theme</span>
-                <ThemeSwitcher />
+              <div className="flex items-center justify-between gap-3 px-2 py-2">
+                <span className="text-[12px] font-medium text-muted-foreground">Theme</span>
+                <div className="inline-flex gap-1">
+                  {([
+                    { value: "light" as const, Icon: Sun, label: "Light" },
+                    { value: "dark" as const, Icon: Moon, label: "Dark" },
+                    { value: "system" as const, Icon: Monitor, label: "System" },
+                  ]).map(({ value, Icon, label }) => (
+                    <button
+                      key={value}
+                      type="button"
+                      title={label}
+                      aria-label={`${label} theme`}
+                      onClick={() => {
+                        setActiveTheme(value);
+                        setTheme(value);
+                      }}
+                      className={cn(
+                        "flex h-7 w-7 items-center justify-center rounded-md transition-colors",
+                        activeTheme === value
+                          ? "bg-primary/15 text-primary"
+                          : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="h-3.5 w-3.5" />
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="my-1 border-t" />
+              <div className="my-1.5 border-t" />
               <form action={logoutAction}>
                 <button
                   type="submit"

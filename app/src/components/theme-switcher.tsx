@@ -66,17 +66,19 @@ export function ThemeSwitcher() {
           type="button"
           role="radio"
           aria-checked={theme === value}
+          aria-label={label + " theme"}
+          title={label}
           onClick={() => {
             setThemeState(value);
             setTheme(value);
           }}
           className={cn(
-            "flex items-center gap-1.5 rounded-[5px] px-2.5 py-1 text-xs font-medium transition-colors",
-            theme === value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+            "flex h-6 w-8 items-center justify-center rounded-[5px] transition-colors",
+            theme === value ? "bg-card text-foreground shadow-sm" : "text-muted-foreground hover:bg-card/60 hover:text-foreground",
           )}
         >
           <Icon className="h-3.5 w-3.5" />
-          {label}
+          <span className="sr-only">{label}</span>
         </button>
       ))}
     </div>

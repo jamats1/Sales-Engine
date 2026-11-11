@@ -4,6 +4,7 @@ import type { CompanyListQuery, CompanyStatus } from "@/server/db/types";
 import { CompaniesTable } from "./companies-table";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Building2 } from "lucide-react";
 import Link from "next/link";
 
 export const dynamic = "force-dynamic";
@@ -41,20 +42,25 @@ export default async function CompaniesPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">Companies — {ctx.brand.name}</h1>
-          <p className="text-sm text-muted-foreground">
-            {total} record{total === 1 ? "" : "s"} in this brand workspace
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 shadow-sm">
+            <Building2 className="h-5 w-5 text-sky-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Companies</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{total}</span> record{total === 1 ? "" : "s"} in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
         </div>
         <div className="flex gap-2">
-          <Button variant="outline" size="sm">
+          <Button variant="outline" size="sm" className="gap-1.5">
             <Link href={`/api/export/companies?${new URLSearchParams(Object.entries(sp).filter(([, v]) => v) as [string, string][]).toString()}`}>
               Export CSV
             </Link>
           </Button>
-          <Button variant="outline" size="sm">
+          <Button size="sm" className="gap-1.5">
             <Link href="/discovery">Import / discover</Link>
           </Button>
         </div>

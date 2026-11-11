@@ -38,3 +38,10 @@ export function countryName(code: string | null | undefined): string {
   if (!code) return "—";
   return COUNTRIES[code.toUpperCase()] ?? code;
 }
+
+/** Regional-indicator flag for an ISO 3166 alpha-2 code, "" for unknown. */
+export function countryFlag(code: string | null | undefined): string {
+  if (!code || !/^[A-Za-z]{2}$/.test(code)) return "";
+  const u = code.toUpperCase();
+  return String.fromCodePoint(0x1f1e6 + u.charCodeAt(0) - 65, 0x1f1e6 + u.charCodeAt(1) - 65);
+}

@@ -3,10 +3,15 @@ import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-import { countryName } from "@/lib/countries";
+import { countryName, countryFlag } from "@/lib/countries";
+import { Avatar } from "@/components/avatar";
+import { CompanyLogo } from "@/components/company-logo";
 import { formatDate } from "@/lib/utils";
 import { DailyTargets } from "./daily-targets";
-import { ArrowRight, Radar, Building2, ClipboardCheck, DatabaseZap } from "lucide-react";
+import {
+  ArrowRight, Radar, Building2, ClipboardCheck, DatabaseZap, TrendingUp, Users, Mail,
+  CheckCircle2, AlertCircle, Clock, Globe2, XCircle,
+} from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -32,26 +37,26 @@ export default async function DashboardPage() {
     year: "numeric",
   });
 
-  const groups: { title: string; icon: typeof Radar; tint: string; metrics: { label: string; value: number; hint: string }[] }[] = [
+  const groups: { title: string; icon: typeof Radar; tint: string; metrics: { label: string; value: number; hint: string; icon?: typeof TrendingUp }[] }[] = [
     {
       title: "Prospecting", icon: Building2, tint: "text-sky-400",
       metrics: [
-        { label: "Discovered", value: stats.totalCompanies, hint: "companies linked to this business" },
-        { label: "New", value: stats.byStatus.new, hint: "awaiting triage" },
+        { label: "Discovered", value: stats.totalCompanies, hint: "companies linked to this business", icon: Building2 },
+        { label: "New", value: stats.byStatus.new, hint: "awaiting triage", icon: Clock },
       ],
     },
     {
       title: "Review & approval", icon: ClipboardCheck, tint: "text-emerald-400",
       metrics: [
-        { label: "Needs review", value: stats.byStatus.needs_review, hint: "flagged for a human decision" },
-        { label: "Approved", value: stats.byStatus.approved, hint: "qualified prospects" },
+        { label: "Needs review", value: stats.byStatus.needs_review, hint: "flagged for a human decision", icon: AlertCircle },
+        { label: "Approved", value: stats.byStatus.approved, hint: "qualified prospects", icon: CheckCircle2 },
       ],
     },
     {
       title: "Discovery jobs", icon: DatabaseZap, tint: "text-violet-400",
       metrics: [
-        { label: "In progress", value: stats.jobs.queued + stats.jobs.running, hint: `of ${stats.jobs.total} total` },
-        { label: "Duplicates caught", value: stats.duplicates, hint: `${stats.jobs.failed} failed` },
+        { label: "In progress", value: stats.jobs.queued + stats.jobs.running, hint: `of ${stats.jobs.total} total`, icon: Radar },
+        { label: "Duplicates caught", value: stats.duplicates, hint: `${stats.jobs.failed} failed`, icon: AlertCircle },
       ],
     },
   ];
@@ -83,13 +88,19 @@ export default async function DashboardPage() {
               </CardTitle>
             </CardHeader>
             <CardContent className="grid grid-cols-2 divide-x p-0">
-              {g.metrics.map((m, i) => (
-                <div key={m.label} className={i === 1 ? "px-5 py-4" : "border-l-0 px-5 py-4"}>
-                  <div className="kpi-label">{m.label}</div>
-                  <div className="kpi-value mt-1.5">{m.value}</div>
-                  <div className="mt-1.5 text-xs text-muted-foreground">{m.hint}</div>
-                </div>
-              ))}
+              {g.metrics.map((m, i) => {
+                const MetricIcon = m.icon;
+                return (
+                  <div key={m.label} className={i === 1 ? "px-5 py-4" : "border-l-0 px-5 py-4"}>
+                    <div className="flex items-center gap-1.5">
+                      {MetricIcon && <MetricIcon className="h-3.5 w-3.5 text-muted-foreground/60" />}
+                      <div className="kpi-label">{m.label}</div>
+                    </div>
+                    <div className="kpi-value mt-1.5">{m.value.toLocaleString()}</div>
+                    <div className="mt-1.5 text-[11px] text-muted-foreground">{m.hint}</div>
+                  </div>
+                );
+              })}
             </CardContent>
           </Card>
         ))}
@@ -128,9 +139,17 @@ export default async function DashboardPage() {
           </CardHeader>
           <CardContent className="p-0">
             {stats.recentJobs.length === 0 ? (
-              <p className="p-5 text-sm text-muted-foreground">
-                Nothing here yet — create your first discovery job to start researching companies.
-              </p>
+              <div className="flex flex-col items-center justify-center py-10 text-center">
+                <DatabaseZap className="mb-2 h-8 w-8 text-muted-foreground/30" />
+                <p className="text-sm font-medium text-muted-foreground">No discovery jobs yet</p>
+                <p className="mt-1 text-xs text-muted-foreground/70">Create your first job to start researching companies.</p>
+                <Link
+                  href="/discovery"
+                  className="mt-3 inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+                >
+                  <Radar className="h-3.5 w-3.5" /> New discovery job
+                </Link>
+              </div>
             ) : (
               <div className="overflow-x-auto p-2">
                 <table className="data-table">
@@ -145,24 +164,46 @@ export default async function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {stats.recentJobs.map((j) => (
-                      <tr key={j.id}>
-                        <td className="pl-3">{formatDate(j.createdAt)}</td>
-                        <td className="capitalize">{j.filters.provider.replace("_", " ")}</td>
-                        <td>
-                          <Badge
-                            variant={
-                              j.status === "failed" ? "destructive" : j.status === "succeeded" ? "success" : "secondary"
-                            }
-                          >
-                            {j.status}
-                          </Badge>
-                        </td>
-                        <td className="text-right">{j.foundCount}</td>
-                        <td className="text-right">{j.acceptedCount}</td>
-                        <td className="text-right pr-3">{j.needsReviewCount}</td>
-                      </tr>
-                    ))}
+                    {stats.recentJobs.map((j) => {
+                      const providerLabel = j.filters.provider.replace("_", " ");
+                      const providerInitials = j.filters.provider.slice(0, 2).toUpperCase();
+                      const statusIcon =
+                        j.status === "succeeded" ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                        ) : j.status === "failed" ? (
+                          <XCircle className="h-3.5 w-3.5 text-destructive" />
+                        ) : j.status === "running" ? (
+                          <Clock className="h-3.5 w-3.5 text-amber-500" />
+                        ) : null;
+                      return (
+                        <tr key={j.id}>
+                          <td className="pl-3 text-xs text-muted-foreground tabular-nums">{formatDate(j.createdAt)}</td>
+                          <td>
+                            <span className="flex items-center gap-2">
+                              <span className="flex h-6 w-6 items-center justify-center rounded-md bg-secondary text-[10px] font-bold uppercase text-muted-foreground">
+                                {providerInitials}
+                              </span>
+                              <span className="text-[13px] capitalize">{providerLabel}</span>
+                            </span>
+                          </td>
+                          <td>
+                            <span className="inline-flex items-center gap-1.5">
+                              {statusIcon}
+                              <Badge
+                                variant={
+                                  j.status === "failed" ? "destructive" : j.status === "succeeded" ? "success" : j.status === "running" ? "warning" : "secondary"
+                                }
+                              >
+                                {j.status}
+                              </Badge>
+                            </span>
+                          </td>
+                          <td className="text-right font-medium tabular-nums">{j.foundCount}</td>
+                          <td className="text-right text-emerald-500 tabular-nums">{j.acceptedCount}</td>
+                          <td className="text-right pr-3 text-amber-500 tabular-nums">{j.needsReviewCount}</td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -176,20 +217,31 @@ export default async function DashboardPage() {
             <CardTitle className="text-sm font-semibold">Geography</CardTitle>
             <CardDescription>Companies by country</CardDescription>
           </CardHeader>
-          <CardContent className="max-h-72 overflow-y-auto p-2 scrollbar-thin">
+          <CardContent className="max-h-72 overflow-y-auto p-5 scrollbar-thin">
             {stats.byCountry.length === 0 && (
-              <p className="p-3 text-sm text-muted-foreground">No companies yet. Import a CSV or run a discovery job.</p>
+              <p className="text-sm text-muted-foreground">No companies yet. Import a CSV or run a discovery job.</p>
             )}
-            <table className="data-table">
-              <tbody>
-                {stats.byCountry.map((c) => (
-                  <tr key={c.country}>
-                    <td className="pl-3">{countryName(c.country)}</td>
-                    <td className="pr-3 text-right font-medium">{c.count}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {(() => {
+              const max = Math.max(1, ...stats.byCountry.map((c) => c.count));
+              return (
+                <ul className="space-y-2.5">
+                  {stats.byCountry.map((c) => (
+                    <li key={c.country} className="space-y-1">
+                      <div className="flex items-center justify-between text-[13px]">
+                        <span className="flex items-center gap-1.5">
+                          <span aria-hidden="true">{countryFlag(c.country) || "🏳"}</span>
+                          <span className="font-medium">{countryName(c.country)}</span>
+                        </span>
+                        <span className="text-xs font-semibold text-muted-foreground">{c.count}</span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                        <div className="h-full rounded-full bg-primary/70" style={{ width: `${Math.round((c.count / max) * 100)}%` }} />
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              );
+            })()}
           </CardContent>
         </Card>
       </div>
@@ -210,7 +262,11 @@ export default async function DashboardPage() {
           </CardHeader>
           <CardContent className="p-0">
             {contacts.items.length === 0 ? (
-              <p className="p-5 text-sm text-muted-foreground">No contacts yet — they appear here once discovery and enrichment find people.</p>
+              <div className="flex flex-col items-center justify-center py-10 text-center">
+                <Users className="mb-2 h-8 w-8 text-muted-foreground/30" />
+                <p className="text-sm font-medium text-muted-foreground">No contacts yet</p>
+                <p className="mt-1 text-xs text-muted-foreground/70">They appear here once discovery and enrichment find people.</p>
+              </div>
             ) : (
               <div className="overflow-x-auto p-2">
                 <table className="data-table">
@@ -223,16 +279,34 @@ export default async function DashboardPage() {
                     </tr>
                   </thead>
                   <tbody>
-                    {contacts.items.map((c) => (
-                      <tr key={c.id}>
-                        <td className="pl-3 font-medium">{c.fullName}</td>
-                        <td className="text-muted-foreground">{c.email ?? "—"}</td>
-                        <td className="text-muted-foreground">{c.companyName ?? "—"}</td>
-                        <td className="pr-3">
-                          <Badge variant={CONTACT_STATUS_VARIANT[c.reviewStatus] ?? "muted"}>{c.reviewStatus}</Badge>
-                        </td>
-                      </tr>
-                    ))}
+                    {contacts.items.map((c) => {
+                      const statusIcon =
+                        c.reviewStatus === "approved" ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                        ) : c.reviewStatus === "rejected" ? (
+                          <XCircle className="h-3.5 w-3.5 text-destructive" />
+                        ) : (
+                          <Clock className="h-3.5 w-3.5 text-amber-500" />
+                        );
+                      return (
+                        <tr key={c.id}>
+                          <td className="pl-3">
+                            <span className="flex items-center gap-2.5">
+                              <Avatar name={c.fullName} email={c.email} size="sm" />
+                              <span className="font-medium text-[13px]">{c.fullName}</span>
+                            </span>
+                          </td>
+                          <td className="text-xs text-muted-foreground">{c.email ?? "—"}</td>
+                          <td className="text-xs text-muted-foreground">{c.companyName ?? "—"}</td>
+                          <td className="pr-3">
+                            <span className="inline-flex items-center gap-1.5">
+                              {statusIcon}
+                              <Badge variant={CONTACT_STATUS_VARIANT[c.reviewStatus] ?? "muted"}>{c.reviewStatus}</Badge>
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -247,27 +321,48 @@ export default async function DashboardPage() {
             <CardDescription>Where records came from; provider API calls</CardDescription>
           </CardHeader>
           <CardContent className="space-y-4 p-5 text-sm">
-            <div className="space-y-1.5">
-              {stats.byProvider.length === 0 && <p className="text-muted-foreground">No sources recorded yet.</p>}
-              {stats.byProvider.map((p) => (
-                <div key={p.provider} className="flex justify-between">
-                  <span className="capitalize text-muted-foreground">{p.provider.replace("_", " ")}</span>
-                  <span className="font-medium">{p.count}</span>
-                </div>
-              ))}
-            </div>
-            <div className="space-y-1.5 border-t pt-3">
-              {stats.providerUsage.length === 0 ? (
-                <p className="text-muted-foreground">No paid provider calls recorded.</p>
-              ) : (
-                stats.providerUsage.map((p) => (
-                  <div key={p.provider} className="flex justify-between">
-                    <span className="capitalize text-muted-foreground">{p.provider} calls</span>
-                    <span className="font-medium">{p.calls}</span>
+            {stats.byProvider.length === 0 ? (
+              <div className="flex flex-col items-center justify-center py-6 text-center">
+                <Globe2 className="mb-2 h-6 w-6 text-muted-foreground/30" />
+                <p className="text-xs text-muted-foreground">No sources recorded yet.</p>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {stats.byProvider.map((p) => {
+                  const maxCount = Math.max(1, ...stats.byProvider.map((x) => x.count));
+                  const pct = Math.round((p.count / maxCount) * 100);
+                  return (
+                    <div key={p.provider} className="space-y-1">
+                      <div className="flex items-center justify-between text-[12px]">
+                        <span className="capitalize font-medium text-muted-foreground">{p.provider.replace("_", " ")}</span>
+                        <span className="font-semibold tabular-nums">{p.count}</span>
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+                        <div
+                          className="h-full rounded-full bg-primary/60 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {stats.providerUsage.length > 0 && (
+              <>
+                <div className="border-t pt-3">
+                  <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground/60">API Usage</p>
+                  <div className="space-y-2">
+                    {stats.providerUsage.map((p) => (
+                      <div key={p.provider} className="flex items-center justify-between text-[13px]">
+                        <span className="capitalize text-muted-foreground">{p.provider} calls</span>
+                        <span className="font-semibold tabular-nums">{p.calls}</span>
+                      </div>
+                    ))}
                   </div>
-                ))
-              )}
-            </div>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
       </div>
