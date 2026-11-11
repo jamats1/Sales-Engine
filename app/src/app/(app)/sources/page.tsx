@@ -3,6 +3,7 @@ import { getRepository } from "@/server/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
+import { Globe2, ExternalLink } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -13,53 +14,66 @@ export default async function SourcesPage() {
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-semibold">Sources — {ctx.brand.name}</h1>
-        <p className="text-sm text-muted-foreground">
-          Provenance for every collected record: provider, URL, access timestamp, usage basis.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/15 shadow-sm">
+            <Globe2 className="h-5 w-5 text-cyan-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Sources</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{total}</span> source{total === 1 ? "" : "s"} in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
+        </div>
       </div>
       <Card>
-        <CardHeader>
-          <CardTitle>Recorded sources</CardTitle>
-          <CardDescription>{total} source record(s) linked to this brand&apos;s companies</CardDescription>
+        <CardHeader className="border-b px-5 py-3">
+          <CardTitle className="text-sm font-semibold">Recorded sources</CardTitle>
+          <CardDescription>Provenance for every collected record</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-0">
           {items.length === 0 ? (
-            <p className="text-sm text-muted-foreground">No sources recorded yet. Run a discovery job or import a CSV first.</p>
+            <div className="flex flex-col items-center justify-center py-10 text-center">
+              <Globe2 className="mb-2 h-8 w-8 text-muted-foreground/30" />
+              <p className="text-sm font-medium text-muted-foreground">No sources recorded yet.</p>
+              <p className="mt-1 text-xs text-muted-foreground/70">Run a discovery job or import a CSV first.</p>
+            </div>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="py-2 font-medium">Accessed</th>
-                  <th className="font-medium">Provider</th>
-                  <th className="font-medium">Type</th>
-                  <th className="font-medium">Title / URL</th>
-                  <th className="font-medium">Example company</th>
-                  <th className="font-medium">Usage basis</th>
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((s) => (
-                  <tr key={s.id} className="border-b align-top last:border-0">
-                    <td className="whitespace-nowrap py-2 pr-3 text-xs">{formatDate(s.accessedAt)}</td>
-                    <td className="pr-3"><Badge variant="outline">{s.provider}</Badge></td>
-                    <td className="pr-3 text-xs">{s.sourceType}</td>
-                    <td className="max-w-96 pr-3">
-                      {s.sourceUrl ? (
-                        <a href={s.sourceUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">
-                          {s.title ?? s.sourceUrl}
-                        </a>
-                      ) : (
-                        <span>{s.title ?? "—"}</span>
-                      )}
-                    </td>
-                    <td className="pr-3 text-xs text-muted-foreground">{s.companyName ?? "—"}</td>
-                    <td className="text-xs text-muted-foreground">{s.usageRights ?? "—"}</td>
+            <div className="overflow-x-auto p-2">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th className="pl-3">Accessed</th>
+                    <th>Provider</th>
+                    <th>Type</th>
+                    <th>Title / URL</th>
+                    <th>Example company</th>
+                    <th className="pr-3">Usage basis</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {items.map((s) => (
+                    <tr key={s.id}>
+                      <td className="whitespace-nowrap pl-3 text-xs text-muted-foreground tabular-nums">{formatDate(s.accessedAt)}</td>
+                      <td><Badge variant="outline" className="text-[11px] capitalize">{s.provider}</Badge></td>
+                      <td className="text-[12px]">{s.sourceType}</td>
+                      <td className="max-w-80 pr-3">
+                        {s.sourceUrl ? (
+                          <a href={s.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-primary hover:underline">
+                            {s.title ?? s.sourceUrl} <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : (
+                          <span className="text-[12px]">{s.title ?? "—"}</span>
+                        )}
+                      </td>
+                      <td className="text-xs text-muted-foreground">{s.companyName ?? "—"}</td>
+                      <td className="text-xs text-muted-foreground pr-3">{s.usageRights ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>

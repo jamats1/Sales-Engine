@@ -4,6 +4,7 @@ import { getRepository } from "@/server/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
+import { Trophy, FileText, CheckCircle2, Clock } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -30,13 +31,18 @@ export default async function AwardsPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold">Award Intelligence — {ctx.brand.name}</h1>
-        <p className="text-sm text-muted-foreground">
-          Published contract awards from public portals. Contract values belong to the winner’s
-          agreement with the institution — they are never our revenue. Winners are only linked
-          when evidenced; unpublished winners stay unresolved.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 shadow-sm">
+            <Trophy className="h-5 w-5 text-amber-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Award Intelligence</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{awards.length}</span> award{awards.length === 1 ? "" : "s"} in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
