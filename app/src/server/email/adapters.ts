@@ -87,6 +87,7 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
     },
     async receiveSince(cursor: string) {
       const { ImapFlow } = await import("imapflow");
+      const { parseMimeEmail } = await import("./mime-parser");
       const security = String(c.imap_security ?? "ssl");
       const client = new ImapFlow({
         host: String(c.imap_host),
@@ -105,16 +106,32 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
           const messages: NormalizedInbound[] = [];
           let nextCursor = cursor;
           for (const uid of window.slice(0, 50)) {
-            const msg: any = await client.fetchOne(String(uid), { envelope: true, bodyParts: ["text"] }, { uid: true });
+            // Fetch full raw message source for proper MIME parsing
+            const msg: any = await client.fetchOne(String(uid), { envelope: true, source: true }, { uid: true });
             const env = msg?.envelope;
             if (!env || !msg) continue;
-            const body: string = msg.bodyParts?.get?.("text")?.toString?.() ?? "";
+
+            const rawSource: string = msg.source?.toString?.() ?? "";
+            let bodyText = "";
+
+            if (rawSource) {
+              try {
+                // Parse MIME: decodes base64, quoted-printable, handles multipart, charsets
+                const parsed = await parseMimeEmail(rawSource);
+                bodyText = parsed.bodyText;
+              } catch (parseErr) {
+                console.error(`[receiveSince] MIME parse failed for UID ${uid}:`, parseErr);
+                // Fallback: use raw source truncated
+                bodyText = rawSource.slice(0, 20_000);
+              }
+            }
+
             messages.push({
               rfcMessageId: env.messageId ?? `${uid}@${mailbox.id}`,
               fromAddress: env.from?.[0]?.address ?? "unknown",
               toAddresses: (env.to ?? []).map((a: { address?: string }) => a.address ?? "").filter(Boolean),
               subject: env.subject ?? "",
-              bodyText: body.slice(0, 20_000),
+              bodyText: bodyText.slice(0, 20_000),
               inReplyTo: env.inReplyTo ?? null,
               references: Array.isArray(env.references) ? env.references : [],
               date: env.date ? new Date(env.date).toISOString() : new Date().toISOString(),
