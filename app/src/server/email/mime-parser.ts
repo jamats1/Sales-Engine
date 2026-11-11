@@ -61,8 +61,7 @@ const SANITIZE_CONFIG: sanitizeHtml.IOptions = {
   },
   allowedSchemesAppliedToAttributes: ["href", "src"],
   disallowedTagsMode: "discard",
-  // Block script execution
-  scriptAllowed: false,
+  // Block script execution — scripts are not in allowedTags so they're discarded
   // Remove dangerous attributes
   transformTags: {
     // Strip event handlers and javascript: URLs
@@ -117,11 +116,16 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
   }
 
   // Extract sender
-  const fromAddress = parsed.from?.value[0]?.address ?? "unknown";
+  const fromValue = parsed.from;
+  const fromAddress = Array.isArray(fromValue)
+    ? (fromValue[0] as { address?: string } | undefined)?.address ?? "unknown"
+    : (fromValue as { value?: { address?: string }[] } | undefined)?.value?.[0]?.address ?? "unknown";
 
   // Extract recipients
-  const toAddresses = (parsed.to?.value ?? []).map((a) => a.address).filter(Boolean);
-  const ccAddresses = (parsed.cc?.value ?? []).map((a) => a.address).filter(Boolean);
+  const toValue = parsed.to as { value?: { address?: string }[] } | undefined;
+  const ccValue = parsed.cc as { value?: { address?: string }[] } | undefined;
+  const toAddresses = (toValue?.value ?? []).map((a) => a.address ?? "").filter(Boolean);
+  const ccAddresses = (ccValue?.value ?? []).map((a) => a.address ?? "").filter(Boolean);
 
   // Extract threading headers
   const inReplyTo = parsed.inReplyTo ?? null;
@@ -138,8 +142,9 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
   // 1. Prefer text/plain (already decoded by mailparser)
   // 2. If only HTML exists, sanitize it and extract text
   // 3. If both exist, use text/plain and keep sanitized HTML for rich display
-  let bodyText = parsed.text ?? "";
-  let bodyHtml: string | null = parsed.html ?? null;
+  const p = parsed as unknown as Record<string, unknown>;
+  let bodyText = (p.text as string | undefined) ?? "";
+  let bodyHtml: string | null = typeof p.html === "string" ? (p.html as string) : null;
 
   // Sanitize HTML if present
   if (bodyHtml) {
