@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import { ContactForm } from "./contact-form";
+import { Users, Mail, CheckCircle2, XCircle, Clock, AlertCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -54,22 +55,36 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold">Contacts — {ctx.brand.name}</h1>
-        <p className="text-sm text-muted-foreground">
-          Decision-makers and procurement stakeholders. Discovered contacts stay pending until a human
-          approves them; emails are only marked verified after a genuine verifier response.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-violet-500/15 shadow-sm">
+            <Users className="h-5 w-5 text-violet-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Contacts</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{total}</span> contact{total === 1 ? "" : "s"} in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
+        </div>
       </div>
 
-      <div className="flex items-center gap-2 text-sm">
-        {[undefined, "pending", "approved", "rejected"].map((s) => (
-          <Link key={s ?? "all"} href={s ? `/contacts?review=${s}` : "/contacts"}>
-            <Badge variant={(filter ?? undefined) === s ? "default" : "outline"}>{s ?? "all"}</Badge>
-          </Link>
-        ))}
+      {/* Stats + filters */}
+      <div className="flex flex-wrap items-center gap-2 text-sm">
+        {[undefined, "pending", "approved", "rejected"].map((s) => {
+          const icon = s === "pending" ? <Clock className="h-3 w-3" /> : s === "approved" ? <CheckCircle2 className="h-3 w-3" /> : s === "rejected" ? <XCircle className="h-3 w-3" /> : <AlertCircle className="h-3 w-3" />;
+          return (
+            <Link key={s ?? "all"} href={s ? `/contacts?review=${s}` : "/contacts"}>
+              <Badge variant={(filter ?? undefined) === s ? "default" : "outline"} className="gap-1.5">
+                {icon} {s ?? "all"}
+              </Badge>
+            </Link>
+          );
+        })}
         {pendingQueue.total > 0 && (
-          <span className="text-xs text-amber-700">{pendingQueue.total} contact(s) waiting for review</span>
+          <span className="ml-2 text-xs font-medium text-amber-600 dark:text-amber-400">
+            {pendingQueue.total} contact(s) waiting for review
+          </span>
         )}
       </div>
 
@@ -86,89 +101,101 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
       )}
 
       <Card>
-        <CardHeader>
-          <CardTitle>Contacts ({total})</CardTitle>
+        <CardHeader className="border-b px-5 py-3">
+          <CardTitle className="text-sm font-semibold">Contacts ({total})</CardTitle>
+          <CardDescription>Decision-makers and procurement stakeholders</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {items.length === 0 ? (
-            <p className="p-6 text-sm text-muted-foreground">No contacts recorded{filter ? ` with status "${filter}"` : ""}.</p>
+            <div className="flex flex-col items-center justify-center py-10 text-center">
+              <Mail className="mb-2 h-8 w-8 text-muted-foreground/30" />
+              <p className="text-sm font-medium text-muted-foreground">No contacts recorded{filter ? ` with status "${filter}"` : ""}.</p>
+            </div>
           ) : (
-            <table className="data-table">
-              <thead>
-                <tr>
-                  <th className="pl-2">Name</th>
-                  <th>Role</th>
-                  <th>Company</th>
-                  <th>Email</th>
-                  <th>Email status</th>
-                  <th>Confidence</th>
-                  <th>Review</th>
-                  <th>Added</th>
-                  {canEdit && <th className="text-right">Actions</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((c) => (
-                  <tr key={c.id}>
-                    <td>
-                      <div className="flex items-center gap-2.5">
-                        <Avatar name={c.fullName} email={c.email} size="sm" />
-                        <div>
-                          <div className="font-medium">{c.fullName}</div>
-                          {c.profileUrl && (
-                            <a href={c.profileUrl} target="_blank" rel="noreferrer" className="text-xs text-primary hover:underline">profile ↗</a>
-                          )}
-                        </div>
-                      </div>
-                    </td>
-                    <td>
-                      <div>{c.role ?? "—"}</div>
-                      {c.department && <div className="text-xs text-muted-foreground">{c.department}</div>}
-                    </td>
-                    <td>
-                      <Link href={`/companies/${c.companyId}`} className="text-primary hover:underline">
-                        {c.companyName ?? "—"}
-                      </Link>
-                    </td>
-                    <td className="text-xs">{c.email ?? "—"}</td>
-                    <td>
-                      <Badge variant={emailBadgeVariant(c.emailStatus)}>{c.emailStatus}</Badge>
-                      {c.discoveredBy && (
-                        <div className="mt-0.5 text-[10px] text-muted-foreground">via {c.discoveredBy}</div>
-                      )}
-                    </td>
-                    <td className="text-xs">{c.confidence ?? "—"}</td>
-                    <td>
-                      <Badge variant={c.reviewStatus === "approved" ? "success" : c.reviewStatus === "rejected" ? "destructive" : "warning"}>
-                        {c.reviewStatus}
-                      </Badge>
-                    </td>
-                    <td className="whitespace-nowrap text-xs">{formatDate(c.createdAt)}</td>
-                    {canEdit && (
-                      <td className="whitespace-nowrap pr-6">
-                        <div className="flex gap-1">
-                          {c.reviewStatus === "pending" && (
-                            <>
-                              <form action={reviewAction.bind(null, c.id, "approved")}>
-                                <Button size="sm" variant="outline">Approve</Button>
-                              </form>
-                              <form action={reviewAction.bind(null, c.id, "rejected")}>
-                                <Button size="sm" variant="ghost">Reject</Button>
-                              </form>
-                            </>
-                          )}
-                          {canVerify && c.email && (c.emailStatus === "found" || c.emailStatus === "generated") && (
-                            <form action={verifyAction.bind(null, c.id)}>
-                              <Button size="sm" variant="ghost">Verify</Button>
-                            </form>
-                          )}
+            <div className="overflow-x-auto p-2">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th className="pl-3">Name</th>
+                    <th>Role</th>
+                    <th>Company</th>
+                    <th>Email</th>
+                    <th>Email status</th>
+                    <th>Confidence</th>
+                    <th>Review</th>
+                    <th>Added</th>
+                    {canEdit && <th className="pr-3 text-right">Actions</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.map((c) => (
+                    <tr key={c.id}>
+                      <td className="pl-3">
+                        <div className="flex items-center gap-2.5">
+                          <Avatar name={c.fullName} email={c.email} size="sm" />
+                          <div className="min-w-0">
+                            <div className="font-medium text-[13px] truncate">{c.fullName}</div>
+                            {c.profileUrl && (
+                              <a href={c.profileUrl} target="_blank" rel="noreferrer" className="text-[11px] text-primary hover:underline">profile ↗</a>
+                            )}
+                          </div>
                         </div>
                       </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      <td className="max-w-40">
+                        <div className="truncate text-[13px]">{c.role ?? "—"}</div>
+                        {c.department && <div className="truncate text-[11px] text-muted-foreground">{c.department}</div>}
+                      </td>
+                      <td>
+                        <Link href={`/companies/${c.companyId}`} className="text-[13px] text-primary hover:underline">
+                          {c.companyName ?? "—"}
+                        </Link>
+                      </td>
+                      <td className="max-w-48 truncate text-xs">{c.email ?? "—"}</td>
+                      <td>
+                        <Badge variant={emailBadgeVariant(c.emailStatus)} className="text-[11px]">{c.emailStatus}</Badge>
+                        {c.discoveredBy && (
+                          <div className="mt-0.5 text-[10px] text-muted-foreground">via {c.discoveredBy}</div>
+                        )}
+                      </td>
+                      <td className="text-xs tabular-nums">{c.confidence ?? "—"}</td>
+                      <td>
+                        <Badge variant={c.reviewStatus === "approved" ? "success" : c.reviewStatus === "rejected" ? "destructive" : "warning"} className="text-[11px]">
+                          {c.reviewStatus}
+                        </Badge>
+                      </td>
+                      <td className="whitespace-nowrap text-xs tabular-nums">{formatDate(c.createdAt)}</td>
+                      {canEdit && (
+                        <td className="whitespace-nowrap pr-3 text-right">
+                          <div className="flex items-center justify-end gap-1">
+                            {c.reviewStatus === "pending" && (
+                              <>
+                                <form action={reviewAction.bind(null, c.id, "approved")}>
+                                  <Button size="sm" variant="outline" className="h-7 text-[11px] px-2">
+                                    <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Approve
+                                  </Button>
+                                </form>
+                                <form action={reviewAction.bind(null, c.id, "rejected")}>
+                                  <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2">
+                                    <XCircle className="mr-1 h-3 w-3" /> Reject
+                                  </Button>
+                                </form>
+                              </>
+                            )}
+                            {canVerify && c.email && (c.emailStatus === "found" || c.emailStatus === "generated") && (
+                              <form action={verifyAction.bind(null, c.id)}>
+                                <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2">
+                                  <Mail className="mr-1 h-3 w-3" /> Verify
+                                </Button>
+                              </form>
+                            )}
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>

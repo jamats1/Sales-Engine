@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import { SignalForm } from "./signal-form";
+import { Activity, CheckCircle2, XCircle, Clock, ExternalLink } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -47,20 +48,31 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold">Buying Signals — {ctx.brand.name}</h1>
-        <p className="text-sm text-muted-foreground">
-          Sourced, dated commercial signals. Industry membership alone is never a signal;
-          every record links to its original source.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 shadow-sm">
+            <Activity className="h-5 w-5 text-amber-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Buying Signals</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{total}</span> signal{total === 1 ? "" : "s"} in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
+        </div>
       </div>
 
-      <div className="flex gap-2 text-sm">
-        {[undefined, "active", "expired", "dismissed"].map((s) => (
-          <Link key={s ?? "all"} href={s ? `/signals?status=${s}` : "/signals"}>
-            <Badge variant={(filter ?? undefined) === s ? "default" : "outline"}>{s ?? "all"}</Badge>
-          </Link>
-        ))}
+      <div className="flex flex-wrap gap-2 text-sm">
+        {[undefined, "active", "expired", "dismissed"].map((s) => {
+          const icon = s === "active" ? <CheckCircle2 className="h-3 w-3" /> : s === "expired" ? <Clock className="h-3 w-3" /> : s === "dismissed" ? <XCircle className="h-3 w-3" /> : <Activity className="h-3 w-3" />;
+          return (
+            <Link key={s ?? "all"} href={s ? `/signals?status=${s}` : "/signals"}>
+              <Badge variant={(filter ?? undefined) === s ? "default" : "outline"} className="gap-1.5">
+                {icon} {s ?? "all"}
+              </Badge>
+            </Link>
+          );
+        })}
       </div>
 
       {canEdit && (
@@ -76,73 +88,99 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
       )}
 
       <Card>
-        <CardHeader>
-          <CardTitle>Signals ({total})</CardTitle>
+        <CardHeader className="border-b px-5 py-3">
+          <CardTitle className="text-sm font-semibold">Signals ({total})</CardTitle>
+          <CardDescription>Sourced, dated commercial signals</CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {items.length === 0 ? (
-            <p className="p-6 text-sm text-muted-foreground">No signals recorded{filter ? ` with status "${filter}"` : ""}.</p>
+            <div className="flex flex-col items-center justify-center py-10 text-center">
+              <Activity className="mb-2 h-8 w-8 text-muted-foreground/30" />
+              <p className="text-sm font-medium text-muted-foreground">No signals recorded{filter ? ` with status "${filter}"` : ""}.</p>
+            </div>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-6 font-medium">Detected</th>
-                  <th className="font-medium">Company</th>
-                  <th className="font-medium">Category</th>
-                  <th className="font-medium">Description</th>
-                  <th className="font-medium">Published</th>
-                  <th className="font-medium">Source</th>
-                  <th className="font-medium">Status</th>
-                  {canEdit && <th className="pr-6 font-medium">Actions</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {items.map((s) => (
-                  <tr key={s.id} className="border-b align-top last:border-0">
-                    <td className="whitespace-nowrap py-2 pl-6 text-xs">{formatDate(s.detectedAt)}</td>
-                    <td className="pr-3">
-                      <Link href={`/companies/${s.companyId}`} className="text-primary hover:underline">
-                        {s.companyName ?? "—"}
-                      </Link>
-                    </td>
-                    <td className="pr-3"><Badge variant="outline">{CATEGORY_LABELS[s.category] ?? s.category}</Badge></td>
-                    <td className="max-w-80 pr-3">
-                      <div>{s.description}</div>
-                      {s.recommendedAction && (
-                        <div className="text-xs text-muted-foreground">Next: {s.recommendedAction}</div>
-                      )}
-                    </td>
-                    <td className="whitespace-nowrap pr-3 text-xs">{s.publishedAt ? formatDate(s.publishedAt) : "—"}</td>
-                    <td className="pr-3 text-xs">
-                      {s.sourceUrl ? (
-                        <a href={s.sourceUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">source ↗</a>
-                      ) : "—"}
-                    </td>
-                    <td className="pr-3">
-                      <Badge variant={s.status === "active" ? "success" : s.status === "expired" ? "warning" : "secondary"}>
-                        {s.status}
-                      </Badge>
-                    </td>
-                    {canEdit && (
-                      <td className="whitespace-nowrap pr-6">
-                        {s.status === "active" && (
-                          <div className="flex gap-1">
-                            <form action={statusAction.bind(null, s.id, "dismissed")}>
-                              <Button size="sm" variant="ghost">Dismiss</Button>
-                            </form>
-                          </div>
-                        )}
-                        {s.status !== "active" && (
-                          <form action={statusAction.bind(null, s.id, "active")}>
-                            <Button size="sm" variant="ghost">Reactivate</Button>
-                          </form>
-                        )}
-                      </td>
-                    )}
+            <div className="overflow-x-auto p-2">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th className="pl-3">Detected</th>
+                    <th>Company</th>
+                    <th>Category</th>
+                    <th>Description</th>
+                    <th>Published</th>
+                    <th>Source</th>
+                    <th>Status</th>
+                    {canEdit && <th className="pr-3 text-right">Actions</th>}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {items.map((s) => {
+                    const statusIcon =
+                      s.status === "active" ? (
+                        <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                      ) : s.status === "expired" ? (
+                        <Clock className="h-3.5 w-3.5 text-amber-500" />
+                      ) : (
+                        <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                      );
+                    return (
+                      <tr key={s.id} className="align-top">
+                        <td className="whitespace-nowrap pl-3 text-xs text-muted-foreground tabular-nums">{formatDate(s.detectedAt)}</td>
+                        <td>
+                          <Link href={`/companies/${s.companyId}`} className="text-[13px] text-primary hover:underline">
+                            {s.companyName ?? "—"}
+                          </Link>
+                        </td>
+                        <td>
+                          <Badge variant="outline" className="text-[11px]">
+                            {CATEGORY_LABELS[s.category] ?? s.category}
+                          </Badge>
+                        </td>
+                        <td className="max-w-72 pr-3">
+                          <div className="text-[13px]">{s.description}</div>
+                          {s.recommendedAction && (
+                            <div className="mt-0.5 text-[11px] text-muted-foreground">Next: {s.recommendedAction}</div>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap text-xs tabular-nums">{s.publishedAt ? formatDate(s.publishedAt) : "—"}</td>
+                        <td className="pr-3">
+                          {s.sourceUrl ? (
+                            <a href={s.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[12px] text-primary hover:underline">
+                              source <ExternalLink className="h-3 w-3" />
+                            </a>
+                          ) : "—"}
+                        </td>
+                        <td>
+                          <span className="inline-flex items-center gap-1.5">
+                            {statusIcon}
+                            <Badge variant={s.status === "active" ? "success" : s.status === "expired" ? "warning" : "secondary"} className="text-[11px]">
+                              {s.status}
+                            </Badge>
+                          </span>
+                        </td>
+                        {canEdit && (
+                          <td className="whitespace-nowrap pr-3 text-right">
+                            {s.status === "active" ? (
+                              <form action={statusAction.bind(null, s.id, "dismissed")}>
+                                <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2">
+                                  <XCircle className="mr-1 h-3 w-3" /> Dismiss
+                                </Button>
+                              </form>
+                            ) : (
+                              <form action={statusAction.bind(null, s.id, "active")}>
+                                <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2">
+                                  <CheckCircle2 className="mr-1 h-3 w-3" /> Reactivate
+                                </Button>
+                              </form>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>

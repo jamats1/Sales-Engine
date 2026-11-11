@@ -8,6 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { JobForm } from "./job-form";
 import { RunNowButton } from "./run-now-button";
 import { formatDate } from "@/lib/utils";
+import { Radar, DatabaseZap, CheckCircle2, XCircle, Clock, AlertCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -32,12 +33,17 @@ export default async function DiscoveryPage() {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold">Discovery Jobs — {ctx.brand.name}</h1>
-          <p className="text-sm text-muted-foreground">
-            Research real companies via a configured provider or CSV import. Nothing is fabricated: every record carries source evidence.
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 shadow-sm">
+            <Radar className="h-5 w-5 text-sky-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Discovery Jobs</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{jobs.length}</span> job{jobs.length === 1 ? "" : "s"} in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
         </div>
         <RunNowButton />
       </div>
@@ -54,59 +60,85 @@ export default async function DiscoveryPage() {
         </Card>
 
         <Card className="lg:col-span-2">
-          <CardHeader>
-            <CardTitle>Job history</CardTitle>
+          <CardHeader className="border-b px-5 py-3">
+            <CardTitle className="text-sm font-semibold">Job history</CardTitle>
             <CardDescription>{jobs.length} job(s) for this brand</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="p-0">
             {jobs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                No jobs yet. Create one on the left — with no API keys configured, use the CSV import provider,
-                which works fully offline.
-              </p>
+              <div className="flex flex-col items-center justify-center py-10 text-center">
+                <DatabaseZap className="mb-2 h-8 w-8 text-muted-foreground/30" />
+                <p className="text-sm font-medium text-muted-foreground">No discovery jobs yet</p>
+                <p className="mt-1 text-xs text-muted-foreground/70">Create a job or import a CSV to start researching companies.</p>
+              </div>
             ) : (
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b text-left text-xs text-muted-foreground">
-                    <th className="py-2 font-medium">Created</th>
-                    <th className="font-medium">Provider</th>
-                    <th className="font-medium">Filters</th>
-                    <th className="font-medium">Target</th>
-                    <th className="font-medium">Status</th>
-                    <th className="font-medium">Results (found/dup/review/rej)</th>
-                    <th className="font-medium"></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {jobs.map((j) => (
-                    <tr key={j.id} className="border-b align-top last:border-0">
-                      <td className="whitespace-nowrap py-2 pr-2 text-xs">{formatDate(j.createdAt)}</td>
-                      <td className="pr-2">{j.filters.provider}</td>
-                      <td className="max-w-52 pr-2 text-xs text-muted-foreground">
-                        {j.filters.geography}; {j.filters.niche || "—"}; {j.filters.buyerType || "—"}
-                        {j.filters.csvFileName && <div>file: {j.filters.csvFileName}</div>}
-                      </td>
-                      <td className="pr-2">{j.requestedCount}</td>
-                      <td className="pr-2">
-                        <Badge variant={JOB_VARIANT[j.status] ?? "secondary"}>{j.status}</Badge>
-                        {j.attempts > 1 && <div className="text-xs text-muted-foreground">attempt {j.attempts}</div>}
-                        {j.error && <div className="mt-1 max-w-48 text-xs text-destructive">{j.error}</div>}
-                      </td>
-                      <td className="pr-2 text-xs">
-                        {j.foundCount} / {j.duplicateCount} / {j.needsReviewCount} / {j.rejectedCount}
-                      </td>
-                      <td>
-                        {j.status === "failed" && (
-                          <form action={retryJobAction}>
-                            <input type="hidden" name="jobId" value={j.id} />
-                            <Button size="sm" variant="outline">Retry</Button>
-                          </form>
-                        )}
-                      </td>
+              <div className="overflow-x-auto p-2">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th className="pl-3">Created</th>
+                      <th>Provider</th>
+                      <th>Filters</th>
+                      <th>Target</th>
+                      <th>Status</th>
+                      <th className="text-right">Results</th>
+                      <th className="pr-3"></th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {jobs.map((j) => {
+                      const statusIcon =
+                        j.status === "succeeded" ? (
+                          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                        ) : j.status === "failed" ? (
+                          <XCircle className="h-3.5 w-3.5 text-destructive" />
+                        ) : j.status === "running" ? (
+                          <Clock className="h-3.5 w-3.5 text-amber-500" />
+                        ) : j.status === "queued" ? (
+                          <AlertCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                        ) : null;
+                      return (
+                        <tr key={j.id}>
+                          <td className="whitespace-nowrap pl-3 text-xs text-muted-foreground tabular-nums">{formatDate(j.createdAt)}</td>
+                          <td className="text-[13px] capitalize">{j.filters.provider.replace("_", " ")}</td>
+                          <td className="max-w-56 pr-3 text-xs text-muted-foreground">
+                            <div className="truncate">{j.filters.geography}{j.filters.niche ? ` · ${j.filters.niche}` : ""}</div>
+                            {j.filters.csvFileName && <div className="truncate text-[11px]">file: {j.filters.csvFileName}</div>}
+                          </td>
+                          <td className="text-xs tabular-nums">{j.requestedCount}</td>
+                          <td>
+                            <span className="inline-flex items-center gap-1.5">
+                              {statusIcon}
+                              <Badge variant={JOB_VARIANT[j.status] ?? "secondary"} className="text-[11px]">
+                                {j.status}
+                              </Badge>
+                            </span>
+                            {j.attempts > 1 && <div className="mt-0.5 text-[10px] text-muted-foreground">attempt {j.attempts}</div>}
+                            {j.error && <div className="mt-1 max-w-48 truncate text-[11px] text-destructive">{j.error}</div>}
+                          </td>
+                          <td className="text-right text-xs tabular-nums">
+                            <span className="font-medium">{j.foundCount}</span>
+                            {" / "}
+                            <span className="text-muted-foreground">{j.duplicateCount}</span>
+                            {" / "}
+                            <span className="text-amber-600 dark:text-amber-400">{j.needsReviewCount}</span>
+                            {" / "}
+                            <span className="text-destructive">{j.rejectedCount}</span>
+                          </td>
+                          <td className="whitespace-nowrap pr-3">
+                            {j.status === "failed" && (
+                              <form action={retryJobAction}>
+                                <input type="hidden" name="jobId" value={j.id} />
+                                <Button size="sm" variant="outline" className="h-7 text-[11px]">Retry</Button>
+                              </form>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
           </CardContent>
         </Card>

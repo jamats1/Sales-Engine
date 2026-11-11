@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import type { OpportunityStage } from "@/server/db/types";
+import { Briefcase, TrendingUp, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -61,135 +62,149 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold">Commercial Pipeline — {ctx.brand.name}</h1>
-        <p className="text-sm text-muted-foreground">
-          One pipeline, two routes: contract-driven demand from awarded tenders and independent
-          buyer demand. Stage transitions are human decisions — nothing advances automatically.
-          Estimated values are our own potential sales only, never published contract values.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/15 shadow-sm">
+            <Briefcase className="h-5 w-5 text-emerald-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Commercial Pipeline</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{all.items.length}</span> opportunities in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
+        </div>
       </div>
 
       {/* Stats */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <StatCard label="Open opportunities" value={all.items.filter((o) => !["won", "lost"].includes(o.stage)).length} />
+        <StatCard label="Open opportunities" value={all.items.filter((o) => !["won", "lost"].includes(o.stage)).length} icon={TrendingUp} />
         <StatCard label="Contract-driven" value={byOrigin.get("contract_driven") ?? 0} />
         <StatCard label="Independent demand" value={byOrigin.get("independent_demand") ?? 0} />
         <StatCard label="Confirmed demand" value={byDemand.get("confirmed") ?? 0} highlight={(byDemand.get("confirmed") ?? 0) > 0} />
-        <StatCard label="Won" value={byStage.get("won") ?? 0} />
-        <StatCard label="Lost" value={byStage.get("lost") ?? 0} />
+        <StatCard label="Won" value={byStage.get("won") ?? 0} icon={CheckCircle2} tint="emerald" />
+        <StatCard label="Lost" value={byStage.get("lost") ?? 0} icon={XCircle} tint="destructive" />
       </div>
 
       {/* Filters */}
       <form method="GET" className="flex flex-wrap items-end gap-2 text-sm">
         <label className="text-xs text-muted-foreground">Stage
-          <select name="stage" defaultValue={sp.stage ?? ""} className="ml-1 h-8 rounded-md border px-2">
+          <select name="stage" defaultValue={sp.stage ?? ""} className="ml-1 h-8 rounded-md border border-input bg-background px-2 text-[12px]">
             <option value="">any</option>
             {STAGES.map((s) => <option key={s} value={s}>{s.replaceAll("_", " ")}</option>)}
           </select>
         </label>
         <label className="text-xs text-muted-foreground">Origin
-          <select name="origin" defaultValue={sp.origin ?? ""} className="ml-1 h-8 rounded-md border px-2">
+          <select name="origin" defaultValue={sp.origin ?? ""} className="ml-1 h-8 rounded-md border border-input bg-background px-2 text-[12px]">
             <option value="">any</option>
             {Object.entries(ORIGIN_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>
         </label>
-        <Button type="submit" size="sm" variant="secondary">Filter</Button>
+        <Button type="submit" size="sm" variant="secondary" className="h-8 text-xs">Filter</Button>
       </form>
 
       {/* Opportunities table */}
       <Card>
-        <CardHeader>
-          <CardTitle>Opportunities ({filtered.total})</CardTitle>
+        <CardHeader className="border-b px-5 py-3">
+          <CardTitle className="text-sm font-semibold">Opportunities ({filtered.total})</CardTitle>
           <CardDescription>
-            Fit is capped by demand evidence (inferred ≤ 60, potential ≤ 40); confidence measures
-            evidence completeness separately.
+            Fit is capped by demand evidence; confidence measures evidence completeness separately.
           </CardDescription>
         </CardHeader>
         <CardContent className="p-0">
           {filtered.items.length === 0 ? (
-            <p className="p-6 text-sm text-muted-foreground">
-              No opportunities yet. They are created from product requirements (award ingestion,
-              buyer research) or accepted vendor-registration programmes.
-            </p>
+            <div className="flex flex-col items-center justify-center py-10 text-center">
+              <Briefcase className="mb-2 h-8 w-8 text-muted-foreground/30" />
+              <p className="text-sm font-medium text-muted-foreground">No opportunities yet.</p>
+              <p className="mt-1 text-xs text-muted-foreground/70">They are created from product requirements or vendor-registration programmes.</p>
+            </div>
           ) : (
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-6 font-medium">Buyer</th>
-                  <th className="font-medium">Origin</th>
-                  <th className="font-medium">Demand</th>
-                  <th className="font-medium">Fit / Conf.</th>
-                  <th className="font-medium">Est. value</th>
-                  <th className="font-medium">Next action</th>
-                  <th className="font-medium">Stage</th>
-                  {canEdit && <th className="pr-6 font-medium">Move to</th>}
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.items.map((o) => (
-                  <tr key={o.id} className="border-b align-top last:border-0">
-                    <td className="max-w-52 py-2 pl-6">
-                      <Link href={`/companies/${o.buyerCompanyId}`} className="font-medium text-primary hover:underline">
-                        {companyName.get(o.buyerCompanyId) ?? "Unknown buyer"}
-                      </Link>
-                      <div className="text-xs text-muted-foreground">{formatDate(o.createdAt)}</div>
-                    </td>
-                    <td className="pr-3">
-                      <Badge variant={o.origin === "contract_driven" ? "default" : "outline"}>
-                        {ORIGIN_LABEL[o.origin] ?? o.origin}
-                      </Badge>
-                    </td>
-                    <td className="pr-3">
-                      <Badge variant={o.demandClass === "confirmed" ? "success" : o.demandClass === "publicly_announced" ? "default" : "secondary"}>
-                        {o.demandClass.replaceAll("_", " ")}
-                      </Badge>
-                    </td>
-                    <td className="pr-3 text-xs">
-                      {o.commercialFit !== null ? (
-                        <span className="font-medium">{o.commercialFit.toFixed(0)}</span>
-                      ) : <span className="text-muted-foreground">—</span>}
-                      {" / "}
-                      {o.confidence !== null ? `${Math.round(o.confidence * 100)}%` : "—"}
-                    </td>
-                    <td className="pr-3 text-xs">
-                      {o.estimatedValue !== null ? (
-                        <>
-                          <div className="font-medium">
-                            {o.currency ?? ""} {o.estimatedValue.toLocaleString()}
-                          </div>
-                          <div className="text-muted-foreground">{o.valueBasis?.replaceAll("_", " ")}</div>
-                        </>
-                      ) : <span className="text-muted-foreground">—</span>}
-                    </td>
-                    <td className="max-w-48 pr-3 text-xs text-muted-foreground">{o.nextAction ?? "—"}</td>
-                    <td className="pr-3">
-                      <Badge variant={["won"].includes(o.stage) ? "success" : ["lost"].includes(o.stage) ? "destructive" : "outline"}>
-                        {o.stage.replaceAll("_", " ")}
-                      </Badge>
-                      {o.humanDecisionAt && (
-                        <div className="mt-0.5 text-xs text-muted-foreground">decided {formatDate(o.humanDecisionAt)}</div>
-                      )}
-                    </td>
-                    {canEdit && (
-                      <td className="whitespace-nowrap pr-6">
-                        {!["won", "lost"].includes(o.stage) && (
-                          <form action={stageAction.bind(null, o.id)} className="flex gap-1">
-                            <select name="stage" defaultValue="" className="h-8 rounded-md border px-1 text-xs">
-                              <option value="" disabled>stage…</option>
-                              {STAGES.filter((s) => s !== o.stage).map((s) => (
-                                <option key={s} value={s}>{s.replaceAll("_", " ")}</option>
-                              ))}
-                            </select>
-                            <Button size="sm" variant="ghost">Move</Button>
-                          </form>
+            <div className="overflow-x-auto p-2">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th className="pl-3">Buyer</th>
+                    <th>Origin</th>
+                    <th>Demand</th>
+                    <th>Fit / Conf.</th>
+                    <th>Est. value</th>
+                    <th>Next action</th>
+                    <th>Stage</th>
+                    {canEdit && <th className="pr-3 text-right">Move to</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {filtered.items.map((o) => (
+                    <tr key={o.id} className="align-top">
+                      <td className="pl-3 max-w-48">
+                        <Link href={`/companies/${o.buyerCompanyId}`} className="text-[13px] font-medium text-primary hover:underline">
+                          {companyName.get(o.buyerCompanyId) ?? "Unknown buyer"}
+                        </Link>
+                        <div className="text-[11px] text-muted-foreground tabular-nums">{formatDate(o.createdAt)}</div>
+                      </td>
+                      <td>
+                        <Badge variant={o.origin === "contract_driven" ? "default" : "outline"} className="text-[11px]">
+                          {ORIGIN_LABEL[o.origin] ?? o.origin}
+                        </Badge>
+                      </td>
+                      <td>
+                        <Badge variant={o.demandClass === "confirmed" ? "success" : o.demandClass === "publicly_announced" ? "default" : "secondary"} className="text-[11px]">
+                          {o.demandClass.replaceAll("_", " ")}
+                        </Badge>
+                      </td>
+                      <td className="text-xs tabular-nums">
+                        {o.commercialFit !== null ? (
+                          <span className="font-medium">{o.commercialFit.toFixed(0)}</span>
+                        ) : <span className="text-muted-foreground/50">—</span>}
+                        {" / "}
+                        {o.confidence !== null ? `${Math.round(o.confidence * 100)}%` : "—"}
+                      </td>
+                      <td className="text-xs tabular-nums">
+                        {o.estimatedValue !== null ? (
+                          <>
+                            <div className="font-medium">{o.currency ?? ""} {o.estimatedValue.toLocaleString()}</div>
+                            <div className="text-[10px] text-muted-foreground">{o.valueBasis?.replaceAll("_", " ")}</div>
+                          </>
+                        ) : <span className="text-muted-foreground/50">—</span>}
+                      </td>
+                      <td className="max-w-48 pr-3 text-xs text-muted-foreground truncate">{o.nextAction ?? "—"}</td>
+                      <td>
+                        <span className="inline-flex items-center gap-1.5">
+                          {o.stage === "won" ? (
+                            <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
+                          ) : o.stage === "lost" ? (
+                            <XCircle className="h-3.5 w-3.5 text-destructive" />
+                          ) : (
+                            <AlertCircle className="h-3.5 w-3.5 text-muted-foreground/40" />
+                          )}
+                          <Badge variant={["won"].includes(o.stage) ? "success" : ["lost"].includes(o.stage) ? "destructive" : "outline"} className="text-[11px]">
+                            {o.stage.replaceAll("_", " ")}
+                          </Badge>
+                        </span>
+                        {o.humanDecisionAt && (
+                          <div className="mt-0.5 text-[10px] text-muted-foreground">decided {formatDate(o.humanDecisionAt)}</div>
                         )}
                       </td>
-                    )}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+                      {canEdit && (
+                        <td className="whitespace-nowrap pr-3 text-right">
+                          {!["won", "lost"].includes(o.stage) && (
+                            <form action={stageAction.bind(null, o.id)} className="flex items-center justify-end gap-1">
+                              <select name="stage" defaultValue="" className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px]">
+                                <option value="" disabled>stage…</option>
+                                {STAGES.filter((s) => s !== o.stage).map((s) => (
+                                  <option key={s} value={s}>{s.replaceAll("_", " ")}</option>
+                                ))}
+                              </select>
+                              <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]">Move</Button>
+                            </form>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
         </CardContent>
       </Card>
@@ -197,12 +212,16 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   );
 }
 
-function StatCard({ label, value, highlight }: { label: string; value: number; highlight?: boolean }) {
+function StatCard({ label, value, highlight, icon: Icon, tint }: { label: string; value: number; highlight?: boolean; icon?: typeof TrendingUp; tint?: string }) {
+  const tintCls = tint === "emerald" ? "text-emerald-500" : tint === "destructive" ? "text-destructive" : "text-muted-foreground/60";
   return (
-    <Card className={highlight ? "border-amber-400" : undefined}>
+    <Card className={highlight ? "border-amber-400/50 shadow-sm" : undefined}>
       <CardContent className="p-3">
-        <div className="text-2xl font-semibold">{value}</div>
-        <div className="text-xs text-muted-foreground">{label}</div>
+        <div className="flex items-center gap-2">
+          {Icon && <Icon className={`h-4 w-4 ${tintCls}`} />}
+          <div className="text-xl font-semibold tabular-nums">{value}</div>
+        </div>
+        <div className="mt-0.5 text-[11px] text-muted-foreground">{label}</div>
       </CardContent>
     </Card>
   );
