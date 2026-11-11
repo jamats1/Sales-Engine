@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import { AddSuppressionForm, RemoveSuppressionButton } from "./suppression-client";
+import { Ban } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -16,11 +17,18 @@ export default async function SuppressionPage({ searchParams }: { searchParams: 
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Suppression List</h1>
-        <p className="text-sm text-muted-foreground">
-          {total} address(es) excluded from all campaigns in {ctx.brand.name}. Checked immediately before every send.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-rose-500/15 shadow-sm">
+            <Ban className="h-5 w-5 text-rose-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Suppression List</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{total}</span> address{total === 1 ? "" : "es"} excluded in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
+        </div>
       </div>
 
       <Card>

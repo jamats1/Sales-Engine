@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { dnsInstructions } from "@/server/email/dns";
 import { AddDomainForm, VerifyDomainButton } from "./domain-actions";
 import { MailboxRow, AddMailboxForm } from "./mailbox-client";
+import { Mail } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -24,12 +25,18 @@ export default async function MailboxesPage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Mailboxes & Domains</h1>
-        <p className="text-sm text-muted-foreground">
-          Connect sending accounts for {ctx.brand.name}. Credentials are encrypted at rest and never
-          shown again after saving.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-sky-500/15 shadow-sm">
+            <Mail className="h-5 w-5 text-sky-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Mailboxes & Domains</h1>
+            <p className="text-sm text-muted-foreground">
+              <span className="font-medium tabular-nums">{mailboxes.length}</span> mailbox{mailboxes.length === 1 ? "" : "es"} in <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
+        </div>
       </div>
 
       <Card>

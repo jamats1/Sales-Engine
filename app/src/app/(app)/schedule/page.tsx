@@ -3,6 +3,7 @@ import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CalendarClock } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -25,9 +26,18 @@ export default async function SchedulePage() {
 
   return (
     <div className="space-y-5">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight">Sending Schedule</h1>
-        <p className="text-sm text-muted-foreground">Live sending capacity and campaign windows for {ctx.brand.name}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-500/15 shadow-sm">
+            <CalendarClock className="h-5 w-5 text-amber-400" />
+          </span>
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight">Sending Schedule</h1>
+            <p className="text-sm text-muted-foreground">
+              Live sending capacity for <span className="font-medium">{ctx.brand.name}</span>
+            </p>
+          </div>
+        </div>
       </div>
 
       <Card>
