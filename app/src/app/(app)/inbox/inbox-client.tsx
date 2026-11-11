@@ -62,14 +62,17 @@ export function ReplyComposer({ threadId }: { threadId: string }) {
   }, [state, lastSent]);
   return (
     <form action={formAction} className="space-y-2">
-      <textarea name="body" rows={5} required value={body} onChange={(e) => setBody(e.target.value)}
-        placeholder="Write your reply… (sent through the mailbox this conversation arrived on)"
-        className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm" />
-      <div className="flex items-center gap-3">
-        <Button type="submit" size="sm" disabled={pending}>{pending ? "Sending…" : "Send reply"}</Button>
-        {state.error && <p className="text-sm text-red-600">{state.error}</p>}
-        {state.sent > 0 && !state.error && <p className="text-sm text-green-700">Reply sent.</p>}
+      <textarea name="body" rows={3} required value={body} onChange={(e) => setBody(e.target.value)}
+        placeholder="Write your reply… (⌘ + Enter to send)"
+        className="w-full rounded-lg border border-input bg-[#15191F] px-3 py-2 text-[13px] resize-none focus:outline-none focus:ring-1 focus:ring-primary/50" />
+      <div className="flex items-center justify-between">
+        <span className="text-[10px] text-muted-foreground/50">Sent through the connected mailbox</span>
+        <Button type="submit" size="sm" className="h-7 px-3 text-[11px] gap-1.5" disabled={pending}>
+          {pending ? "Sending…" : "Send reply"}
+        </Button>
       </div>
+      {state.error && <p className="text-xs text-red-500">{state.error}</p>}
+      {state.sent > 0 && !state.error && <p className="text-xs text-emerald-500">Reply sent.</p>}
     </form>
   );
 }

@@ -8,7 +8,7 @@ import { Avatar } from "@/components/avatar";
 import { formatDate } from "@/lib/utils";
 import { ThreadActions, ReplyComposer, NoteComposer, AiBanner } from "../inbox-client";
 import { CopyDraftButton } from "./draft-block";
-import { Globe, Mail, MapPin, Building2, Briefcase, MessageSquarePlus } from "lucide-react";
+import { Globe, Mail, MapPin, Building2, Briefcase } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +47,7 @@ export default async function ThreadPage({ params }: { params: Promise<{ id: str
   const draftNotes = notes.filter((n) => splitNote(n.body).isDraft);
   const internalNotes = notes.filter((n) => !splitNote(n.body).isDraft);
   const displayName = contact?.fullName ?? messages.find((m) => m.direction === "inbound")?.fromAddress ?? "Unknown sender";
+  const userName = ctx.user.name ?? ctx.user.email;
 
   return (
     <div className="space-y-4">
@@ -77,45 +78,56 @@ export default async function ThreadPage({ params }: { params: Promise<{ id: str
           summary={classified.aiSummary} action={classified.aiRecommendedAction} />
       )}
 
-      <div className="grid gap-4 xl:grid-cols-[1fr_340px]">
+      <div className="grid gap-4 xl:grid-cols-[1fr_300px]">
         {/* Main column: messages + composer */}
-        <div className="space-y-4">
-          <Card>
-            <CardHeader className="border-b px-5 py-3">
-              <CardTitle className="text-sm font-semibold">Conversation</CardTitle>
-              <CardDescription>{messages.length} message(s) · {contact?.email ?? "unlinked sender"}</CardDescription>
+        <div className="flex flex-col min-h-[calc(100vh-12rem)]">
+          {/* Messages */}
+          <Card className="flex-1">
+            <CardHeader className="border-b px-5 py-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle className="text-sm font-semibold">Conversation</CardTitle>
+                  <CardDescription>{messages.length} message(s) · {contact?.email ?? "unlinked sender"}</CardDescription>
+                </div>
+              </div>
             </CardHeader>
-            <CardContent className="space-y-4 p-5">
-              {messages.map((m) => (
-                <div key={m.id} className={`flex gap-3 ${m.direction === "outbound" ? "flex-row-reverse" : ""}`}>
-                  <Avatar name={m.direction === "outbound" ? "You" : displayName} email={m.direction === "outbound" ? m.fromAddress : displayName} size="sm" />
-                  <div className={`flex max-w-[78%] flex-col ${m.direction === "outbound" ? "items-end" : "items-start"}`}>
-                    <div className={`bubble ${m.direction === "outbound" ? "bubble-outbound" : "bubble-inbound"}`}>
-                      <p className="whitespace-pre-wrap">{m.bodyText}</p>
-                    </div>
-                    <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
-                      <span>{m.direction === "outbound" ? `You · ${m.fromAddress}` : m.fromAddress}</span>
-                      <span>·</span>
-                      <span>{formatDate(m.createdAt)}</span>
-                      {m.aiClassification && m.aiConfidence != null && (
-                        <span>{AI_LABEL[m.aiClassification] ?? m.aiClassification} · {Math.round(m.aiConfidence * 100)}%</span>
-                      )}
+            <CardContent className="space-y-3 p-4 overflow-y-auto flex-1">
+              {messages.map((m) => {
+                const isInbound = m.direction === "inbound";
+                const senderName = isInbound ? (contact?.fullName ?? m.fromAddress) : (userName ?? "You");
+                return (
+                  <div key={m.id} className={`flex gap-2.5 ${isInbound ? "" : "flex-row-reverse"}`}>
+                    <Avatar name={senderName} email={m.fromAddress} size="sm" />
+                    <div className={`flex max-w-[75%] flex-col ${isInbound ? "items-start" : "items-end"}`}>
+                      <div className={`rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap ${
+                        isInbound
+                          ? "bg-[#1B2028] text-foreground border border-border/50"
+                          : "bg-blue-600/20 text-blue-50 border border-blue-500/10"
+                      }`}>
+                        {m.bodyText}
+                      </div>
+                      <div className="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground/60">
+                        <span>{isInbound ? m.fromAddress : `You`}</span>
+                        <span>·</span>
+                        <span>{formatDate(m.createdAt)}</span>
+                        {m.aiClassification && (
+                          <>
+                            <span>·</span>
+                            <span>{AI_LABEL[m.aiClassification]?.split(" ")[0]}</span>
+                          </>
+                        )}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </CardContent>
           </Card>
 
+          {/* Reply composer — sticky at bottom */}
           {thread.status === "open" && (
-            <Card className="border-primary/20">
-              <CardHeader className="border-b px-5 py-3">
-                <CardTitle className="flex items-center gap-2 text-sm font-semibold">
-                  <MessageSquarePlus className="h-4 w-4 text-primary" /> Reply as {ctx.user.name ?? ctx.user.email}
-                </CardTitle>
-                <CardDescription>Sent through the mailbox this conversation arrived on</CardDescription>
-              </CardHeader>
-              <CardContent className="p-5">
+            <Card className="border-primary/20 mt-3">
+              <CardContent className="p-3">
                 <ReplyComposer threadId={id} />
               </CardContent>
             </Card>

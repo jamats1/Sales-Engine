@@ -28,7 +28,8 @@ const NAV: { group: string; items: NavEntry[] }[] = [
     items: [
       { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
       { href: "/inbox", label: "Inbox", icon: Mail },
-      { href: "/campaigns", label: "Campaigns", icon: Send },
+      { href: "/sent", label: "Sent", icon: Send },
+      { href: "/campaigns", label: "Campaigns", icon: Radio },
       { href: "/companies", label: "Companies", icon: Building2 },
       { href: "/contacts", label: "Contacts", icon: Users },
       { href: "/pipeline", label: "Pipeline", icon: Briefcase },

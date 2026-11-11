@@ -89,8 +89,8 @@ JVBERi0xLjQKJeLjz9M=
     const parsed = await parseMimeEmail(raw);
     expect(parsed.bodyText).toContain("document you requested");
     expect(parsed.attachments.length).toBe(1);
-    expect(parsed.attachments[0].filename).toBe("report.pdf");
-    expect(parsed.attachments[0].contentType).toBe("application/pdf");
+    expect(parsed.attachments[0]?.filename).toBe("report.pdf");
+    expect(parsed.attachments[0]?.contentType).toBe("application/pdf");
   });
 
   it("parses quoted-printable email", async () => {
