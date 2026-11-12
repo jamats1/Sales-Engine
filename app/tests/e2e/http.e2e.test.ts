@@ -64,6 +64,10 @@ beforeAll(async () => {
   // Seed brands/users, then import a fixture CSV for Soley (discovery step).
   runNode("scripts/dev-seed.ts", [], env);
   runNode("scripts/import-csv.ts", ["soley-b2b", "tests/e2e/fixture-companies.csv", "10"], env);
+  // Seed 3 real "sent" events for Soley only, so analytics tests can assert
+  // on a genuinely nonzero *tracked* metric (Huanda stays at a real,
+  // tracked zero) without needing a live SMTP send.
+  runNode("tests/e2e/seed-email-events.ts", ["soley-b2b", "3"], env);
   // Start the production server.
   server = spawn("npx", ["next", "start", "-p", String(PORT), "-H", "127.0.0.1"], {
     cwd: path.resolve(__dirname, "../.."),
@@ -207,31 +211,56 @@ describe("settings page renders for both workspaces (regression: getTheme() serv
   });
 });
 
-// Regression coverage for the Analytics "Opened" KPI: no webhook provider
-// (resend/sendgrid/mailgun/ses) ever reports an "opened" event, and SMTP
-// mailboxes have no open-tracking mechanism at all, so this count is always
-// 0 by construction, not because campaigns aren't landing. Before this fix,
-// the page presented a bare "0" indistinguishable from a real measurement.
-describe("analytics 'Opened' KPI shows an honest caption instead of a bare, misleading 0", () => {
-  it("shows a 'Not tracked yet' caption next to the Opened count on a fresh brand with zero opens", async () => {
+// Regression coverage for the Analytics KPI accuracy fix.
+//
+// Traced every addEvent() call site in the codebase (send.ts, email-actions.ts,
+// sync.ts): only "sent" and "replied" are ever written, for any provider.
+// "delivered", "opened", "bounced" and "complaint" have NO writer anywhere —
+// the resend/sendgrid/mailgun/ses webhook route records hard-bounces and
+// complaints as suppression entries, never as an email_event, and nothing
+// confirms final inbox delivery or a pixel-based open for any provider,
+// including SMTP. So those four are not "currently zero" — they are
+// structurally unable to be anything else today. Before this fix, all six
+// KPIs rendered as plain numbers, indistinguishable from real measurements.
+//
+// "Emails sent" is seeded to a real nonzero value (3) for Soley only, so
+// these tests also prove a genuinely tracked, nonzero metric renders as a
+// real number — not just that zeros get a dash.
+describe("analytics KPIs show real tracked numbers vs. an honest 'not tracked' dash", () => {
+  it("Soley: tracked metrics show real numbers (nonzero Sent, zero Replies); untracked metrics show a dash with no numeric 0 anywhere", async () => {
     const res = await fetch(`${BASE}/analytics`, { headers: { cookie: soleyCookie } });
     expect(res.status).toBe(200);
     const html = await res.text();
-    expect(html).toContain("Opened");
-    expect(html).toContain("Not tracked yet");
+
+    // Tracked, nonzero: the real seeded count, not a dash.
+    expect(html).toMatch(/kpi-label">Emails sent<\/div><div class="kpi-value[^"]*">3</);
+    // Tracked, genuinely zero: a real "0", not a dash, not a caption.
+    expect(html).toMatch(/kpi-label">Replies<\/div><div class="kpi-value[^"]*">0</);
+
+    // Untracked: every one of these renders as a dash, never as "0".
+    for (const label of ["Delivered", "Opened", "Bounces", "Complaints"]) {
+      expect(html).toMatch(new RegExp(`kpi-label">${label}</div><div class="kpi-value[^"]*">—<`));
+    }
+    expect(html).not.toMatch(/kpi-label">Delivered<\/div><div class="kpi-value[^"]*">0</);
+    expect(html).not.toMatch(/kpi-label">Bounces<\/div><div class="kpi-value[^"]*">0</);
+    expect(html).not.toMatch(/kpi-label">Complaints<\/div><div class="kpi-value[^"]*">0</);
+    expect(html).not.toMatch(/kpi-label">Opened<\/div><div class="kpi-value[^"]*">0</);
+
+    // Exactly 4 untracked metrics × the page's 2x SSR/RSC-hydration
+    // duplication (confirmed empirically) = 8. If a tracked metric ever
+    // leaked a caption, or an untracked one lost its caption, this changes.
+    const occurrences = (html.match(/Not tracked yet/g) ?? []).length;
+    expect(occurrences).toBe(8);
   });
 
-  it("the caption appears at most twice (server HTML + its own RSC hydration payload), never once per KPI card", async () => {
-    const res = await fetch(`${BASE}/analytics`, { headers: { cookie: soleyCookie } });
+  it("Huanda: a genuinely zero tracked metric (Sent) still shows a real 0, not a dash — the distinction is about trackability, not the observed value", async () => {
+    const res = await fetch(`${BASE}/analytics`, { headers: { cookie: huandaCookie } });
+    expect(res.status).toBe(200);
     const html = await res.text();
-    // The response embeds the KPI array twice — the server-rendered HTML,
-    // plus the serialized RSC payload used for hydration — so "Not tracked
-    // yet" legitimately appears twice even though it renders on one card.
-    // If it leaked onto other all-zero KPIs too (Sent/Delivered/Replies/
-    // Bounces/Complaints are all 0 in this fresh fixture), this count would
-    // climb well past 2.
-    const occurrences = (html.match(/Not tracked yet/g) ?? []).length;
-    expect(occurrences).toBeGreaterThanOrEqual(1);
-    expect(occurrences).toBeLessThanOrEqual(2);
+    // Huanda received no seeded events — Sent is a real, trustworthy zero.
+    expect(html).toMatch(/kpi-label">Emails sent<\/div><div class="kpi-value[^"]*">0</);
+    expect(html).not.toMatch(/kpi-label">Emails sent<\/div><div class="kpi-value[^"]*">—</);
+    // Still untracked regardless of Huanda having zero activity overall.
+    expect(html).toMatch(/kpi-label">Opened<\/div><div class="kpi-value[^"]*">—</);
   });
 });
