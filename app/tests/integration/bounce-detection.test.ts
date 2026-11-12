@@ -73,7 +73,12 @@ async function makeOpenCampaign(brandId: string, name: string, mailboxId: string
  * exercised here is the IMAP fetch itself. */
 async function normalize(rawSource: string) {
   const parsed = await parseMimeEmail(rawSource);
-  const dsn = parsed.deliveryStatusText ? parseDeliveryStatus(parsed.deliveryStatusText) : null;
+  // Mirrors adapters.ts's receiveSince() exactly: the envelope-level
+  // assertion alone (isDeliveryStatusNotification) routes to the bounce
+  // path, even when the specific Action/Status fields didn't parse.
+  const dsn = parsed.isDeliveryStatusNotification
+    ? (parsed.deliveryStatusText ? parseDeliveryStatus(parsed.deliveryStatusText) : { action: null, statusCode: null, permanent: null, claimedRecipient: null })
+    : null;
   return {
     rfcMessageId: parsed.messageId,
     fromAddress: parsed.fromAddress,
@@ -83,7 +88,7 @@ async function normalize(rawSource: string) {
     inReplyTo: parsed.inReplyTo,
     references: parsed.references,
     date: parsed.date,
-    dsn: dsn?.action ? dsn : null,
+    dsn,
   };
 }
 
@@ -239,20 +244,24 @@ describe("3. Permanent vs. temporary distinction", () => {
     expect((await repo.getRecipient(recipient.id))!.nextSendAt).toBeNull();
   });
 
-  it("a temporary (4.x.x) failure does NOT suppress and does NOT stop the recipient — the sequence may still succeed on retry", async () => {
+  it("a temporary (4.x.x) failure does NOT suppress and does NOT stop the recipient — the sequence may still succeed on retry — and is never counted as a reply either", async () => {
     const recipient = await makeSentRecipient("temporary@slow-domain.example", "Temporary", "<temporary-out@soleyb2b.com>");
+    const repliedBefore = await repo.countEvents(soleyId, "replied");
     const raw = dsnFixture({ rfcId: "<temporary-bounce@mail.soleyb2b.com>", inReplyTo: "<temporary-out@soleyb2b.com>", action: "delayed", status: "4.2.2", finalRecipient: "temporary@slow-domain.example" });
     const result = await ingestInbound(mailbox, await normalize(raw));
 
     expect(result.bounce).toEqual({ permanent: false, matched: true });
-    expect(await repo.isSuppressed(soleyId, "temporary@slow-domain.example")).toBe(false);
+    expect(result.classification).toBe("automated_response"); // never the human-reply classifier
+    expect(await repo.isSuppressed(soleyId, "temporary@slow-domain.example")).toBe(false); // PERMANENT suppression test
+    expect(await repo.countEvents(soleyId, "replied")).toBe(repliedBefore); // not counted as a reply
     const after = await repo.getRecipient(recipient.id);
     expect(after!.status).toBe("pending"); // untouched — the sequence can still proceed
   });
 });
 
 describe("4. Matching a bounce to an outbound message and brand before suppressing — never from the body alone", () => {
-  it("a permanent DSN that does NOT reference any of our outbound messages suppresses NOTHING, even though its body names an address", async () => {
+  it("a permanent DSN that does NOT reference any of our outbound messages suppresses NOTHING, even though its body names an address, and still does not count as a reply", async () => {
+    const repliedBefore = await repo.countEvents(soleyId, "replied");
     const raw = dsnFixture({ rfcId: "<unlinked-bounce@mail.soleyb2b.com>", inReplyTo: null, action: "failed", status: "5.1.1", finalRecipient: "unlinked-target@invalid.example" });
     const result = await ingestInbound(mailbox, await normalize(raw));
 
@@ -261,6 +270,42 @@ describe("4. Matching a bounce to an outbound message and brand before suppressi
     // The body/DSN explicitly names this address, but with no match to a
     // real outbound message, nothing is trusted enough to suppress.
     expect(await repo.isSuppressed(soleyId, "unlinked-target@invalid.example")).toBe(false);
+    expect(result.classification).toBe("automated_response"); // never the human-reply classifier
+    expect(await repo.countEvents(soleyId, "replied")).toBe(repliedBefore); // not counted as a reply
+  });
+
+  it("matching requires the correct mailbox (and therefore brand), not just a coincidentally-identical Message-ID", async () => {
+    // Two different mailboxes each send a message that happens to share
+    // the exact same RFC Message-ID (e.g. two systems with a predictable
+    // ID scheme). A bounce arriving at mailbox A must only ever match A's
+    // own record — getMessageByRfc is scoped by mailbox_id in the schema,
+    // confirming that holds via the real ingestion path, not just reading
+    // the SQL.
+    const otherMailbox = await makeMailbox(soleyId, "other@soleyb2b.com");
+    const sharedRfc = "<shared-id@coincidence.example>";
+    await makeOutboundMessage({ rfcId: sharedRfc, to: "mailbox-a-real-recipient@acme.example" });
+    // A different outbound message, different mailbox, same RFC id.
+    await repo.createMessage({
+      brandId: soleyId, mailboxId: otherMailbox.id,
+      threadId: await repo.createThread({
+        brandId: soleyId, mailboxId: otherMailbox.id, contactId: null, companyId: null,
+        campaignId: null, recipientId: null, subject: "Intro", status: "open",
+        assignedTo: null, starred: false, needsAttention: false, lastMessageAt: new Date().toISOString(),
+      }),
+      campaignId: null, recipientId: null, direction: "outbound", fromAddress: otherMailbox.emailAddress,
+      toAddresses: ["mailbox-b-different-recipient@acme.example"], subject: "Intro", bodyText: "x",
+      rfcMessageId: sharedRfc, inReplyTo: null, referencesIds: [], aiClassification: null,
+      aiConfidence: null, aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
+    });
+
+    // Bounce arrives at the FIRST mailbox, referencing the shared RFC id.
+    const raw = dsnFixture({ rfcId: "<shared-id-bounce@mail.soleyb2b.com>", inReplyTo: sharedRfc, action: "failed", status: "5.1.1", finalRecipient: "mailbox-a-real-recipient@acme.example" });
+    await ingestInbound(mailbox, await normalize(raw));
+
+    // Must suppress mailbox A's real recipient, never mailbox B's —
+    // proving the match used mailbox.id, not the Message-ID alone.
+    expect(await repo.isSuppressed(soleyId, "mailbox-a-real-recipient@acme.example")).toBe(true);
+    expect(await repo.isSuppressed(soleyId, "mailbox-b-different-recipient@acme.example")).toBe(false);
   });
 
   it("suppression uses OUR recorded recipient address, not whatever the DSN claims, when they'd disagree", async () => {
@@ -299,16 +344,24 @@ describe("5. Duplicates, malformed notifications, and ordinary human replies", (
     expect(second.ingested).toBe(false);
   });
 
-  it("a malformed delivery-status part (claims the MIME type but unparsable content) falls back to ordinary handling, not a crash or a guessed suppression", async () => {
+  it("a malformed delivery-status part (claims the MIME type but unparsable content) never crashes, never guesses a suppression, and is NOT counted as a human reply", async () => {
+    const repliedBefore = await repo.countEvents(soleyId, "replied");
     const raw = dsnFixture({
       rfcId: "<malformed@mail.soleyb2b.com>", inReplyTo: null, action: "failed", status: "5.1.1",
       finalRecipient: "irrelevant@invalid.example", malformedStatusPart: true,
     });
     const n = await normalize(raw);
-    expect(n.dsn).toBeNull(); // no recognizable Action: field → not treated as a confirmed DSN
+    // The envelope itself still asserts "multipart/report;report-type=
+    // delivery-status" — that structural fact alone is enough to withhold
+    // reply-counting, even though the specific Action: field inside this
+    // particular part never parsed.
+    expect(n.dsn).not.toBeNull();
+    expect(n.dsn?.action).toBeNull();
     const result = await ingestInbound(mailbox, n);
     expect(result.ingested).toBe(true); // doesn't throw, doesn't drop the message
     expect(await repo.isSuppressed(soleyId, "irrelevant@invalid.example")).toBe(false); // never guesses
+    expect(result.classification).toBe("automated_response"); // never the human-reply classifier
+    expect(await repo.countEvents(soleyId, "replied")).toBe(repliedBefore); // not counted as a reply
   });
 
   it("an ordinary human reply is completely unaffected — still counts as a reply, still stops the sequence", async () => {

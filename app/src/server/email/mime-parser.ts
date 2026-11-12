@@ -40,6 +40,15 @@ export interface ParsedEmail {
    * part. Null for an ordinary email.
    */
   deliveryStatusText: string | null;
+  /**
+   * True whenever the message's own top-level Content-Type header asserts
+   * `multipart/report; report-type=delivery-status` — independent of
+   * whether `deliveryStatusText` was successfully extracted. A malformed
+   * or truncated DSN still trips this: the envelope itself is the
+   * machine-readable signal "this is automated, not a human reply," even
+   * when the specific Action/Status fields inside couldn't be parsed.
+   */
+  isDeliveryStatusNotification: boolean;
 }
 
 export interface AttachmentMeta {
@@ -123,6 +132,7 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
       date: new Date().toISOString(),
       attachments: [],
       deliveryStatusText: null,
+      isDeliveryStatusNotification: false,
     };
   }
 
@@ -178,7 +188,7 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
     size: a.size ?? 0,
   }));
 
-  const deliveryStatusText = extractDeliveryStatusText(parsed, rawSource);
+  const { envelopeAssertsDsn, text: deliveryStatusText } = extractDeliveryStatusText(parsed, rawSource);
 
   return {
     bodyText,
@@ -194,6 +204,7 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
     date,
     attachments,
     deliveryStatusText,
+    isDeliveryStatusNotification: envelopeAssertsDsn,
   };
 }
 
@@ -212,17 +223,22 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
  * boundary mailparser already told us about in the top-level Content-
  * Type header, catches that common case too.
  */
-function extractDeliveryStatusText(parsed: ParsedMail, rawSource: string): string | null {
+function extractDeliveryStatusText(parsed: ParsedMail, rawSource: string): { envelopeAssertsDsn: boolean; text: string | null } {
   const fromAttachment = (parsed.attachments ?? []).find(
     (a) => (a.contentType ?? "").toLowerCase() === "message/delivery-status",
   );
-  if (fromAttachment?.content) return fromAttachment.content.toString("utf8").slice(0, 20_000);
+  if (fromAttachment?.content) {
+    return { envelopeAssertsDsn: true, text: fromAttachment.content.toString("utf8").slice(0, 20_000) };
+  }
 
   const ct = parsed.headers.get("content-type") as { value?: string; params?: Record<string, string> } | undefined;
-  if (!ct || (ct.value ?? "").toLowerCase() !== "multipart/report") return null;
-  if ((ct.params?.["report-type"] ?? "").toLowerCase() !== "delivery-status") return null;
-  const boundary = ct.params?.boundary;
-  if (!boundary) return null;
+  const envelopeAssertsDsn = !!ct
+    && (ct.value ?? "").toLowerCase() === "multipart/report"
+    && (ct.params?.["report-type"] ?? "").toLowerCase() === "delivery-status";
+  if (!envelopeAssertsDsn) return { envelopeAssertsDsn: false, text: null };
+
+  const boundary = ct!.params?.boundary;
+  if (!boundary) return { envelopeAssertsDsn: true, text: null };
 
   const parts = rawSource.split(`--${boundary}`);
   for (const part of parts) {
@@ -232,9 +248,13 @@ function extractDeliveryStatusText(parsed: ParsedMail, rawSource: string): strin
     const headerBlock = trimmed.slice(0, headerEnd);
     if (!/^content-type:\s*message\/delivery-status/im.test(headerBlock)) continue;
     const body = trimmed.slice(headerEnd).replace(/^\r?\n\r?\n/, "");
-    return body.slice(0, 20_000).trim();
+    return { envelopeAssertsDsn: true, text: body.slice(0, 20_000).trim() };
   }
-  return null;
+  // The envelope claims a DSN, but no part with the expected content-type
+  // was found (e.g. a non-conformant or truncated multipart body). Still
+  // flagged as a DSN at the envelope level — callers must treat this as
+  // "automated, not a reply" even with no parseable Action/Status.
+  return { envelopeAssertsDsn: true, text: null };
 }
 
 /**

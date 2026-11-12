@@ -28,9 +28,14 @@ export interface NormalizedInbound {
   inReplyTo: string | null;
   references: string[];
   date: string;
-  /** Parsed RFC 3464 delivery-status fields, when the message carried a
-   * message/delivery-status MIME part — null for an ordinary email. Pure
-   * structural fact, no suppression/campaign decision made here. */
+  /**
+   * Set whenever the message's own envelope asserts it's an RFC 3464
+   * delivery-status notification (multipart/report;report-type=delivery-
+   * status) — even if the specific Action/Status fields inside couldn't
+   * be parsed, in which case every field here is null except the object
+   * itself being present. Null only for an ordinary, non-DSN email.
+   * Pure structural fact; no suppression/campaign decision made here.
+   */
   dsn: ParsedDsn | null;
 }
 
@@ -125,9 +130,13 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
                 // Parse MIME: decodes base64, quoted-printable, handles multipart, charsets
                 const parsed = await parseMimeEmail(rawSource);
                 bodyText = parsed.bodyText;
-                if (parsed.deliveryStatusText) {
-                  const parsedDsn = parseDeliveryStatus(parsed.deliveryStatusText);
-                  if (parsedDsn.action) dsn = parsedDsn;
+                // The envelope-level assertion alone is enough to withhold
+                // reply-counting/classification — even a malformed or
+                // truncated DSN body must never be treated as a human
+                // reply. Suppression itself still requires a cleanly
+                // parsed, permanent, matched Action below (ingestBounce).
+                if (parsed.isDeliveryStatusNotification) {
+                  dsn = parsed.deliveryStatusText ? parseDeliveryStatus(parsed.deliveryStatusText) : { action: null, statusCode: null, permanent: null, claimedRecipient: null };
                 }
               } catch (parseErr) {
                 console.error(`[receiveSince] MIME parse failed for UID ${uid}:`, parseErr);

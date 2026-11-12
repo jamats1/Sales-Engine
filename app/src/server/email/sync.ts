@@ -185,10 +185,11 @@ export async function ingestInbound(
   const existing = await repo.getMessageByRfc(mailbox.id, msg.rfcMessageId);
   if (existing) return { ingested: false };
 
-  // A confirmed delivery-status notification (RFC 3464 structure, not a
-  // subject-line/body guess) never counts as a human reply, regardless of
-  // whether we can tie it to one of our own sends.
-  if (msg.dsn?.action === "failed" || msg.dsn?.action === "delayed") {
+  // The envelope-level DSN assertion alone (msg.dsn !== null) routes here —
+  // never a subject-line/body guess — and never counts as a human reply,
+  // even when the specific Action/Status fields below couldn't be parsed
+  // (a malformed or truncated delivery-status part still trips this).
+  if (msg.dsn) {
     return ingestBounce(mailbox, msg, msg.dsn);
   }
 
