@@ -85,10 +85,23 @@ async function main(): Promise<void> {
       lastSync = now;
       await syncAll().catch(() => undefined);
     }
-    await new Promise((r) => setTimeout(r, POLL_MS));
+    await sleepUnlessStopped(POLL_MS);
   }
   console.log("[email-worker] stopped");
   process.exit(0);
+}
+
+/**
+ * Sleeps up to `ms`, but wakes early once `stop` is set so a SIGTERM
+ * received during the idle wait doesn't add up to a full POLL_MS to
+ * shutdown time — only in-flight sends/syncs (already crash-safe on their
+ * own terms) should determine how long a restart takes.
+ */
+async function sleepUnlessStopped(ms: number): Promise<void> {
+  const step = 250;
+  for (let waited = 0; waited < ms && !stop; waited += step) {
+    await new Promise((r) => setTimeout(r, Math.min(step, ms - waited)));
+  }
 }
 
 main();
