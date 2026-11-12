@@ -329,6 +329,13 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
   if (!enc) return { error: "Mailbox credentials are missing." };
   const to = lastInbound?.fromAddress ?? messages.find((m) => m.direction === "inbound")?.fromAddress;
   if (!to) return { error: "No inbound sender to reply to." };
+  // Found during suppression-safeguard verification: this path had no
+  // suppression check at all — a manual reply would send to an address
+  // that unsubscribed, bounced, or was manually suppressed, even though
+  // the campaign-send path (evaluateSend) has always enforced this.
+  if (await repo.isSuppressed(ctx.brand.id, to)) {
+    return { error: "This address is suppressed (unsubscribed, bounced, or manually blocked) and cannot be emailed." };
+  }
 
   const rfcId = `<ai-sales-reply-${threadId}-${Date.now()}@${mailbox.emailAddress.split("@")[1] ?? "local"}>`;
   // Signature is selected by the ACTUAL SENDING MAILBOX, never the logged-in
