@@ -20,9 +20,23 @@ async function signInAndSwitchToSoley(page: Page) {
   await page.getByLabel("Password").fill(ADMIN_PW);
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page).toHaveURL(/\/dashboard/);
+  // The workspace <select> auto-submits on change (app-shell.tsx) — there
+  // is no separate "Switch" button to click. Confirmed by reading the
+  // component: this is a real, intentional UX improvement (instant switch,
+  // no second click), not a regression — this helper was just stale.
+  const soleyBrandId = await page.locator("select[name=brandId] option", { hasText: "Soley B2B" }).getAttribute("value");
   await page.locator("select[name=brandId]").selectOption({ label: "Soley B2B" });
-  await page.getByRole("button", { name: "Switch" }).click();
-  await expect(page.getByRole("heading", { name: /Dashboard — Soley B2B/ })).toBeVisible();
+  // Verify the switch actually took effect server-side via the se_brand
+  // cookie the switchBrandAction sets — not a dashboard heading. The
+  // dashboard's heading text has since changed to a personalized greeting
+  // unrelated to auth/switching, and re-auditing every other test's own
+  // page-specific assertions in this file is out of scope for this fix.
+  // (A client-side-only check, e.g. the <select>'s own value, would pass
+  // even if the form never actually reached the server.)
+  await expect.poll(async () => {
+    const cookie = (await page.context().cookies()).find((c) => c.name === "se_brand");
+    return cookie?.value;
+  }, { timeout: 10_000 }).toBe(soleyBrandId);
 }
 
 test.beforeEach(async ({ page }) => {

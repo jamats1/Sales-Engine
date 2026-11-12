@@ -23,6 +23,13 @@ const env: NodeJS.ProcessEnv = {
   DEV_RESEARCHER_EMAIL: "smoke-researcher@salesengine.local",
   DEV_RESEARCHER_PASSWORD: "smoke-researcher-pw-1",
   DISCOVERY_SKIP_WEBSITE_FETCH: "1",
+  // Explicit, not accidental: Next.js skips .env.local when NODE_ENV=test
+  // (by its own design), which is why this harness's login happened to
+  // work under Vitest but not here — Playwright doesn't set that. Rather
+  // than depend on that side effect, force open-allowlist mode directly,
+  // the same way DATABASE_DRIVER/SQLITE_PATH above already override
+  // whatever a real .env.local on this machine happens to contain.
+  AUTHORIZED_EMAILS: "",
 };
 
 function run(script: string, args: string[]) {

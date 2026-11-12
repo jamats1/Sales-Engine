@@ -60,6 +60,12 @@ beforeAll(async () => {
     DEV_RESEARCHER_EMAIL: "e2e-researcher@salesengine.local",
     DEV_RESEARCHER_PASSWORD: "e2e-researcher-pw-1",
     DISCOVERY_SKIP_WEBSITE_FETCH: "1",
+    // Explicit, not accidental: this harness's login has only ever worked
+    // because Vitest sets NODE_ENV=test by default, which makes Next.js
+    // skip loading .env.local (its own documented behavior) — so a real
+    // AUTHORIZED_EMAILS in this machine's .env.local never applied. Force
+    // open-allowlist mode directly rather than depend on that side effect.
+    AUTHORIZED_EMAILS: "",
   };
   // Seed brands/users, then import a fixture CSV for Soley (discovery step).
   runNode("scripts/dev-seed.ts", [], env);
