@@ -30,6 +30,16 @@ export interface ParsedEmail {
   date: string;
   /** Attachments metadata (not stored inline) */
   attachments: AttachmentMeta[];
+  /**
+   * Decoded content of a `message/delivery-status` MIME part, when present
+   * (RFC 3464). mailparser surfaces this structured part through the same
+   * `attachments` array as a real file attachment would appear, keyed by
+   * its content-type — this is the one place in the message that machine-
+   * readable bounce fields (Action/Status/Final-Recipient) live, as
+   * opposed to the free-text, MTA-specific prose in the human-readable
+   * part. Null for an ordinary email.
+   */
+  deliveryStatusText: string | null;
 }
 
 export interface AttachmentMeta {
@@ -112,6 +122,7 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
       references: [],
       date: new Date().toISOString(),
       attachments: [],
+      deliveryStatusText: null,
     };
   }
 
@@ -167,6 +178,8 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
     size: a.size ?? 0,
   }));
 
+  const deliveryStatusText = extractDeliveryStatusText(parsed, rawSource);
+
   return {
     bodyText,
     bodyHtml,
@@ -180,7 +193,48 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
     references,
     date,
     attachments,
+    deliveryStatusText,
   };
+}
+
+/**
+ * RFC 3464: a delivery-status notification carries a `message/delivery-
+ * status` part — the one place Action:/Status:/Final-Recipient: fields
+ * follow a fixed grammar, rather than the free, MTA-specific prose in the
+ * human-readable text/plain part.
+ *
+ * Found by direct testing that mailparser only lifts this part into its
+ * own `.attachments` entry when the MTA set an explicit Content-
+ * Disposition header on it — real-world DSNs (confirmed against both the
+ * RFC 3464 examples and common MTA output) typically do NOT set one, so
+ * mailparser instead silently folds its content into the plain-text body.
+ * Falling back to parsing the raw MIME structure directly, using the
+ * boundary mailparser already told us about in the top-level Content-
+ * Type header, catches that common case too.
+ */
+function extractDeliveryStatusText(parsed: ParsedMail, rawSource: string): string | null {
+  const fromAttachment = (parsed.attachments ?? []).find(
+    (a) => (a.contentType ?? "").toLowerCase() === "message/delivery-status",
+  );
+  if (fromAttachment?.content) return fromAttachment.content.toString("utf8").slice(0, 20_000);
+
+  const ct = parsed.headers.get("content-type") as { value?: string; params?: Record<string, string> } | undefined;
+  if (!ct || (ct.value ?? "").toLowerCase() !== "multipart/report") return null;
+  if ((ct.params?.["report-type"] ?? "").toLowerCase() !== "delivery-status") return null;
+  const boundary = ct.params?.boundary;
+  if (!boundary) return null;
+
+  const parts = rawSource.split(`--${boundary}`);
+  for (const part of parts) {
+    const trimmed = part.replace(/^\r?\n/, "");
+    const headerEnd = trimmed.search(/\r?\n\r?\n/);
+    if (headerEnd === -1) continue;
+    const headerBlock = trimmed.slice(0, headerEnd);
+    if (!/^content-type:\s*message\/delivery-status/im.test(headerBlock)) continue;
+    const body = trimmed.slice(headerEnd).replace(/^\r?\n\r?\n/, "");
+    return body.slice(0, 20_000).trim();
+  }
+  return null;
 }
 
 /**

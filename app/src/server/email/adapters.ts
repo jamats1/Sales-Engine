@@ -8,6 +8,7 @@
  * Adapters are pure transport: no campaign logic lives here.
  */
 import type { EmailMailbox, MailboxSecrets, AdapterCapabilities } from "./types";
+import { parseDeliveryStatus, type ParsedDsn } from "./bounce";
 
 export interface OutboundEmail {
   to: string;
@@ -27,6 +28,10 @@ export interface NormalizedInbound {
   inReplyTo: string | null;
   references: string[];
   date: string;
+  /** Parsed RFC 3464 delivery-status fields, when the message carried a
+   * message/delivery-status MIME part — null for an ordinary email. Pure
+   * structural fact, no suppression/campaign decision made here. */
+  dsn: ParsedDsn | null;
 }
 
 export interface EmailAdapter {
@@ -114,11 +119,16 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
             const rawSource: string = msg.source?.toString?.() ?? "";
             let bodyText = "";
 
+            let dsn: ParsedDsn | null = null;
             if (rawSource) {
               try {
                 // Parse MIME: decodes base64, quoted-printable, handles multipart, charsets
                 const parsed = await parseMimeEmail(rawSource);
                 bodyText = parsed.bodyText;
+                if (parsed.deliveryStatusText) {
+                  const parsedDsn = parseDeliveryStatus(parsed.deliveryStatusText);
+                  if (parsedDsn.action) dsn = parsedDsn;
+                }
               } catch (parseErr) {
                 console.error(`[receiveSince] MIME parse failed for UID ${uid}:`, parseErr);
                 // Fallback: use raw source truncated
@@ -135,6 +145,7 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
               inReplyTo: env.inReplyTo ?? null,
               references: Array.isArray(env.references) ? env.references : [],
               date: env.date ? new Date(env.date).toISOString() : new Date().toISOString(),
+              dsn,
             });
             nextCursor = String(uid);
           }

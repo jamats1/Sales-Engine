@@ -2,6 +2,7 @@ import { getRepository } from "@/server/db";
 import { decryptSecrets } from "./crypto";
 import { getAdapter, setTokenRotationHook } from "./adapters";
 import { classifyReply } from "./ai";
+import type { ParsedDsn } from "./bounce";
 import type { AiClassification, EmailMailbox, MailboxSecrets } from "./types";
 
 /**
@@ -65,15 +66,116 @@ async function resolveThread(mailbox: EmailMailbox, msg: {
   return { threadId, recipientId: null, campaignId: null, contactId: null, companyId: null };
 }
 
+/**
+ * Finds the real outbound message a bounce is about, using ONLY headers we
+ * control (In-Reply-To/References against our own email_messages table) —
+ * never the DSN's self-reported Final-Recipient, which is a claim from the
+ * far end, not something we can trust on its own. Returns null if no
+ * match is found; callers must not suppress or touch recipient state in
+ * that case — an unmatched bounce is logged for a human, nothing more.
+ */
+async function resolveOutboundForBounce(mailbox: EmailMailbox, msg: { inReplyTo: string | null; references: string[] }) {
+  const repo = getRepository();
+  const candidates = [msg.inReplyTo, ...msg.references].filter((x): x is string => !!x);
+  for (const rfc of candidates) {
+    const outbound = await repo.getMessageByRfc(mailbox.id, rfc);
+    if (outbound && outbound.direction === "outbound") return outbound;
+  }
+  return null;
+}
+
+/**
+ * Handles a confirmed RFC 3464 delivery-status notification. Never treated
+ * as a reply: no classifyReply() call, no "replied" event, no recipient
+ * status transition to "replied". Suppression only happens when BOTH:
+ *   (a) the DSN's own Status field is a permanent (5.x.x) failure, AND
+ *   (b) we can tie it to a real outbound message we sent, via headers we
+ *       control — never via the DSN's self-reported Final-Recipient.
+ * A temporary/delayed DSN, or one we can't match to anything we sent, is
+ * logged for visibility only — no suppression, no recipient-state change.
+ */
+async function ingestBounce(
+  mailbox: EmailMailbox,
+  msg: { rfcMessageId: string; fromAddress: string; toAddresses: string[]; subject: string; bodyText: string; inReplyTo: string | null; references: string[] },
+  dsn: ParsedDsn,
+): Promise<{ ingested: boolean; classification?: AiClassification; bounce: { permanent: boolean | null; matched: boolean } }> {
+  const repo = getRepository();
+  const outbound = await resolveOutboundForBounce(mailbox, msg);
+
+  let threadId: string;
+  let campaignId: string | null = null;
+  let recipientId: string | null = null;
+  if (outbound) {
+    threadId = outbound.threadId;
+    campaignId = outbound.campaignId;
+    recipientId = outbound.recipientId;
+  } else {
+    threadId = await repo.createThread({
+      brandId: mailbox.brandId, mailboxId: mailbox.id, contactId: null, companyId: null,
+      campaignId: null, recipientId: null, subject: msg.subject, status: "open",
+      assignedTo: null, starred: false, needsAttention: true,
+      lastMessageAt: new Date().toISOString(),
+    });
+  }
+
+  const { id: messageId } = await repo.createMessage({
+    brandId: mailbox.brandId, mailboxId: mailbox.id, threadId, campaignId, recipientId,
+    direction: "inbound", fromAddress: msg.fromAddress, toAddresses: msg.toAddresses,
+    subject: msg.subject, bodyText: msg.bodyText, rfcMessageId: msg.rfcMessageId,
+    inReplyTo: msg.inReplyTo, referencesIds: msg.references,
+    // Reuses the existing "automated_response" classification rather than
+    // inventing a new enum value — semantically correct (a DSN is a
+    // machine-generated response, not a human one) and already treated as
+    // non-attention-needing / cold everywhere the UI reads classification.
+    aiClassification: "automated_response", aiConfidence: null, aiSummary: null,
+    aiRecommendedAction: null, classifiedAt: new Date().toISOString(),
+  });
+
+  if (!outbound) {
+    return { ingested: true, classification: "automated_response", bounce: { permanent: dsn.permanent, matched: false } };
+  }
+
+  // Trusted address: what WE recorded sending to, not the DSN's claim.
+  const trustedAddress = outbound.toAddresses[0]?.trim().toLowerCase() ?? null;
+
+  if (dsn.action === "failed" && dsn.permanent === true && trustedAddress) {
+    await repo.addSuppression({
+      brandId: mailbox.brandId, emailAddress: trustedAddress, reason: "hard_bounce", source: "imap_dsn",
+    });
+    await repo.addEvent({
+      brandId: mailbox.brandId, messageId, type: "bounced", provider: mailbox.provider,
+      payload: { dsnAction: dsn.action, dsnStatus: dsn.statusCode },
+    });
+    if (recipientId) {
+      const recipient = await repo.getRecipient(recipientId);
+      // Guard: only pending→bounced, mirroring the existing only-pending→
+      // replied guard — never overwrite a state that already resolved.
+      if (recipient && recipient.status === "pending") {
+        await repo.updateRecipient(recipientId, { status: "bounced", nextSendAt: null, lastEventAt: new Date().toISOString() });
+      }
+    }
+  }
+  // Temporary (4.x.x) or unparsed-status failures, and "delayed" DSNs:
+  // logged above via createMessage for visibility; no suppression, no
+  // event, no recipient-state change — a transient failure must not
+  // permanently block future sends.
+
+  return {
+    ingested: true,
+    classification: "automated_response",
+    bounce: { permanent: dsn.permanent, matched: true },
+  };
+}
+
 /** One inbound message → thread, message row, AI classification, lead effects. */
 export async function ingestInbound(
   mailbox: EmailMailbox,
   msg: {
     rfcMessageId: string; fromAddress: string; toAddresses: string[];
     subject: string; bodyText: string; inReplyTo: string | null;
-    references: string[]; date: string;
+    references: string[]; date: string; dsn?: ParsedDsn | null;
   },
-): Promise<{ ingested: boolean; classification?: AiClassification }> {
+): Promise<{ ingested: boolean; classification?: AiClassification; bounce?: { permanent: boolean | null; matched: boolean } }> {
   const repo = getRepository();
   // Ignore echoes of our own outbound mail (some providers deliver a copy of
   // sent mail back to the same mailbox, especially when sender == recipient).
@@ -82,6 +184,13 @@ export async function ingestInbound(
   }
   const existing = await repo.getMessageByRfc(mailbox.id, msg.rfcMessageId);
   if (existing) return { ingested: false };
+
+  // A confirmed delivery-status notification (RFC 3464 structure, not a
+  // subject-line/body guess) never counts as a human reply, regardless of
+  // whether we can tie it to one of our own sends.
+  if (msg.dsn?.action === "failed" || msg.dsn?.action === "delayed") {
+    return ingestBounce(mailbox, msg, msg.dsn);
+  }
 
   const target = await resolveThread(mailbox, msg);
   const { id: messageId } = await repo.createMessage({
