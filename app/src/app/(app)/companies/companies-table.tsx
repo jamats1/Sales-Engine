@@ -53,6 +53,36 @@ export function CompaniesTable({ items }: { items: CompanyListItem[] }) {
     router.push(`/companies?${params.toString()}`);
   }
 
+  const activeSort = sp.get("sort") ?? "updated";
+  const activeDir = sp.get("dir") === "asc" ? "asc" : "desc";
+
+  /** Clicking the already-active column flips direction; clicking a
+   * different one switches to it, defaulting to descending (most relevant
+   * — highest fit/confidence, most recently updated — first). */
+  function applySort(key: string) {
+    const params = new URLSearchParams(sp.toString());
+    params.set("sort", key);
+    params.set("dir", activeSort === key && activeDir === "desc" ? "asc" : "desc");
+    params.delete("page");
+    router.push(`/companies?${params.toString()}`);
+  }
+
+  function SortableHeader({ label, sortKey }: { label: string; sortKey: string }) {
+    const isActive = activeSort === sortKey;
+    return (
+      <th>
+        <button
+          type="button"
+          onClick={() => applySort(sortKey)}
+          className={`inline-flex items-center gap-1 text-left transition-colors ${isActive ? "text-foreground" : "text-muted-foreground hover:text-foreground"}`}
+        >
+          {label}
+          <ArrowUpDown className={`h-3 w-3 ${isActive ? "opacity-100" : "opacity-40"} ${isActive && activeDir === "asc" ? "rotate-180" : ""}`} />
+        </button>
+      </th>
+    );
+  }
+
   function toggleAll(checked: boolean) {
     setSelected(checked ? new Set(items.map((i) => i.id)) : new Set());
   }
@@ -77,6 +107,7 @@ export function CompaniesTable({ items }: { items: CompanyListItem[] }) {
     <div>
       {/* Filter toolbar */}
       <div className="flex flex-wrap items-center gap-2 border-b bg-card/50 px-3 py-2.5">
+        <Filter className="h-3.5 w-3.5 text-muted-foreground/60" aria-hidden="true" />
         <div className="relative w-64">
           <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/60" />
           <Input
@@ -154,11 +185,11 @@ export function CompaniesTable({ items }: { items: CompanyListItem[] }) {
                 onChange={(e) => toggleAll(e.target.checked)}
               />
             </th>
-            <th>Company</th>
-            <th>Country</th>
+            <SortableHeader label="Company" sortKey="name" />
+            <SortableHeader label="Country" sortKey="country" />
             <th>Industry</th>
-            <th>Fit</th>
-            <th>Conf.</th>
+            <SortableHeader label="Fit" sortKey="fit" />
+            <SortableHeader label="Conf." sortKey="confidence" />
             <th>Status</th>
             <th>Flags</th>
           </tr>
