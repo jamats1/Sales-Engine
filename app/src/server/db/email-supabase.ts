@@ -398,17 +398,29 @@ export const emailSupabaseMethods: Pick<Repository,
     // tree", for any non-empty query, with or without other filters. Found
     // during the production acceptance audit; the sqlite driver's plain SQL
     // JOIN was never affected, which is why this went uncaught until now.
-    // Fix: resolve matching contacts first, then OR against plain columns
-    // on email_threads itself (subject, contact_id) — both real, local
-    // columns, which .or() supports natively.
+    // Fix: resolve matching contacts and companies first, then OR against
+    // plain local columns on email_threads itself (subject, contact_id,
+    // company_id) — all three real, local columns, which .or() supports
+    // natively. The UI promises "search by name, company or email" — the
+    // first fix (contacts only) covered name + email but silently missed
+    // company, found during a follow-up verification pass.
     let matchingContactIds: string[] = [];
+    let matchingCompanyIds: string[] = [];
     if (opts.q) {
       const escaped = String(opts.q).replace(/[%,()]/g, "");
-      const { data: contactRows, error: contactErr } = await sb.from("contacts")
-        .select("id").eq("brand_id", brandId)
-        .or(`full_name.ilike.%${escaped}%,email.ilike.%${escaped}%`);
+      const [{ data: contactRows, error: contactErr }, { data: companyRows, error: companyErr }] = await Promise.all([
+        sb.from("contacts").select("id").eq("brand_id", brandId)
+          .or(`full_name.ilike.%${escaped}%,email.ilike.%${escaped}%`),
+        // companies has no brand_id of its own (brand scoping is via
+        // brand_companies) — searching it unscoped is safe here because
+        // the outer email_threads query below is already .eq("brand_id", ...),
+        // so a company belonging to another brand can never surface a row.
+        sb.from("companies").select("id").ilike("display_name", `%${escaped}%`),
+      ]);
       if (contactErr) throw new Error(`Supabase: ${contactErr.message}`);
+      if (companyErr) throw new Error(`Supabase: ${companyErr.message}`);
       matchingContactIds = (contactRows ?? []).map((c: { id: string }) => c.id);
+      matchingCompanyIds = (companyRows ?? []).map((c: { id: string }) => c.id);
     }
 
     let q = sb.from("email_threads")
@@ -419,8 +431,10 @@ export const emailSupabaseMethods: Pick<Repository,
     if (opts.campaignId) q = q.eq("campaign_id", opts.campaignId);
     if (opts.q) {
       const escaped = String(opts.q).replace(/[%,()]/g, "");
-      const idList = matchingContactIds.length ? matchingContactIds.join(",") : "00000000-0000-0000-0000-000000000000";
-      q = q.or(`subject.ilike.%${escaped}%,contact_id.in.(${idList})`);
+      const NONE = "00000000-0000-0000-0000-000000000000";
+      const contactIdList = matchingContactIds.length ? matchingContactIds.join(",") : NONE;
+      const companyIdList = matchingCompanyIds.length ? matchingCompanyIds.join(",") : NONE;
+      q = q.or(`subject.ilike.%${escaped}%,contact_id.in.(${contactIdList}),company_id.in.(${companyIdList})`);
     }
     const { data, count, error } = await q
       .order("last_message_at", { ascending: false, nullsFirst: false })

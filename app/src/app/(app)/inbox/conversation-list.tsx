@@ -39,7 +39,7 @@ export async function ConversationList({
   campaignId?: string; q?: string; onlySent?: boolean;
 }) {
   const repo = getRepository();
-  const [{ items, total }, campaigns] = await Promise.all([
+  const [{ items }, campaigns] = await Promise.all([
     repo.listThreads(brandId, { status, campaignId: campaignId || undefined, q: q || undefined, limit: 100 }),
     repo.listCampaigns(brandId),
   ]);
@@ -130,7 +130,12 @@ export async function ConversationList({
           </ul>
         )}
       </div>
-      <div className="border-t px-3.5 py-2 text-[11px] text-muted-foreground">{total} conversation{total === 1 ? "" : "s"}</div>
+      {/* Found during final verification: this used to show `total` (the
+       * count from listThreads, BEFORE the onlySent filter below is
+       * applied) — Sent showed "10 conversations" in the footer while
+       * only ever listing the 2 that are actually outbound-latest.
+       * filtered.length matches what's actually rendered above. */}
+      <div className="border-t px-3.5 py-2 text-[11px] text-muted-foreground">{filtered.length} conversation{filtered.length === 1 ? "" : "s"}</div>
     </div>
   );
 }

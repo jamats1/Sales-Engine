@@ -389,7 +389,7 @@ export const emailSqliteMethods: Pick<Repository,
     if (opts.status) { where += " AND t.status = ?"; args.push(opts.status); }
     if (opts.starred) { where += " AND t.starred = 1"; }
     if (opts.campaignId) { where += " AND t.campaign_id = ?"; args.push(opts.campaignId); }
-    if (opts.q) { where += " AND (t.subject LIKE ? OR c.full_name LIKE ? OR c.email LIKE ?)"; args.push(`%${opts.q}%`, `%${opts.q}%`, `%${opts.q}%`); }
+    if (opts.q) { where += " AND (t.subject LIKE ? OR c.full_name LIKE ? OR c.email LIKE ? OR co.display_name LIKE ?)"; args.push(`%${opts.q}%`, `%${opts.q}%`, `%${opts.q}%`, `%${opts.q}%`); }
     const base = `FROM email_threads t
       LEFT JOIN contacts c ON c.id = t.contact_id
       LEFT JOIN companies co ON co.id = t.company_id ${where}`;
