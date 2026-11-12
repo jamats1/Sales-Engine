@@ -64,7 +64,7 @@ export function ReplyComposer({ threadId }: { threadId: string }) {
     <form action={formAction} className="space-y-2">
       <textarea name="body" rows={3} required value={body} onChange={(e) => setBody(e.target.value)}
         placeholder="Write your reply… (⌘ + Enter to send)"
-        className="w-full rounded-lg border border-input bg-[#15191F] px-3 py-2 text-[13px] resize-none focus:outline-none focus:ring-1 focus:ring-primary/50" />
+        className="w-full rounded-lg border border-input bg-background px-3 py-2 text-[13px] text-foreground resize-none focus:outline-none focus:ring-1 focus:ring-primary/50" />
       <div className="flex items-center justify-between">
         <span className="text-[10px] text-muted-foreground/50">Sent through the connected mailbox</span>
         <Button type="submit" size="sm" className="h-7 px-3 text-[11px] gap-1.5" disabled={pending}>

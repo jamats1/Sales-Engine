@@ -25,6 +25,11 @@
     --success: 154 63% 47%;         /* #27C98A */
     --warning: 42 90% 60%;          /* #F5B942 */
     --purple: 258 90% 76%;          /* #A78BFA */
+
+    /* Email message-bubble surfaces — explicit per theme so raw/inherited
+     * email styling can never collide with app text color (see inbox fix). */
+    --email-surface-in: 217 19% 13%;   /* #1B2028 */
+    --email-surface-out: 215 60% 23%;  /* #17345C */
   }
 
   /* Dark is the product identity and the default. The .dark selector
@@ -48,6 +53,8 @@
     --border: 222 12% 20%;
     --input: 222 12% 22%;
     --ring: 214 100% 65%;
+    --email-surface-in: 217 19% 13%;
+    --email-surface-out: 215 60% 23%;
   }
 
   .light {
@@ -68,6 +75,8 @@
     --border: 220 13% 90%;
     --input: 220 13% 88%;
     --ring: 221 83% 53%;
+    --email-surface-in: 0 0% 100%;     /* #FFFFFF */
+    --email-surface-out: 217 100% 96%; /* #EAF2FF */
   }
 }
 

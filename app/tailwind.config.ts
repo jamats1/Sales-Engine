@@ -21,6 +21,8 @@ const config: Config = {
         muted: { DEFAULT: "hsl(var(--muted))", foreground: "hsl(var(--muted-foreground))" },
         accent: { DEFAULT: "hsl(var(--accent))", foreground: "hsl(var(--accent-foreground))" },
         card: { DEFAULT: "hsl(var(--card))", foreground: "hsl(var(--card-foreground))" },
+        "email-in": "hsl(var(--email-surface-in))",
+        "email-out": "hsl(var(--email-surface-out))",
       },
       borderRadius: {
         lg: "var(--radius)",

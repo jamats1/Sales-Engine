@@ -101,8 +101,8 @@ export default async function ThreadPage({ params }: { params: Promise<{ id: str
                     <div className={`flex max-w-[75%] flex-col ${isInbound ? "items-start" : "items-end"}`}>
                       <div className={`rounded-2xl px-3.5 py-2.5 text-[13px] leading-relaxed whitespace-pre-wrap ${
                         isInbound
-                          ? "bg-[#1B2028] text-foreground border border-border/50"
-                          : "bg-blue-600/20 text-blue-50 border border-blue-500/10"
+                          ? "bg-email-in text-foreground border border-border/50"
+                          : "bg-email-out text-foreground border border-primary/20"
                       }`}>
                         {m.bodyText}
                       </div>

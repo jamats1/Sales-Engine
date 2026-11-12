@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
+import * as Popover from "@radix-ui/react-popover";
 import {
   Activity, Ban, BarChart3, Building2, Briefcase, CalendarClock, ChevronDown, ClipboardCheck,
   Factory, Gavel, Globe2, Inbox as InboxIcon, LayoutDashboard, LogOut, Mail, Menu, Monitor,
@@ -12,7 +13,6 @@ import {
 import { cn } from "@/lib/utils";
 import { getTheme, setTheme } from "@/components/theme-switcher";
 import { Avatar } from "@/components/avatar";
-import { Button } from "@/components/ui/button";
 
 interface NavEntry {
   href?: string;
@@ -117,6 +117,7 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [activeTheme, setActiveTheme] = useState<"light" | "dark" | "system">("system");
+  const [switchingBrand, setSwitchingBrand] = useState(false);
 
   useEffect(() => {
     setActiveTheme(getTheme());
@@ -170,18 +171,21 @@ export function AppShell({
             </div>
             <form action={switchBrandAction}>
               <label className="mb-1 block text-[10.5px] font-medium uppercase tracking-wide text-muted-foreground/70">Business workspace</label>
-              <div className="flex gap-1.5">
-                <select
-                  name="brandId"
-                  defaultValue={activeBrandId}
-                  className="h-8 w-full rounded-md border border-input bg-background px-2 text-[12.5px]"
-                >
-                  {brands.map((b) => (
-                    <option key={b.id} value={b.id}>{b.name}</option>
-                  ))}
-                </select>
-                <Button type="submit" variant="outline" size="sm" className="h-8 px-2.5 text-xs">Switch</Button>
-              </div>
+              <select
+                name="brandId"
+                defaultValue={activeBrandId}
+                disabled={switchingBrand}
+                onChange={(e) => {
+                  setSwitchingBrand(true);
+                  e.currentTarget.form?.requestSubmit();
+                }}
+                aria-label="Switch business workspace"
+                className="h-8 w-full rounded-md border border-input bg-background px-2 text-[12.5px] disabled:opacity-60"
+              >
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </select>
             </form>
           </div>
         )}
@@ -223,30 +227,33 @@ export function AppShell({
         ))}
       </nav>
 
-      <div className="relative border-t p-2">
-        <button
-          type="button"
-          onClick={() => setMenuOpen((o) => !o)}
-          className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-accent"
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-        >
-          <Avatar name={user.name} email={user.email} size="md" />
-          {!collapsed && (
-            <>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-[13px] font-medium">{user.name ?? user.email}</span>
-                <span className="block truncate text-[11px] text-muted-foreground">{user.email}</span>
-              </span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
-            </>
-          )}
-        </button>
-
-        {menuOpen && (
-          <>
-            <div className="fixed inset-0 z-40" onClick={() => setMenuOpen(false)} aria-hidden="true" />
-            <div className="absolute bottom-full left-2 right-2 z-50 mb-1 w-72 rounded-md border bg-card p-2 shadow-lg">
+      <div className="border-t p-2">
+        <Popover.Root open={menuOpen} onOpenChange={setMenuOpen}>
+          <Popover.Trigger asChild>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left hover:bg-accent"
+            >
+              <Avatar name={user.name} email={user.email} size="md" />
+              {!collapsed && (
+                <>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-[13px] font-medium">{user.name ?? user.email}</span>
+                    <span className="block truncate text-[11px] text-muted-foreground">{user.email}</span>
+                  </span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                </>
+              )}
+            </button>
+          </Popover.Trigger>
+          <Popover.Portal>
+            <Popover.Content
+              side="top"
+              align="start"
+              sideOffset={8}
+              collisionPadding={12}
+              className="z-50 w-72 rounded-md border bg-card p-2 shadow-lg outline-none"
+            >
               <div className="px-2 py-1.5">
                 <div className="text-[13px] font-medium">{user.name ?? user.email}</div>
                 <div className="truncate text-[11px] text-muted-foreground">{user.email}</div>
@@ -292,9 +299,9 @@ export function AppShell({
                   <LogOut className="nav-icon" /> Sign out
                 </button>
               </form>
-            </div>
-          </>
-        )}
+            </Popover.Content>
+          </Popover.Portal>
+        </Popover.Root>
       </div>
     </div>
   );
