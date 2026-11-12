@@ -55,6 +55,21 @@ test("companies page lists imported prospects", async ({ page }) => {
   await expect(page.getByText("E2E Industrial Co")).toBeVisible();
 });
 
+test("companies table sort headers are real clickable controls, not decoration", async ({ page }) => {
+  await page.goto("/companies");
+  const fitHeader = page.getByRole("button", { name: "Fit" });
+  await expect(fitHeader).toBeVisible();
+
+  await fitHeader.click();
+  await expect(page).toHaveURL(/sort=fit&dir=desc/);
+  await fitHeader.click();
+  await expect(page).toHaveURL(/sort=fit&dir=asc/);
+
+  // Industry/Status/Flags have no backend sort key and must stay plain
+  // headers — never rendered as a misleading, non-functional button.
+  await expect(page.locator("table thead button", { hasText: "Industry" })).toHaveCount(0);
+});
+
 test("company detail shows evidence with source links", async ({ page }) => {
   await page.goto("/companies");
   await page.locator("table tbody tr a").first().click();
