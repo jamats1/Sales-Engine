@@ -64,6 +64,10 @@ beforeAll(async () => {
   // Seed brands/users, then import a fixture CSV for Soley (discovery step).
   runNode("scripts/dev-seed.ts", [], env);
   runNode("scripts/import-csv.ts", ["soley-b2b", "tests/e2e/fixture-companies.csv", "10"], env);
+  // Seed 3 real "sent" events for Soley only, so analytics tests can assert
+  // on a genuinely nonzero *tracked* metric (Huanda stays at a real,
+  // tracked zero) without needing a live SMTP send.
+  runNode("tests/e2e/seed-email-events.ts", ["soley-b2b", "3"], env);
   // Start the production server.
   server = spawn("npx", ["next", "start", "-p", String(PORT), "-H", "127.0.0.1"], {
     cwd: path.resolve(__dirname, "../.."),
@@ -204,5 +208,59 @@ describe("settings page renders for both workspaces (regression: getTheme() serv
     expect(html).toContain("Light theme");
     expect(html).toContain("Dark theme");
     expect(html).toContain("System theme");
+  });
+});
+
+// Regression coverage for the Analytics KPI accuracy fix.
+//
+// Traced every addEvent() call site in the codebase (send.ts, email-actions.ts,
+// sync.ts): only "sent" and "replied" are ever written, for any provider.
+// "delivered", "opened", "bounced" and "complaint" have NO writer anywhere —
+// the resend/sendgrid/mailgun/ses webhook route records hard-bounces and
+// complaints as suppression entries, never as an email_event, and nothing
+// confirms final inbox delivery or a pixel-based open for any provider,
+// including SMTP. So those four are not "currently zero" — they are
+// structurally unable to be anything else today. Before this fix, all six
+// KPIs rendered as plain numbers, indistinguishable from real measurements.
+//
+// "Emails sent" is seeded to a real nonzero value (3) for Soley only, so
+// these tests also prove a genuinely tracked, nonzero metric renders as a
+// real number — not just that zeros get a dash.
+describe("analytics KPIs show real tracked numbers vs. an honest 'not tracked' dash", () => {
+  it("Soley: tracked metrics show real numbers (nonzero Sent, zero Replies); untracked metrics show a dash with no numeric 0 anywhere", async () => {
+    const res = await fetch(`${BASE}/analytics`, { headers: { cookie: soleyCookie } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+
+    // Tracked, nonzero: the real seeded count, not a dash.
+    expect(html).toMatch(/kpi-label">Emails sent<\/div><div class="kpi-value[^"]*">3</);
+    // Tracked, genuinely zero: a real "0", not a dash, not a caption.
+    expect(html).toMatch(/kpi-label">Replies<\/div><div class="kpi-value[^"]*">0</);
+
+    // Untracked: every one of these renders as a dash, never as "0".
+    for (const label of ["Delivered", "Opened", "Bounces", "Complaints"]) {
+      expect(html).toMatch(new RegExp(`kpi-label">${label}</div><div class="kpi-value[^"]*">—<`));
+    }
+    expect(html).not.toMatch(/kpi-label">Delivered<\/div><div class="kpi-value[^"]*">0</);
+    expect(html).not.toMatch(/kpi-label">Bounces<\/div><div class="kpi-value[^"]*">0</);
+    expect(html).not.toMatch(/kpi-label">Complaints<\/div><div class="kpi-value[^"]*">0</);
+    expect(html).not.toMatch(/kpi-label">Opened<\/div><div class="kpi-value[^"]*">0</);
+
+    // Exactly 4 untracked metrics × the page's 2x SSR/RSC-hydration
+    // duplication (confirmed empirically) = 8. If a tracked metric ever
+    // leaked a caption, or an untracked one lost its caption, this changes.
+    const occurrences = (html.match(/Not tracked yet/g) ?? []).length;
+    expect(occurrences).toBe(8);
+  });
+
+  it("Huanda: a genuinely zero tracked metric (Sent) still shows a real 0, not a dash — the distinction is about trackability, not the observed value", async () => {
+    const res = await fetch(`${BASE}/analytics`, { headers: { cookie: huandaCookie } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    // Huanda received no seeded events — Sent is a real, trustworthy zero.
+    expect(html).toMatch(/kpi-label">Emails sent<\/div><div class="kpi-value[^"]*">0</);
+    expect(html).not.toMatch(/kpi-label">Emails sent<\/div><div class="kpi-value[^"]*">—</);
+    // Still untracked regardless of Huanda having zero activity overall.
+    expect(html).toMatch(/kpi-label">Opened<\/div><div class="kpi-value[^"]*">—</);
   });
 });

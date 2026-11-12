@@ -23,13 +23,43 @@ export default async function AnalyticsPage() {
     return { c, pending: pending.total, sent: sent.total, replied: replied.total, bounced: bounced.total, suppressed: suppressed.total };
   }));
 
+  // Only "sent" and "replied" are ever written as email_events — confirmed
+  // by reading every addEvent() call site in the codebase (send.ts,
+  // email-actions.ts, sync.ts). "delivered", "opened", "bounced" and
+  // "complaint" have NO writer anywhere, for any provider: the webhook
+  // route (resend/sendgrid/mailgun/ses only — SMTP has no webhook endpoint
+  // at all) records hard-bounces/complaints as suppression entries, never
+  // as an email_event, and nothing ever confirms final inbox delivery or a
+  // pixel-based open. So those four counts are not "currently zero" —
+  // they are structurally unable to become anything else today, regardless
+  // of whether the underlying activity is actually happening.
   const kpis = [
-    { label: "Emails sent", value: stats.sent },
-    { label: "Delivered", value: stats.delivered },
-    { label: "Opened", value: stats.opened },
-    { label: "Replies", value: stats.replies },
-    { label: "Bounces", value: stats.bounced },
-    { label: "Complaints", value: stats.complaints },
+    { label: "Emails sent", value: stats.sent, tracked: true },
+    {
+      label: "Delivered",
+      value: stats.delivered,
+      tracked: false,
+      tooltip: "SMTP accepts a message for relay; nothing in this app confirms final delivery to the recipient's inbox",
+    },
+    {
+      label: "Opened",
+      value: stats.opened,
+      tracked: false,
+      tooltip: "No email provider configured for this app reports open events",
+    },
+    { label: "Replies", value: stats.replies, tracked: true },
+    {
+      label: "Bounces",
+      value: stats.bounced,
+      tracked: false,
+      tooltip: "Hard-bounce suppression works via provider webhooks (resend/sendgrid/mailgun/ses only), but is recorded as a suppression entry, not an event — this count has no writer for any provider, including SMTP",
+    },
+    {
+      label: "Complaints",
+      value: stats.complaints,
+      tracked: false,
+      tooltip: "No email provider configured for this app reports spam-complaint events as a count here",
+    },
   ];
 
   return (
@@ -46,7 +76,12 @@ export default async function AnalyticsPage() {
           <Card key={k.label}>
             <CardContent className="px-5 py-4">
               <div className="kpi-label">{k.label}</div>
-              <div className="kpi-value mt-1.5">{k.value}</div>
+              <div className="kpi-value mt-1.5">{k.tracked ? k.value : "—"}</div>
+              {!k.tracked && (
+                <div className="mt-1 text-[11px] text-muted-foreground" title={k.tooltip}>
+                  Not tracked yet
+                </div>
+              )}
             </CardContent>
           </Card>
         ))}
