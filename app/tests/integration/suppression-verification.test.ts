@@ -203,6 +203,36 @@ describe("2. A suppressed address cannot be sent to through either supported sen
     const messages = await repo.listMessages(threadId);
     expect(messages.filter((m) => m.direction === "outbound").length).toBe(0);
   });
+
+  it("manual-reply path: a NORMAL (non-suppressed) reply still sends successfully — the new check doesn't break the happy path", async () => {
+    fakeBrandId = soleyId;
+    const contact = await makeContact(soleyId, "normal-reply@acme.example", "Normal Reply Person");
+    const mailboxId = mailbox.id;
+    const threadId = await repo.createThread({
+      brandId: soleyId, mailboxId, contactId: contact.id, companyId: contact.companyId,
+      campaignId: null, recipientId: null, subject: "Pricing question", status: "open",
+      assignedTo: null, starred: false, needsAttention: false, lastMessageAt: new Date().toISOString(),
+    });
+    await repo.createMessage({
+      brandId: soleyId, mailboxId, threadId, campaignId: null, recipientId: null,
+      direction: "inbound", fromAddress: "normal-reply@acme.example", toAddresses: [mailbox.emailAddress],
+      subject: "Pricing question", bodyText: "What's the price?", rfcMessageId: "<in-normal@acme.example>",
+      inReplyTo: null, referencesIds: [], aiClassification: null, aiConfidence: null,
+      aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
+    });
+    // Deliberately NOT suppressed — this is the ordinary, expected case.
+
+    const { replyToThreadAction } = await import("@/server/email-actions");
+    const fd = new FormData();
+    fd.set("body", "Here's our price list.");
+    const result = await replyToThreadAction(threadId, fd);
+
+    expect(result.error).toBeNull();
+    expect(sendMock).toHaveBeenCalledTimes(1);
+    expect(sendMock).toHaveBeenCalledWith(expect.objectContaining({ to: "normal-reply@acme.example" }));
+    const messages = await repo.listMessages(threadId);
+    expect(messages.filter((m) => m.direction === "outbound").length).toBe(1);
+  });
 });
 
 // ── Case 3 ──────────────────────────────────────────────────
