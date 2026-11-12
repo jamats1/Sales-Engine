@@ -1884,8 +1884,10 @@ export class SupabaseRepository implements Repository {
   declare getLatestMessages: Repository["getLatestMessages"];
   declare createMessage: Repository["createMessage"];
   declare listMessages: Repository["listMessages"];
+  declare getMessage: Repository["getMessage"];
   declare getMessageByRfc: Repository["getMessageByRfc"];
   declare setMessageAi: Repository["setMessageAi"];
+  declare updateMessageBodyText: Repository["updateMessageBodyText"];
   declare addThreadNote: Repository["addThreadNote"];
   declare listThreadNotes: Repository["listThreadNotes"];
   declare addEvent: Repository["addEvent"];

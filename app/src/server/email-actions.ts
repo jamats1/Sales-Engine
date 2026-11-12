@@ -10,6 +10,7 @@ import { decryptSecrets } from "@/server/email/crypto";
 import { checkDomainDns } from "@/server/email/dns";
 import { generateDraft } from "@/server/email/ai";
 import { sendCampaignStep, canLaunchCampaign } from "@/server/email/send";
+import { getSignatureForMailbox, buildOutboundHtml, buildOutboundText } from "@/server/email/signatures";
 import type { CampaignTone, EmailProvider } from "@/server/email/types";
 
 /**
@@ -329,10 +330,16 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
   if (!to) return { error: "No inbound sender to reply to." };
 
   const rfcId = `<ai-sales-reply-${threadId}-${Date.now()}@${mailbox.emailAddress.split("@")[1] ?? "local"}>`;
+  // Signature is selected by the ACTUAL SENDING MAILBOX, never the logged-in
+  // user, and is composed into the MIME message here only — it is never
+  // written into `body` / bodyText below, so drafts, retries, and workspace
+  // switches can never duplicate it or carry the wrong one.
+  const signature = getSignatureForMailbox(mailbox.emailAddress);
   const { getAdapter } = await import("@/server/email/adapters");
   await getAdapter(mailbox, decryptSecrets(enc)).send({
     to, subject: thread.subject.startsWith("Re:") ? thread.subject : `Re: ${thread.subject}`,
-    text: body, replyTo: mailbox.emailAddress,
+    text: buildOutboundText(body, signature), html: buildOutboundHtml(body, signature),
+    replyTo: mailbox.emailAddress,
     headers: {
       "Message-ID": rfcId,
       ...(lastInbound?.rfcMessageId ? { "In-Reply-To": lastInbound.rfcMessageId, References: [lastInbound.rfcMessageId, ...lastInbound.referencesIds].join(" ") } : {}),

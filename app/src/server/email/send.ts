@@ -4,6 +4,7 @@ import { getRepository } from "@/server/db";
 import { decryptSecrets } from "./crypto";
 import { getAdapter, setTokenRotationHook } from "./adapters";
 import { evaluateSend, personalize, type PersonalizationContext } from "./guards";
+import { getSignatureForMailbox, buildOutboundHtml, buildOutboundText } from "./signatures";
 import type { EmailCampaign, EmailCampaignRecipient } from "./types";
 import type { MailboxSecrets } from "./types";
 
@@ -114,9 +115,13 @@ export async function sendCampaignStep(
   }
 
   try {
+    // Signature is selected by the campaign's ACTUAL SENDING MAILBOX, not
+    // whoever is logged in, and composed into the MIME message here only —
+    // `body` (stored below, and reused on retry) never contains it.
+    const signature = getSignatureForMailbox(mailbox!.emailAddress);
     const adapter = getAdapter(mailbox!, secrets);
     const { providerMessageId } = await adapter.send({
-      to, subject, text: body,
+      to, subject, text: buildOutboundText(body, signature), html: buildOutboundHtml(body, signature),
       headers: { "Message-ID": rfcId, "X-AI-Sales-Campaign": campaign.id, "X-AI-Sales-Recipient": recipient.id },
     });
 

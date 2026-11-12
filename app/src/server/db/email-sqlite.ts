@@ -126,7 +126,7 @@ export const emailSqliteMethods: Pick<Repository,
   | "getRecipient" | "getRecipientByToken" | "updateRecipient"
   | "isSuppressed" | "addSuppression" | "listSuppressions" | "removeSuppression"
   | "createThread" | "getThread" | "updateThread" | "listThreads" | "getLatestMessages"
-  | "createMessage" | "listMessages" | "getMessageByRfc" | "setMessageAi"
+  | "createMessage" | "listMessages" | "getMessage" | "getMessageByRfc" | "setMessageAi" | "updateMessageBodyText"
   | "addThreadNote" | "listThreadNotes"
   | "addEvent" | "countEvents" | "countMailboxEvents" | "getEmailStats"
   | "logWebhookEvent" | "markWebhookProcessed" | "getSyncCursor" | "setSyncCursor"
@@ -435,9 +435,17 @@ export const emailSqliteMethods: Pick<Repository,
     const rows = (this as any).q("SELECT * FROM email_messages WHERE thread_id = ? ORDER BY created_at ASC").all(threadId) as any[];
     return Promise.resolve(rows.map(messageFromRow));
   },
+  getMessage(id: string) {
+    const r = (this as any).q("SELECT * FROM email_messages WHERE id = ?").get(id) as any;
+    return Promise.resolve(r ? messageFromRow(r) : null);
+  },
   getMessageByRfc(mailboxId: string, rfcMessageId: string) {
     const r = (this as any).q("SELECT * FROM email_messages WHERE mailbox_id = ? AND rfc_message_id = ?").get(mailboxId, rfcMessageId) as any;
     return Promise.resolve(r ? messageFromRow(r) : null);
+  },
+  updateMessageBodyText(id: string, bodyText: string) {
+    (this as any).q("UPDATE email_messages SET body_text = ? WHERE id = ?").run(bodyText, id);
+    return Promise.resolve();
   },
   setMessageAi(id: string, ai: { aiClassification: AiClassification; aiConfidence: number; aiSummary: string; aiRecommendedAction: string; classifiedAt: string }) {
     (this as any).q(

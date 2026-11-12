@@ -86,7 +86,7 @@ export const emailSupabaseMethods: Pick<Repository,
   | "getRecipient" | "getRecipientByToken" | "updateRecipient"
   | "isSuppressed" | "addSuppression" | "listSuppressions" | "removeSuppression"
   | "createThread" | "getThread" | "updateThread" | "listThreads" | "getLatestMessages"
-  | "createMessage" | "listMessages" | "getMessageByRfc" | "setMessageAi"
+  | "createMessage" | "listMessages" | "getMessage" | "getMessageByRfc" | "setMessageAi" | "updateMessageBodyText"
   | "addThreadNote" | "listThreadNotes"
   | "addEvent" | "countEvents" | "countMailboxEvents" | "getEmailStats"
   | "logWebhookEvent" | "markWebhookProcessed" | "getSyncCursor" | "setSyncCursor"
@@ -452,12 +452,23 @@ export const emailSupabaseMethods: Pick<Repository,
     if (error) throw new Error(`Supabase: ${error.message}`);
     return (data ?? []).map(messageFromRow);
   },
+  async getMessage(id: string) {
+    const sb = (this as any).sb as Sb;
+    const { data, error } = await sb.from("email_messages").select("*").eq("id", id).maybeSingle();
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return data ? messageFromRow(data) : null;
+  },
   async getMessageByRfc(mailboxId: string, rfcMessageId: string) {
     const sb = (this as any).sb as Sb;
     const { data, error } = await sb.from("email_messages").select("*")
       .eq("mailbox_id", mailboxId).eq("rfc_message_id", rfcMessageId).maybeSingle();
     if (error) throw new Error(`Supabase: ${error.message}`);
     return data ? messageFromRow(data) : null;
+  },
+  async updateMessageBodyText(id: string, bodyText: string) {
+    const sb = (this as any).sb as Sb;
+    const { error } = await sb.from("email_messages").update({ body_text: bodyText }).eq("id", id);
+    if (error) throw new Error(`Supabase: ${error.message}`);
   },
   async setMessageAi(id: string, ai: { aiClassification: AiClassification; aiConfidence: number; aiSummary: string; aiRecommendedAction: string; classifiedAt: string }) {
     const sb = (this as any).sb as Sb;

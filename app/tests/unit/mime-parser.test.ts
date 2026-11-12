@@ -206,4 +206,30 @@ Sender
     expect(parsed.bodyText).toContain("quoted text from the original message");
     expect(parsed.bodyText).toContain("Best regards");
   });
+
+  it("decodes the COMPLETE base64 body before truncating the output — not the other way around", async () => {
+    // Regression guard for the repair failure: the bug was truncating raw
+    // source and only then decoding the fragment, which can corrupt
+    // content near the cut point. Build a body whose full decoded text is
+    // longer than the 50,000-char output cap, with a readable marker right
+    // at the edge of that cap and another well past it.
+    const prefix = "x".repeat(49_900);
+    const edgeMarker = "EDGE-MARKER-INTACT";
+    const tailMarker = "TAIL-MARKER-BEYOND-CAP";
+    const decodedFull = prefix + edgeMarker + "y".repeat(5_000) + tailMarker;
+    const raw = `From: longsender@example.com
+To: recipient@example.com
+Subject: Long Body Test
+Date: Mon, 1 Jan 2024 00:00:00 +0000
+Message-ID: <test-long@example.com>
+Content-Type: text/plain; charset="UTF-8"
+Content-Transfer-Encoding: base64
+
+${Buffer.from(decodedFull, "utf8").toString("base64")}
+`;
+    const parsed = await parseMimeEmail(raw);
+    expect(parsed.bodyText.length).toBe(50_000); // output IS capped
+    expect(parsed.bodyText).toContain(edgeMarker); // content right up to the cap decoded correctly
+    expect(parsed.bodyText).not.toContain(tailMarker); // only the OUTPUT was cut, not the input mid-decode
+  });
 });

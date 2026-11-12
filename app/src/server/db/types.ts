@@ -777,8 +777,12 @@ export interface Repository {
 
   createMessage(m: Omit<EmailMessage, "id" | "createdAt">): Promise<{ id: string; duplicate: boolean }>;
   listMessages(threadId: string): Promise<EmailMessage[]>;
+  getMessage(id: string): Promise<EmailMessage | null>;
   getMessageByRfc(mailboxId: string, rfcMessageId: string): Promise<EmailMessage | null>;
   setMessageAi(id: string, ai: { aiClassification: AiClassification; aiConfidence: number; aiSummary: string; aiRecommendedAction: string; classifiedAt: string }): Promise<void>;
+  /** Used only by the MIME repair utility (server/email/repair.ts). Does not
+   * touch any other column — threading, sender, timestamps are untouched. */
+  updateMessageBodyText(id: string, bodyText: string): Promise<void>;
 
   addThreadNote(n: Omit<EmailThreadNote, "id" | "createdAt">): Promise<string>;
   listThreadNotes(threadId: string): Promise<EmailThreadNote[]>;
