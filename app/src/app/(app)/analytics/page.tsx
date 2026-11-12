@@ -26,7 +26,14 @@ export default async function AnalyticsPage() {
   const kpis = [
     { label: "Emails sent", value: stats.sent },
     { label: "Delivered", value: stats.delivered },
-    { label: "Opened", value: stats.opened },
+    {
+      label: "Opened",
+      value: stats.opened,
+      // No webhook provider (resend/sendgrid/mailgun/ses) reports an "opened"
+      // event today, and SMTP mailboxes have no open-tracking mechanism at
+      // all — this count is always 0, not a sign campaigns aren't landing.
+      caption: stats.opened === 0 ? "Not tracked yet" : undefined,
+    },
     { label: "Replies", value: stats.replies },
     { label: "Bounces", value: stats.bounced },
     { label: "Complaints", value: stats.complaints },
@@ -47,6 +54,11 @@ export default async function AnalyticsPage() {
             <CardContent className="px-5 py-4">
               <div className="kpi-label">{k.label}</div>
               <div className="kpi-value mt-1.5">{k.value}</div>
+              {k.caption && (
+                <div className="mt-1 text-[11px] text-muted-foreground" title="No email provider configured for this app reports open events yet">
+                  {k.caption}
+                </div>
+              )}
             </CardContent>
           </Card>
         ))}

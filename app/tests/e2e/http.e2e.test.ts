@@ -206,3 +206,32 @@ describe("settings page renders for both workspaces (regression: getTheme() serv
     expect(html).toContain("System theme");
   });
 });
+
+// Regression coverage for the Analytics "Opened" KPI: no webhook provider
+// (resend/sendgrid/mailgun/ses) ever reports an "opened" event, and SMTP
+// mailboxes have no open-tracking mechanism at all, so this count is always
+// 0 by construction, not because campaigns aren't landing. Before this fix,
+// the page presented a bare "0" indistinguishable from a real measurement.
+describe("analytics 'Opened' KPI shows an honest caption instead of a bare, misleading 0", () => {
+  it("shows a 'Not tracked yet' caption next to the Opened count on a fresh brand with zero opens", async () => {
+    const res = await fetch(`${BASE}/analytics`, { headers: { cookie: soleyCookie } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("Opened");
+    expect(html).toContain("Not tracked yet");
+  });
+
+  it("the caption appears at most twice (server HTML + its own RSC hydration payload), never once per KPI card", async () => {
+    const res = await fetch(`${BASE}/analytics`, { headers: { cookie: soleyCookie } });
+    const html = await res.text();
+    // The response embeds the KPI array twice — the server-rendered HTML,
+    // plus the serialized RSC payload used for hydration — so "Not tracked
+    // yet" legitimately appears twice even though it renders on one card.
+    // If it leaked onto other all-zero KPIs too (Sent/Delivered/Replies/
+    // Bounces/Complaints are all 0 in this fresh fixture), this count would
+    // climb well past 2.
+    const occurrences = (html.match(/Not tracked yet/g) ?? []).length;
+    expect(occurrences).toBeGreaterThanOrEqual(1);
+    expect(occurrences).toBeLessThanOrEqual(2);
+  });
+});
