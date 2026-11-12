@@ -3,7 +3,7 @@ import { getEnv } from "@/env";
 import { getRepository } from "@/server/db";
 import { decryptSecrets } from "./crypto";
 import { getAdapter, setTokenRotationHook } from "./adapters";
-import { evaluateSend, personalize, type PersonalizationContext } from "./guards";
+import { evaluateSend, personalize, classifySendError, type PersonalizationContext } from "./guards";
 import { getSignatureForMailbox, buildOutboundHtml, buildOutboundText } from "./signatures";
 import type { EmailCampaign, EmailCampaignRecipient } from "./types";
 import type { MailboxSecrets } from "./types";
@@ -154,8 +154,7 @@ export async function sendCampaignStep(
     await repo.updateMailbox(mailbox!.id, { health: "ok", authStatus: "ok" });
     return { ok: true, messageId };
   } catch (err) {
-    const message = err instanceof Error ? err.message.slice(0, 300) : "send failed";
-    const authLike = /auth|credential|token|login|535|invalid/i.test(message);
+    const { message, authLike } = classifySendError(err);
     await repo.updateMailbox(mailbox!.id, authLike
       ? { authStatus: "error", health: "error" }
       : { health: "degraded" });

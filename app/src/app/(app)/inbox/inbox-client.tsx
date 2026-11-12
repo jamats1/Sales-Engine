@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState, useEffect, useState, useTransition } from "react";
+import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import {
   replyToThreadAction, updateThreadAction, addThreadNoteAction,
@@ -54,6 +54,7 @@ export function ReplyComposer({ threadId }: { threadId: string }) {
   );
   const [body, setBody] = useState("");
   const [lastSent, setLastSent] = useState(0);
+  const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state.sent > lastSent) {
       setBody("");
@@ -61,8 +62,14 @@ export function ReplyComposer({ threadId }: { threadId: string }) {
     }
   }, [state, lastSent]);
   return (
-    <form action={formAction} className="space-y-2">
+    <form ref={formRef} action={formAction} className="space-y-2">
       <textarea name="body" rows={3} required value={body} onChange={(e) => setBody(e.target.value)}
+        onKeyDown={(e) => {
+          if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+            e.preventDefault();
+            if (!pending && body.trim().length >= 2) formRef.current?.requestSubmit();
+          }
+        }}
         placeholder="Write your reply… (⌘ + Enter to send)"
         className="w-full rounded-lg border border-input bg-background px-3 py-2 text-[13px] text-foreground resize-none focus:outline-none focus:ring-1 focus:ring-primary/50" />
       <div className="flex items-center justify-between">

@@ -94,6 +94,16 @@ export async function evaluateSend(
   return { ok: true, mailbox, step };
 }
 
+// ── Send-failure classification ─────────────────────────────
+// Shared by sendCampaignStep (send.ts) and replyToThreadAction
+// (email-actions.ts) so a mailbox's health/auth status is updated
+// consistently regardless of which path hit the failure.
+export function classifySendError(err: unknown): { message: string; authLike: boolean } {
+  const message = err instanceof Error ? err.message.slice(0, 200) : "Could not send — unknown error.";
+  const authLike = /auth|credential|token|login|535|invalid/i.test(message);
+  return { message, authLike };
+}
+
 // ── Personalization substitution ──────────────────────────────
 export interface PersonalizationContext {
   firstName?: string | null;

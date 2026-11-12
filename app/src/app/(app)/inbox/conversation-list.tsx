@@ -3,6 +3,7 @@ import { getRepository } from "@/server/db";
 import { Avatar } from "@/components/avatar";
 import { formatDate } from "@/lib/utils";
 import { CampaignFilter } from "./conversation-filters";
+import { ActiveRowLink } from "./active-row-link";
 import { Star, Zap, Mail, Search } from "lucide-react";
 
 export type LeadTemp = "hot" | "warm" | "cold" | null;
@@ -32,10 +33,10 @@ export function TempPill({ temp }: { temp: LeadTemp }) {
 }
 
 export async function ConversationList({
-  brandId, basePath, status, campaignId, q, selectedId, onlySent,
+  brandId, basePath, status, campaignId, q, onlySent,
 }: {
   brandId: string; basePath: "/inbox" | "/sent"; status: "open" | "archived";
-  campaignId?: string; q?: string; selectedId?: string; onlySent?: boolean;
+  campaignId?: string; q?: string; onlySent?: boolean;
 }) {
   const repo = getRepository();
   const [{ items, total }, campaigns] = await Promise.all([
@@ -94,14 +95,13 @@ export async function ConversationList({
               const last = latestMap.get(t.id);
               const displayName = t.contactName ?? t.contactEmail ?? last?.fromAddress ?? "Unknown sender";
               const ai = aiByThread.get(t.id) ?? null;
-              const active = t.id === selectedId;
               return (
                 <li key={t.id}>
-                  <Link
+                  <ActiveRowLink
                     href={`${basePath}/${t.id}`}
-                    className={`block border-l-2 px-3.5 py-3 transition-colors ${
-                      active ? "border-l-primary bg-accent/50" : "border-l-transparent hover:bg-accent/30"
-                    }`}
+                    className="block border-l-2 px-3.5 py-3 transition-colors"
+                    activeClassName="border-l-primary bg-accent/50"
+                    inactiveClassName="border-l-transparent hover:bg-accent/30"
                   >
                     <div className="flex items-start gap-2.5">
                       <Avatar name={t.contactName ?? null} email={t.contactEmail ?? last?.fromAddress ?? null} size="sm" />
@@ -123,7 +123,7 @@ export async function ConversationList({
                         <TempPill temp={leadTemp(ai)} />
                       </span>
                     </div>
-                  </Link>
+                  </ActiveRowLink>
                 </li>
               );
             })}

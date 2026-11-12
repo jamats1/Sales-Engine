@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getRepository } from "@/server/db";
 import { Avatar } from "@/components/avatar";
@@ -6,7 +7,7 @@ import { ThreadActions, ReplyComposer, NoteComposer, AiBanner } from "./inbox-cl
 import { LeadDataToggle } from "./lead-data-toggle";
 import { CopyDraftButton } from "./draft-block";
 import { TempPill, leadTemp } from "./conversation-list";
-import { Building2 } from "lucide-react";
+import { Building2, ArrowLeft } from "lucide-react";
 
 export const AI_LABEL: Record<string, string> = {
   positive_interest: "Positive interest", rfq: "Request for quotation", more_info: "Wants more info",
@@ -22,7 +23,7 @@ function splitNote(body: string): { isDraft: boolean; title: string; content: st
   return { isDraft, title: lines[0] ?? "", content: lines.slice(1).join("\n").trim() };
 }
 
-export async function ConversationDetail({ threadId, brandId }: { threadId: string; brandId: string }) {
+export async function ConversationDetail({ threadId, brandId, basePath }: { threadId: string; brandId: string; basePath: "/inbox" | "/sent" }) {
   const repo = getRepository();
   const thread = await repo.getThread(threadId);
   if (!thread || thread.brandId !== brandId) notFound();
@@ -42,6 +43,9 @@ export async function ConversationDetail({ threadId, brandId }: { threadId: stri
     <div className="flex h-full min-w-0 flex-col">
       {/* Header */}
       <div className="flex items-center gap-3 border-b px-5 py-3">
+        <Link href={basePath} className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground md:hidden" aria-label="Back to conversation list">
+          <ArrowLeft className="h-4 w-4" />
+        </Link>
         <Avatar name={contact?.fullName ?? null} email={contact?.email ?? messages.find((m) => m.direction === "inbound")?.fromAddress ?? null} size="md" />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">

@@ -11,6 +11,7 @@ import { checkDomainDns } from "@/server/email/dns";
 import { generateDraft } from "@/server/email/ai";
 import { sendCampaignStep, canLaunchCampaign } from "@/server/email/send";
 import { getSignatureForMailbox, buildOutboundHtml, buildOutboundText } from "@/server/email/signatures";
+import { classifySendError } from "@/server/email/guards";
 import type { CampaignTone, EmailProvider } from "@/server/email/types";
 
 /**
@@ -336,15 +337,28 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
   // switches can never duplicate it or carry the wrong one.
   const signature = getSignatureForMailbox(mailbox.emailAddress);
   const { getAdapter } = await import("@/server/email/adapters");
-  await getAdapter(mailbox, decryptSecrets(enc)).send({
-    to, subject: thread.subject.startsWith("Re:") ? thread.subject : `Re: ${thread.subject}`,
-    text: buildOutboundText(body, signature), html: buildOutboundHtml(body, signature),
-    replyTo: mailbox.emailAddress,
-    headers: {
-      "Message-ID": rfcId,
-      ...(lastInbound?.rfcMessageId ? { "In-Reply-To": lastInbound.rfcMessageId, References: [lastInbound.rfcMessageId, ...lastInbound.referencesIds].join(" ") } : {}),
-    },
-  });
+  try {
+    await getAdapter(mailbox, decryptSecrets(enc)).send({
+      to, subject: thread.subject.startsWith("Re:") ? thread.subject : `Re: ${thread.subject}`,
+      text: buildOutboundText(body, signature), html: buildOutboundHtml(body, signature),
+      replyTo: mailbox.emailAddress,
+      headers: {
+        "Message-ID": rfcId,
+        ...(lastInbound?.rfcMessageId ? { "In-Reply-To": lastInbound.rfcMessageId, References: [lastInbound.rfcMessageId, ...lastInbound.referencesIds].join(" ") } : {}),
+      },
+    });
+  } catch (err) {
+    // Found during the production acceptance audit: this call had no
+    // try/catch at all — a real transient SMTP error (observed live during
+    // this week's E2E testing) would throw out of a Server Action
+    // uncaught, surfacing Next's generic error overlay instead of the
+    // inline message this form is built to show.
+    const { message, authLike } = classifySendError(err);
+    await repo.updateMailbox(mailbox.id, authLike
+      ? { authStatus: "error", health: "error" }
+      : { health: "degraded" });
+    return { error: `Send failed: ${message}. You can try again.` };
+  }
   const { id: messageId } = await repo.createMessage({
     brandId: ctx.brand.id, mailboxId: mailbox.id, threadId, campaignId: thread.campaignId,
     recipientId: thread.recipientId, direction: "outbound", fromAddress: mailbox.emailAddress,

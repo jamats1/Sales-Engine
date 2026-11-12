@@ -392,13 +392,36 @@ export const emailSupabaseMethods: Pick<Repository,
   },
   async listThreads(brandId: string, opts: any = {}) {
     const sb = (this as any).sb as Sb;
+    // PostgREST's .or() cannot reference columns of an embedded/joined
+    // resource (contacts.full_name) the way the previous version tried —
+    // every search ever run against Supabase threw "failed to parse logic
+    // tree", for any non-empty query, with or without other filters. Found
+    // during the production acceptance audit; the sqlite driver's plain SQL
+    // JOIN was never affected, which is why this went uncaught until now.
+    // Fix: resolve matching contacts first, then OR against plain columns
+    // on email_threads itself (subject, contact_id) — both real, local
+    // columns, which .or() supports natively.
+    let matchingContactIds: string[] = [];
+    if (opts.q) {
+      const escaped = String(opts.q).replace(/[%,()]/g, "");
+      const { data: contactRows, error: contactErr } = await sb.from("contacts")
+        .select("id").eq("brand_id", brandId)
+        .or(`full_name.ilike.%${escaped}%,email.ilike.%${escaped}%`);
+      if (contactErr) throw new Error(`Supabase: ${contactErr.message}`);
+      matchingContactIds = (contactRows ?? []).map((c: { id: string }) => c.id);
+    }
+
     let q = sb.from("email_threads")
       .select("*, contacts(full_name, email), companies(display_name)", { count: "exact" })
       .eq("brand_id", brandId);
     if (opts.status) q = q.eq("status", opts.status);
     if (opts.starred) q = q.eq("starred", true);
     if (opts.campaignId) q = q.eq("campaign_id", opts.campaignId);
-    if (opts.q) q = q.or(`subject.ilike.%${opts.q}%,contacts.full_name.ilike.%${opts.q}%,contacts.email.ilike.%${opts.q}%`);
+    if (opts.q) {
+      const escaped = String(opts.q).replace(/[%,()]/g, "");
+      const idList = matchingContactIds.length ? matchingContactIds.join(",") : "00000000-0000-0000-0000-000000000000";
+      q = q.or(`subject.ilike.%${escaped}%,contact_id.in.(${idList})`);
+    }
     const { data, count, error } = await q
       .order("last_message_at", { ascending: false, nullsFirst: false })
       .range(opts.offset ?? 0, (opts.offset ?? 0) + (opts.limit ?? 30) - 1);
