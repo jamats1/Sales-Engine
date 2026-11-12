@@ -52,10 +52,63 @@ export function computeNextSendAt(now: Date, nextStepDelayDays: number): string 
 }
 
 /**
- * Send the recipient's current sequence step. Idempotent by contract: the
- * caller only invokes this for recipients in "pending" status, and a
- * successful send transitions status immediately — so a crash between send
- * and write cannot produce a double send on retry (the guard re-rejects).
+ * Advance the recipient's sequence state and mailbox health after a step's
+ * message has been durably recorded (either just now, or recovered below).
+ * Must run exactly once per step: it increments sentCount/currentStep, so
+ * it is only ever called while the recipient is still at the step whose
+ * send it is finishing.
+ */
+async function advanceAfterSend(
+  repo: ReturnType<typeof getRepository>,
+  recipient: EmailCampaignRecipient,
+  campaign: EmailCampaign,
+  mailboxId: string,
+  messageId: string,
+): Promise<SendOneResult> {
+  const steps = await repo.listSequenceSteps(campaign.id);
+  const nextStep = steps.find((s) => s.stepIndex === recipient.currentStep + 1);
+  const now = new Date();
+  // delayDays means "wait N days BEFORE this step", so the next send is
+  // scheduled by the NEXT step's delay — not the one just sent.
+  const nextAt = nextStep
+    ? computeNextSendAt(now, nextStep.delayDays)
+    : null;
+  await repo.updateRecipient(recipient.id, {
+    status: nextStep ? "pending" : "sent",
+    currentStep: nextStep ? recipient.currentStep + 1 : recipient.currentStep,
+    sentCount: recipient.sentCount + 1,
+    nextSendAt: nextAt,
+    lastEventAt: now.toISOString(),
+  });
+  await repo.updateMailbox(mailboxId, { health: "ok", authStatus: "ok" });
+  return { ok: true, messageId };
+}
+
+/**
+ * Send the recipient's current sequence step.
+ *
+ * NOT fully idempotent by status alone: a successful SMTP send is followed
+ * by three separate writes (createMessage, addEvent, updateRecipient), and
+ * the recipient's status stays "pending" until the last of them completes.
+ * A crash anywhere in that span leaves a "pending" row that looks exactly
+ * like one that was never sent.
+ *
+ * The real guard against resending in that window is below: this step's
+ * Message-ID is deterministic from (recipient, currentStep), so a retry
+ * checks for a message already recorded under that exact ID before calling
+ * the SMTP adapter again. If found, the email already went out — the retry
+ * only finishes the bookkeeping, it does not send a second copy.
+ *
+ * This closes the gap from the moment createMessage's row is durably
+ * written through updateRecipient. It does NOT close two earlier, narrower
+ * windows, both ending before any row exists to check against: (a) a crash
+ * during the SMTP call itself, before we know whether the remote server
+ * accepted it at all — bounded by the adapter's own socket timeout, not
+ * instant; and (b) the brief gap between adapter.send() resolving
+ * successfully and createMessage's INSERT actually committing — one DB
+ * write's latency, not seconds. Neither is closeable without two-phase
+ * commit with the SMTP server, which no mailer does. Both are real,
+ * smaller residual windows, not eliminated by this function.
  */
 export async function sendCampaignStep(
   recipient: EmailCampaignRecipient,
@@ -99,6 +152,16 @@ export async function sendCampaignStep(
   const body = personalize(step!.body, ctx);
   const rfcId = `<ai-sales-${recipient.id}-${recipient.currentStep}@${mailbox!.emailAddress.split("@")[1] ?? "local"}>`;
 
+  // Crash recovery: this exact step's Message-ID is deterministic. If a
+  // message under this ID already exists for this mailbox, the SMTP send
+  // for this step already succeeded in a prior attempt that was killed
+  // before the recipient's status advanced — finish the bookkeeping, do
+  // not call the SMTP adapter again.
+  const alreadySent = await repo.getMessageByRfc(mailbox!.id, rfcId);
+  if (alreadySent) {
+    return advanceAfterSend(repo, recipient, campaign, mailbox!.id, alreadySent.id);
+  }
+
   // Thread: reuse existing thread for this recipient, else create one.
   let threadId: string;
   const existingThreads = await repo.listThreads(campaign.brandId, { status: "open", limit: 50 });
@@ -136,23 +199,7 @@ export async function sendCampaignStep(
     });
     await repo.addEvent({ brandId: campaign.brandId, messageId, type: "sent", provider: mailbox!.provider, payload: { providerMessageId } });
 
-    const steps = await repo.listSequenceSteps(campaign.id);
-    const nextStep = steps.find((s) => s.stepIndex === recipient.currentStep + 1);
-    const now = new Date();
-    // delayDays means "wait N days BEFORE this step", so the next send is
-    // scheduled by the NEXT step's delay — not the one just sent.
-    const nextAt = nextStep
-      ? computeNextSendAt(now, nextStep.delayDays)
-      : null;
-    await repo.updateRecipient(recipient.id, {
-      status: nextStep ? "pending" : "sent",
-      currentStep: nextStep ? recipient.currentStep + 1 : recipient.currentStep,
-      sentCount: recipient.sentCount + 1,
-      nextSendAt: nextAt,
-      lastEventAt: now.toISOString(),
-    });
-    await repo.updateMailbox(mailbox!.id, { health: "ok", authStatus: "ok" });
-    return { ok: true, messageId };
+    return advanceAfterSend(repo, recipient, campaign, mailbox!.id, messageId);
   } catch (err) {
     const { message, authLike } = classifySendError(err);
     await repo.updateMailbox(mailbox!.id, authLike
