@@ -6,9 +6,8 @@ import { getEnv } from "@/env";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScoringConfigForm } from "./scoring-form";
-import { getTheme, setTheme } from "@/components/theme-switcher";
-import { Settings as SettingsIcon, Sun, Moon, Monitor } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { AppearanceCard } from "./appearance-card";
+import { Settings as SettingsIcon } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -109,40 +108,7 @@ export default async function SettingsPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="border-b px-5 py-3">
-            <CardTitle className="text-sm font-semibold">Appearance</CardTitle>
-            <CardDescription>Applies across every page on this device</CardDescription>
-          </CardHeader>
-          <CardContent className="p-5">
-            <div className="inline-flex gap-1.5">
-              {([
-                { value: "light" as const, Icon: Sun, label: "Light" },
-                { value: "dark" as const, Icon: Moon, label: "Dark" },
-                { value: "system" as const, Icon: Monitor, label: "System" },
-              ]).map(({ value, Icon, label }) => {
-                const current = getTheme();
-                return (
-                  <button
-                    key={value}
-                    type="button"
-                    title={label}
-                    aria-label={`${label} theme`}
-                    onClick={() => setTheme(value)}
-                    className={cn(
-                      "flex h-9 w-9 items-center justify-center rounded-md border transition-colors",
-                      current === value
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground",
-                    )}
-                  >
-                    <Icon className="h-4 w-4" />
-                  </button>
-                );
-              })}
-            </div>
-          </CardContent>
-        </Card>
+        <AppearanceCard />
 
         <Card>
           <CardHeader className="border-b px-5 py-3">

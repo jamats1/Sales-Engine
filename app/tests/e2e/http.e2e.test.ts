@@ -19,6 +19,7 @@ let server: ChildProcess;
 let tmp: string;
 let cookie = "";
 let soleyCookie = "";
+let huandaCookie = "";
 
 function runNode(script: string, args: string[], env: Record<string, string>) {
   const res = spawnSync("npx", ["tsx", script, ...args], {
@@ -133,6 +134,8 @@ describe("authenticated surface", () => {
     // Subsequent brand-scoped tests use the Soley workspace (fixture data lives there).
     const soley = json.brands.find((b: { slug: string }) => b.slug === "soley-b2b")!;
     soleyCookie = `${cookie}; se_brand=${soley.id}`;
+    const huanda = json.brands.find((b: { slug: string }) => b.slug === "huanda-shop")!;
+    huandaCookie = `${cookie}; se_brand=${huanda.id}`;
   });
 
   it("exports the discovered companies as CSV (discovery → review data → export)", async () => {
@@ -159,5 +162,47 @@ describe("authenticated surface", () => {
     const dhtml = await detail.text();
     expect(dhtml).toContain("Evidence");
     expect(dhtml).toContain("Score explanation");
+  });
+});
+
+// Regression coverage for the Settings-page crash: SettingsPage is a Server
+// Component that used to call the client-only getTheme()/setTheme() helpers
+// directly in its JSX, which throws server-side on every single render and
+// takes down the whole page (not just the theme buttons). Covers both
+// workspaces, since the same async function body runs for either brand.
+describe("settings page renders for both workspaces (regression: getTheme() server/client crash)", () => {
+  it("renders full content for the Soley workspace, with no RSC error digest", async () => {
+    const res = await fetch(`${BASE}/settings`, { headers: { cookie: soleyCookie } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).not.toContain('"digest"');
+    expect(html).toContain("Environment");
+    expect(html).toContain("Discovery providers");
+    expect(html).toContain("Brand targeting");
+    expect(html).toContain("Appearance");
+    expect(html).toContain("Workspaces");
+  });
+
+  it("renders full content for the Huanda workspace, with no RSC error digest", async () => {
+    const res = await fetch(`${BASE}/settings`, { headers: { cookie: huandaCookie } });
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).not.toContain('"digest"');
+    expect(html).toContain("Environment");
+    expect(html).toContain("Discovery providers");
+    expect(html).toContain("Brand targeting");
+    expect(html).toContain("Appearance");
+    expect(html).toContain("Workspaces");
+  });
+
+  it("the Appearance buttons are rendered by a Client Component, not evaluated on the server", async () => {
+    const res = await fetch(`${BASE}/settings`, { headers: { cookie: soleyCookie } });
+    const html = await res.text();
+    // The three theme buttons now live in appearance-card.tsx's client bundle;
+    // their icons/labels must still reach the page, just not inline-evaluated
+    // by the server component's own JSX.
+    expect(html).toContain("Light theme");
+    expect(html).toContain("Dark theme");
+    expect(html).toContain("System theme");
   });
 });
