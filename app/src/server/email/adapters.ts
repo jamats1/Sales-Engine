@@ -45,7 +45,18 @@ export interface EmailAdapter {
   /** Verify credentials/connectivity. Throws with a safe message on failure. */
   test(): Promise<void>;
   /** Pull inbound messages since the given IMAP UID cursor (IMAP only). */
-  receiveSince?(cursor: string): Promise<{ messages: NormalizedInbound[]; nextCursor: string }>;
+  receiveSince?(cursor: string): Promise<{ messages: NormalizedInbound[]; nextCursor: string; backlogRemaining?: number }>;
+}
+
+/**
+ * The sync cursor is "<uidValidity>:<lastUid>" — a bare numeric string
+ * (no colon) is a legacy cursor from before UIDVALIDITY tracking existed,
+ * treated as a lastUid with no known prior validity.
+ */
+function parseSyncCursor(cursor: string): { uidValidity: string | null; lastUid: number } {
+  const i = cursor.indexOf(":");
+  if (i === -1) return { uidValidity: null, lastUid: Number(cursor || 0) };
+  return { uidValidity: cursor.slice(0, i) || null, lastUid: Number(cursor.slice(i + 1) || 0) };
 }
 
 const SEND_ONLY: AdapterCapabilities = {
@@ -110,16 +121,45 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
         await client.connect();
         const lock = await client.getMailboxLock("INBOX");
         try {
-          const lastUid = Number(cursor || 0);
-          const uids = (await client.search({ seen: false })) as number[];
+          const { uidValidity: storedValidity, lastUid: storedLastUid } = parseSyncCursor(cursor);
+          const status = await client.status("INBOX", { uidValidity: true });
+          const currentValidity = status && status.uidValidity != null ? String(status.uidValidity) : null;
+          // UIDVALIDITY changing means the server reassigned UIDs from
+          // scratch (e.g. a mailbox rebuild) — our stored UIDs no longer
+          // refer to the same messages, so resume from the start instead
+          // of comparing unrelated numbers.
+          let lastUid = storedLastUid;
+          if (storedValidity && currentValidity && storedValidity !== currentValidity) {
+            console.warn(`[receiveSince] UIDVALIDITY changed for ${mailbox.emailAddress} (was ${storedValidity}, now ${currentValidity}) — resetting sync cursor.`);
+            lastUid = 0;
+          }
+
+          // UID SEARCH, not a sequence-number SEARCH: some IMAP servers
+          // (observed on this account's provider) keep a per-session
+          // message COUNT that lags behind mail delivered moments earlier,
+          // which silently truncates a sequence-number SEARCH to that
+          // stale count. Searching by UID is unaffected, and determines
+          // "new since cursor" purely from the UID itself — so this no
+          // longer depends on \Seen status either, which previously meant
+          // a message read by a human (or any other client) before our
+          // own sync ran would be skipped forever.
+          const uids = (await client.search({ all: true }, { uid: true })) as number[];
           const window = uids.filter((u) => u > lastUid);
+          const backlogRemaining = Math.max(0, window.length - 50);
           const messages: NormalizedInbound[] = [];
-          let nextCursor = cursor;
+          let lastProcessedUid = lastUid;
           for (const uid of window.slice(0, 50)) {
             // Fetch full raw message source for proper MIME parsing
             const msg: any = await client.fetchOne(String(uid), { envelope: true, source: true }, { uid: true });
             const env = msg?.envelope;
-            if (!env || !msg) continue;
+            if (!env || !msg) {
+              // Could not fetch this UID (e.g. expunged between SEARCH and
+              // FETCH). Still advance past it — leaving the cursor behind
+              // an unfetchable UID would wedge sync on it forever.
+              console.warn(`[receiveSince] UID ${uid} matched SEARCH but FETCH returned no envelope for ${mailbox.emailAddress} — skipping.`);
+              lastProcessedUid = uid;
+              continue;
+            }
 
             const rawSource: string = msg.source?.toString?.() ?? "";
             let bodyText = "";
@@ -156,9 +196,10 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
               date: env.date ? new Date(env.date).toISOString() : new Date().toISOString(),
               dsn,
             });
-            nextCursor = String(uid);
+            lastProcessedUid = uid;
           }
-          return { messages, nextCursor };
+          const nextCursor = `${currentValidity ?? storedValidity ?? ""}:${lastProcessedUid}`;
+          return { messages, nextCursor, backlogRemaining };
         } finally {
           lock.release();
         }

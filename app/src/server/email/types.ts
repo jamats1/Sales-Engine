@@ -43,6 +43,8 @@ export interface EmailMailbox {
   hourlyLimit: number;
   timezone: string;
   lastSyncAt: string | null;
+  /** Inbound messages found past the sync cursor but not yet processed this cycle (capped at 50/cycle). */
+  syncBacklog: number;
   bounceCount: number;
   complaintCount: number;
   createdAt: string;
