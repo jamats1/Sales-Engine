@@ -739,8 +739,8 @@ export interface Repository {
   // ── Email infrastructure (migration 0013) ───────────────────
   listMailboxes(brandId: string): Promise<EmailMailbox[]>;
   getMailbox(id: string): Promise<EmailMailbox | null>;
-  createMailbox(m: Omit<EmailMailbox, "id" | "createdAt" | "lastSyncAt" | "bounceCount" | "complaintCount"> & { id?: string }): Promise<string>;
-  updateMailbox(id: string, patch: Partial<Pick<EmailMailbox, "name" | "providerConfig" | "sendingStatus" | "authStatus" | "health" | "dailyLimit" | "hourlyLimit" | "timezone" | "lastSyncAt">>): Promise<void>;
+  createMailbox(m: Omit<EmailMailbox, "id" | "createdAt" | "lastSyncAt" | "bounceCount" | "complaintCount" | "syncBacklog"> & { id?: string }): Promise<string>;
+  updateMailbox(id: string, patch: Partial<Pick<EmailMailbox, "name" | "providerConfig" | "sendingStatus" | "authStatus" | "health" | "dailyLimit" | "hourlyLimit" | "timezone" | "lastSyncAt" | "syncBacklog">>): Promise<void>;
   deleteMailbox(id: string): Promise<void>;
   setMailboxSecrets(id: string, enc: string): Promise<void>;
   getMailboxSecrets(id: string): Promise<string | null>;

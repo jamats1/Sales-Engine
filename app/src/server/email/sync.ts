@@ -246,13 +246,16 @@ export async function syncMailboxes(brandId: string): Promise<{ scanned: number;
     scanned++;
     try {
       const cursor = (await repo.getSyncCursor(mailbox.id)) ?? "";
-      const { messages, nextCursor } = await adapter.receiveSince(cursor);
+      const { messages, nextCursor, backlogRemaining } = await adapter.receiveSince(cursor);
       for (const m of messages) {
         const r = await ingestInbound(mailbox, m);
         if (r.ingested) fetched++;
       }
       await repo.setSyncCursor(mailbox.id, nextCursor);
-      await repo.updateMailbox(mailbox.id, { lastSyncAt: new Date().toISOString(), health: "ok" });
+      await repo.updateMailbox(mailbox.id, {
+        lastSyncAt: new Date().toISOString(), health: "ok",
+        syncBacklog: backlogRemaining ?? 0,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message.slice(0, 200) : "sync failed";
       const authLike = /auth|credential|token|login|535/i.test(message);

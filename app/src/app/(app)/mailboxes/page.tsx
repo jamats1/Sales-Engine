@@ -5,6 +5,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { dnsInstructions } from "@/server/email/dns";
 import { AddDomainForm, VerifyDomainButton } from "./domain-actions";
 import { MailboxRow, AddMailboxForm } from "./mailbox-client";
+import { computeSyncState, formatRelative } from "./sync-status";
 import { Mail } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -58,6 +59,7 @@ export default async function MailboxesPage() {
                     <th>Provider</th>
                     <th>Sending</th>
                     <th>Health</th>
+                    <th>Sync</th>
                     <th className="text-right">Daily / hourly</th>
                     <th className="text-right">Bounces / complaints</th>
                     <th className="pr-3 text-right">Actions</th>
@@ -65,7 +67,10 @@ export default async function MailboxesPage() {
                 </thead>
                 <tbody>
                   {mailboxes.map((m) => (
-                    <MailboxRow key={m.id} mailbox={m} isAdmin={isAdmin} />
+                    <MailboxRow
+                      key={m.id} mailbox={m} isAdmin={isAdmin}
+                      syncState={computeSyncState(m)} lastSyncRelative={formatRelative(m.lastSyncAt)}
+                    />
                   ))}
                 </tbody>
               </table>

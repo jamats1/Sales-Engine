@@ -931,6 +931,7 @@ CREATE TABLE IF NOT EXISTS email_mailboxes (
   hourly_limit INTEGER NOT NULL DEFAULT 20 CHECK (hourly_limit >= 0),
   timezone TEXT NOT NULL DEFAULT 'UTC',
   last_sync_at TEXT,
+  sync_backlog INTEGER NOT NULL DEFAULT 0,
   bounce_count INTEGER NOT NULL DEFAULT 0,
   complaint_count INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},

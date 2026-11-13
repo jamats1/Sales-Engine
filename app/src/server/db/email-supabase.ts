@@ -21,7 +21,7 @@ function mailboxFromRow(r: any): EmailMailbox {
     provider: r.provider, providerConfig: r.provider_config ?? {},
     sendingStatus: r.sending_status, authStatus: r.auth_status, health: r.health,
     dailyLimit: r.daily_limit, hourlyLimit: r.hourly_limit, timezone: r.timezone,
-    lastSyncAt: r.last_sync_at ?? null, bounceCount: r.bounce_count,
+    lastSyncAt: r.last_sync_at ?? null, syncBacklog: r.sync_backlog ?? 0, bounceCount: r.bounce_count,
     complaintCount: r.complaint_count, createdAt: r.created_at,
   };
 }
@@ -122,6 +122,7 @@ export const emailSupabaseMethods: Pick<Repository,
       name: "name", providerConfig: "provider_config", sendingStatus: "sending_status",
       authStatus: "auth_status", health: "health", dailyLimit: "daily_limit",
       hourlyLimit: "hourly_limit", timezone: "timezone", lastSyncAt: "last_sync_at",
+      syncBacklog: "sync_backlog",
     };
     const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
     for (const [k, col] of Object.entries(cols)) if (k in patch) row[col] = patch[k];

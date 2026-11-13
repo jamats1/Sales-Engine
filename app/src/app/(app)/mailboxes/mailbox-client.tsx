@@ -11,7 +11,11 @@ import { Input } from "@/components/ui/input";
 
 const PROVIDERS = ["smtp", "gmail", "microsoft", "resend", "sendgrid", "mailgun", "ses"] as const;
 
-export function MailboxRow({ mailbox, isAdmin }: { mailbox: EmailMailbox; isAdmin: boolean }) {
+export function MailboxRow({ mailbox, isAdmin, syncState, lastSyncRelative }: {
+  mailbox: EmailMailbox; isAdmin: boolean;
+  syncState: { label: string; variant: "success" | "warning" | "destructive" };
+  lastSyncRelative: string;
+}) {
   const [testing, startTest] = useTransition();
   const [testMsg, setTestMsg] = useState<string | null>(null);
   const [, startMut] = useTransition();
@@ -25,6 +29,13 @@ export function MailboxRow({ mailbox, isAdmin }: { mailbox: EmailMailbox; isAdmi
       <td className="capitalize">{mailbox.provider.replace("_", " ")}</td>
       <td><Badge variant={mailbox.sendingStatus === "active" ? "success" : mailbox.sendingStatus === "paused" ? "warning" : "destructive"}>{mailbox.sendingStatus}</Badge></td>
       <td><Badge variant={mailbox.health === "ok" ? "success" : mailbox.health === "untested" ? "muted" : mailbox.health === "degraded" ? "warning" : "destructive"}>{mailbox.health}</Badge></td>
+      <td>
+        <Badge variant={syncState.variant}>{syncState.label}</Badge>
+        <div className="mt-0.5 text-[11px] text-muted-foreground">
+          synced {lastSyncRelative}
+          {mailbox.syncBacklog > 0 && <> · {mailbox.syncBacklog} pending</>}
+        </div>
+      </td>
       <td className="text-right text-muted-foreground">{mailbox.dailyLimit} / {mailbox.hourlyLimit}</td>
       <td className="text-right text-muted-foreground">{mailbox.bounceCount} / {mailbox.complaintCount}</td>
       <td className="pr-3">
