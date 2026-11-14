@@ -175,6 +175,7 @@ export function CompaniesTable({ items }: { items: CompanyListItem[] }) {
         </div>
       )}
 
+      <div className="overflow-x-auto">
       <table className="data-table">
         <thead>
           <tr>
@@ -252,6 +253,7 @@ export function CompaniesTable({ items }: { items: CompanyListItem[] }) {
           ))}
         </tbody>
       </table>
+      </div>
     </div>
   );
 }

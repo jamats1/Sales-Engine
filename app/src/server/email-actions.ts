@@ -100,6 +100,10 @@ export async function createMailboxAction(
     if (d.provider === "ses") secrets.ses_secret_access_key = d.smtp_password ?? "";
   }
   await repo.setMailboxSecrets(id, encryptSecrets(secrets));
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "mailbox", entityId: id,
+    action: "create", metadata: { emailAddress: d.emailAddress, provider: d.provider },
+  });
 
   revalidatePath("/mailboxes");
   return { error: null, id };
@@ -131,6 +135,10 @@ export async function setMailboxStatusAction(mailboxId: string, status: "active"
   const mailbox = await getRepository().getMailbox(mailboxId);
   if (!mailbox || mailbox.brandId !== ctx.brand.id) return { error: "Mailbox not found." };
   await getRepository().updateMailbox(mailboxId, { sendingStatus: status });
+  await getRepository().insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "mailbox", entityId: mailboxId,
+    action: "status_change", metadata: { from: mailbox.sendingStatus, to: status },
+  });
   revalidatePath("/mailboxes");
   return { error: null };
 }
@@ -139,10 +147,13 @@ export async function updateMailboxLimitsAction(mailboxId: string, formData: For
   const ctx = await requireEmailAdmin();
   const mailbox = await getRepository().getMailbox(mailboxId);
   if (!mailbox || mailbox.brandId !== ctx.brand.id) return { error: "Mailbox not found." };
-  await getRepository().updateMailbox(mailboxId, {
-    dailyLimit: Number(formData.get("daily_limit") ?? 50),
-    hourlyLimit: Number(formData.get("hourly_limit") ?? 20),
-    timezone: String(formData.get("timezone") ?? "UTC"),
+  const dailyLimit = Number(formData.get("daily_limit") ?? 50);
+  const hourlyLimit = Number(formData.get("hourly_limit") ?? 20);
+  const timezone = String(formData.get("timezone") ?? "UTC");
+  await getRepository().updateMailbox(mailboxId, { dailyLimit, hourlyLimit, timezone });
+  await getRepository().insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "mailbox", entityId: mailboxId,
+    action: "update_limits", metadata: { dailyLimit, hourlyLimit, timezone },
   });
   revalidatePath("/mailboxes");
   return { error: null };
@@ -153,6 +164,10 @@ export async function deleteMailboxAction(mailboxId: string) {
   const mailbox = await getRepository().getMailbox(mailboxId);
   if (!mailbox || mailbox.brandId !== ctx.brand.id) return { error: "Mailbox not found." };
   await getRepository().deleteMailbox(mailboxId);
+  await getRepository().insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "mailbox", entityId: mailboxId,
+    action: "delete", metadata: { emailAddress: mailbox.emailAddress, provider: mailbox.provider },
+  });
   revalidatePath("/mailboxes");
   return { error: null };
 }
@@ -162,6 +177,10 @@ export async function addDomainAction(formData: FormData): Promise<{ error: stri
   const domain = String(formData.get("domain") ?? "").trim().toLowerCase();
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain)) return { error: "Enter a valid domain." };
   await getRepository().upsertDomain(ctx.brand.id, domain);
+  await getRepository().insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "domain", entityId: null,
+    action: "add_domain", metadata: { domain },
+  });
   revalidatePath("/mailboxes");
   return { error: null };
 }
