@@ -32,10 +32,13 @@ async function main() {
   if (!email || !password) throw new Error("dev admin creds missing in env");
 
   const srv = spawn("npx", ["next", "start", "-p", PORT, "-H", "127.0.0.1"], {
-    cwd: path.resolve(__dirname, ".."), shell: true, stdio: "ignore",
+    cwd: path.resolve(__dirname, ".."), shell: true, detached: true, stdio: "ignore",
     env: { ...process.env },
   });
-  const cleanup = () => { try { srv.kill("SIGTERM"); } catch { /* noop */ } };
+  // srv.kill() only reaches the shell shell:true spawns - not the real
+  // next-server it execs/forks into, which then survives as an orphan.
+  // detached:true + signaling the negative pid hits the whole process group.
+  const cleanup = () => { if (srv.pid) { try { process.kill(-srv.pid, "SIGTERM"); } catch { /* noop */ } } };
   process.on("exit", cleanup);
 
   try {

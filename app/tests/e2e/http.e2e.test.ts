@@ -74,18 +74,28 @@ beforeAll(async () => {
   // on a genuinely nonzero *tracked* metric (Huanda stays at a real,
   // tracked zero) without needing a live SMTP send.
   runNode("tests/e2e/seed-email-events.ts", ["soley-b2b", "3"], env);
-  // Start the production server.
+  // Start the production server. detached:true makes this process the
+  // leader of its own process group, so the whole npx->next->next-server
+  // chain it forks/execs through shares that group id - killing the group
+  // (not just this one pid) is what afterAll actually needs below.
   server = spawn("npx", ["next", "start", "-p", String(PORT), "-H", "127.0.0.1"], {
     cwd: path.resolve(__dirname, "../.."),
     env: { ...process.env, ...env },
     shell: true,
+    detached: true,
     stdio: "ignore",
   });
   await waitForServer();
 }, 180_000);
 
 afterAll(() => {
-  server?.kill("SIGTERM");
+  // server.kill() only reaches the immediate shell `spawn(..., {shell:true})`
+  // created - not the real next-server process it execs/forks into further
+  // down, which then survives as an orphan. Signaling the negative pid hits
+  // every process in the group (see the detached:true note above) instead.
+  if (server?.pid) {
+    try { process.kill(-server.pid, "SIGTERM"); } catch { /* already gone */ }
+  }
   try {
     rmSync(tmp, { recursive: true, force: true });
   } catch {
