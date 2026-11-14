@@ -1,8 +1,8 @@
 # Phase 4H — Never greet a real company by its department inbox name
 
 **Date:** 2026-11-14
-**Candidate branch:** `feature/phase4-greeting-fallback`, built and tested in isolated worktree `releases/phase4-greeting-fallback/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `feature/phase4-greeting-fallback` into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-14.** No migration needed. Both `ai-sales` (95→96, new pid 1546321) and `ai-sales-mailer` (15→16, new pid 1546356) restarted — confirmed 0 due recipients beforehand. `curl` to the live login page returned HTTP 200, `.next/BUILD_ID` matched the new build, and no new errors appeared (one old, unrelated transient "fetch failed" line from earlier in the day, nothing since). Double-checked directly against the database that zero real emails were sent around the restart — the pipeline was correctly idle the whole time since Huanda's campaign is still in `draft` status.
 
 ## What this closes
 
