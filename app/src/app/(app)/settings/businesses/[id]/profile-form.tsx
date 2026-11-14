@@ -30,17 +30,18 @@ function lines(value: unknown): string {
 export function BusinessProfileForm({ brand }: { brand: Brand }) {
   const p = brand.businessProfile ?? ({} as BusinessProfile);
   const [profileState, profileAction, profilePending] = useActionState(
-    updateBusinessProfileAction.bind(null, brand.id),
+    updateBusinessProfileAction,
     { error: null as string | null },
   );
   const [basicsState, basicsAction, basicsPending] = useActionState(
-    updateBusinessBasicsAction.bind(null, brand.id),
+    updateBusinessBasicsAction,
     { error: null as string | null },
   );
 
   return (
     <div className="space-y-6">
       <form action={basicsAction} className="flex flex-wrap items-end gap-3">
+        <input type="hidden" name="brandId" value={brand.id} />
         <div className="min-w-56 flex-1 space-y-1">
           <label className="text-xs font-medium">Business name</label>
           <Input name="name" defaultValue={brand.name} required minLength={2} />
@@ -56,6 +57,7 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
       </form>
 
       <form action={profileAction} className="grid gap-3 lg:grid-cols-3">
+        <input type="hidden" name="brandId" value={brand.id} />
         <div className="space-y-1">
           <label className="text-xs font-medium">Business model</label>
           <select
@@ -79,13 +81,32 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
             className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm" />
         </div>
 
-        {LISTS.map(({ key, label, placeholder }) => (
-          <div key={key} className="space-y-1">
-            <label className="text-xs font-medium">{label}</label>
-            <textarea name={key} defaultValue={lines(p[key])} rows={3} placeholder={placeholder}
-              className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm" />
-          </div>
-        ))}
+        {LISTS.map(({ key, label, placeholder }) => {
+          // Industries/Buyer personas now also drive real scoring
+          // (targetConfig.industries/.buyerTypes) - saving this form
+          // always resubmits every field's current value, so if
+          // business_profile has never been filled in (true for both
+          // real businesses today) this MUST default from the real,
+          // already-populated targetConfig data, not blank. Otherwise
+          // the first save on this page would silently wipe out real,
+          // hand-tuned targeting data just by submitting the form.
+          const fallback = key === "industries" ? brand.targetConfig.industries
+            : key === "buyerPersonas" ? brand.targetConfig.buyerTypes
+            : undefined;
+          const value = Array.isArray(p[key]) && (p[key] as unknown[]).length > 0 ? p[key] : fallback;
+          return (
+            <div key={key} className="space-y-1">
+              <label className="text-xs font-medium">
+                {label}
+                {(key === "industries" || key === "buyerPersonas") && (
+                  <span className="ml-1.5 font-normal text-muted-foreground">(also used for scoring)</span>
+                )}
+              </label>
+              <textarea name={key} defaultValue={lines(value)} rows={3} placeholder={placeholder}
+                className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm" />
+            </div>
+          );
+        })}
 
         {(
           [
@@ -101,12 +122,45 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
           </div>
         ))}
 
+        <div className="space-y-1 lg:col-span-3 border-t pt-4">
+          <div className="text-sm font-medium">Scoring &amp; matching</div>
+          <p className="text-xs text-muted-foreground">
+            This is the data that actually drives a company&apos;s fit score, together with Industries and
+            Buyer personas above. One per line. Keywords can be broader than the lists above on purpose —
+            e.g. &quot;mine&quot; or &quot;borehole&quot; catch mentions the plain industry name would miss.
+          </p>
+        </div>
+        {(
+          [
+            ["scoringCountries", "Target country codes", "ISO 2-letter, e.g. GB"],
+            ["scoringIndustryKeywords", "Industry keywords", "broader than Industries above"],
+            ["scoringBuyerKeywords", "Buyer keywords", "broader than Buyer personas above"],
+            ["scoringSignalKeywords", "Buying-signal keywords", undefined],
+            ["scoringNegativeKeywords", "Excluded / off-target keywords", "caps the score, never a hard block"],
+          ] as const
+        ).map(([name, label, placeholder]) => (
+          <div key={name} className="space-y-1">
+            <label className="text-xs font-medium">{label}</label>
+            <textarea
+              name={name} rows={4} placeholder={placeholder}
+              defaultValue={
+                name === "scoringCountries" ? (brand.targetConfig.defaultCountries ?? []).join("\n")
+                : name === "scoringIndustryKeywords" ? (brand.targetConfig.industryKeywords ?? []).join("\n")
+                : name === "scoringBuyerKeywords" ? (brand.targetConfig.buyerKeywords ?? []).join("\n")
+                : name === "scoringSignalKeywords" ? (brand.targetConfig.signalKeywords ?? []).join("\n")
+                : (brand.targetConfig.negativeKeywords ?? []).join("\n")
+              }
+              className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm"
+            />
+          </div>
+        ))}
+
         <div className="flex items-center gap-3 lg:col-span-3">
           <Button type="submit" disabled={profilePending}>
             {profilePending ? "Saving…" : "Save business profile"}
           </Button>
           {profileState.error && <p className="text-sm text-red-600">{profileState.error}</p>}
-          {!profileState.error && profileState && <p className="text-sm text-green-700">Saved.</p>}
+          {!profileState.error && profileState && <p className="text-sm text-emerald-500">Saved.</p>}
         </div>
       </form>
     </div>
