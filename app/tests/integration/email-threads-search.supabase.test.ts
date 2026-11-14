@@ -41,7 +41,7 @@ describe.skipIf(!ready)("SupabaseRepository.listThreads search (live project)", 
       threadId = await repo.createThread({
         brandId: brand.id, mailboxId: null, contactId: null, companyId: null,
         campaignId: null, recipientId: null, subject: marker, status: "open",
-        assignedTo: null, starred: false, needsAttention: false,
+        assignedTo: null, starred: false, needsAttention: false, isRead: true,
         lastMessageAt: new Date().toISOString(),
       });
     } catch (err) {

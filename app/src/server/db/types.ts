@@ -807,8 +807,10 @@ export interface Repository {
 
   createThread(t: Omit<EmailThread, "id" | "createdAt"> & { id?: string }): Promise<string>;
   getThread(id: string): Promise<EmailThread | null>;
-  updateThread(id: string, patch: Partial<Pick<EmailThread, "subject" | "status" | "assignedTo" | "starred" | "needsAttention" | "contactId" | "companyId" | "campaignId" | "recipientId" | "mailboxId" | "lastMessageAt">>): Promise<void>;
+  updateThread(id: string, patch: Partial<Pick<EmailThread, "subject" | "status" | "assignedTo" | "starred" | "needsAttention" | "isRead" | "contactId" | "companyId" | "campaignId" | "recipientId" | "mailboxId" | "lastMessageAt">>): Promise<void>;
   listThreads(brandId: string, opts?: { status?: "open" | "archived"; starred?: boolean; campaignId?: string; q?: string; limit?: number; offset?: number }): Promise<{ items: ThreadListItem[]; total: number }>;
+  /** Open, unread threads - for the sidebar's Inbox badge. */
+  countUnreadThreads(brandId: string): Promise<number>;
   getLatestMessages(threadIds: string[]): Promise<LatestThreadMessage[]>;
 
   createMessage(m: Omit<EmailMessage, "id" | "createdAt">): Promise<{ id: string; duplicate: boolean }>;

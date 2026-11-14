@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { getRepository } from "@/server/db";
 import { Avatar } from "@/components/avatar";
 import { formatDate } from "@/lib/utils";
-import { ThreadActions, ReplyComposer, NoteComposer, AiBanner } from "./inbox-client";
+import { ThreadActions, ReplyComposer, NoteComposer, AiBanner, MarkThreadRead } from "./inbox-client";
 import { LeadDataToggle } from "./lead-data-toggle";
 import { CopyDraftButton } from "./draft-block";
 import { TempPill, leadTemp } from "./conversation-list";
@@ -41,6 +41,7 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
 
   return (
     <div className="flex h-full min-w-0 flex-col">
+      <MarkThreadRead threadId={threadId} isRead={thread.isRead} />
       {/* Header */}
       <div className="flex items-center gap-3 border-b px-5 py-3">
         <Link href={basePath} className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground md:hidden" aria-label="Back to conversation list">

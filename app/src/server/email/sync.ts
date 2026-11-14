@@ -51,7 +51,7 @@ async function resolveThread(mailbox: EmailMailbox, msg: {
       brandId: mailbox.brandId, mailboxId: mailbox.id, contactId: contact.id,
       companyId: contact.companyId, campaignId: null, recipientId: null,
       subject: msg.subject, status: "open", assignedTo: null, starred: false,
-      needsAttention: false, lastMessageAt: new Date().toISOString(),
+      needsAttention: false, isRead: false, lastMessageAt: new Date().toISOString(),
     });
     return { threadId, recipientId: null, campaignId: null, contactId: contact.id, companyId: contact.companyId };
   }
@@ -60,7 +60,7 @@ async function resolveThread(mailbox: EmailMailbox, msg: {
   const threadId = await repo.createThread({
     brandId: mailbox.brandId, mailboxId: mailbox.id, contactId: null, companyId: null,
     campaignId: null, recipientId: null, subject: msg.subject, status: "open",
-    assignedTo: null, starred: false, needsAttention: false,
+    assignedTo: null, starred: false, needsAttention: false, isRead: false,
     lastMessageAt: new Date().toISOString(),
   });
   return { threadId, recipientId: null, campaignId: null, contactId: null, companyId: null };
@@ -113,7 +113,7 @@ async function ingestBounce(
     threadId = await repo.createThread({
       brandId: mailbox.brandId, mailboxId: mailbox.id, contactId: null, companyId: null,
       campaignId: null, recipientId: null, subject: msg.subject, status: "open",
-      assignedTo: null, starred: false, needsAttention: true,
+      assignedTo: null, starred: false, needsAttention: true, isRead: false,
       lastMessageAt: new Date().toISOString(),
     });
   }
@@ -130,6 +130,10 @@ async function ingestBounce(
     aiClassification: "automated_response", aiConfidence: null, aiSummary: null,
     aiRecommendedAction: null, classifiedAt: new Date().toISOString(),
   });
+  // The thread-creation branch above already starts isRead: false for a
+  // brand-new bounce thread; this covers the other branch, where the
+  // bounce lands on an existing (possibly already-read) thread.
+  if (outbound) await repo.updateThread(threadId, { isRead: false });
 
   if (!outbound) {
     return { ingested: true, classification: "automated_response", bounce: { permanent: dsn.permanent, matched: false } };
@@ -218,7 +222,7 @@ export async function ingestInbound(
 
   const attention = ["positive_interest", "rfq", "meeting_request", "negotiation", "catalogue_request", "needs_review"].includes(ai.classification);
   await repo.updateThread(target.threadId, {
-    lastMessageAt: msg.date, needsAttention: attention,
+    lastMessageAt: msg.date, needsAttention: attention, isRead: false,
     ...(target.contactId ? { contactId: target.contactId } : {}),
     ...(target.companyId ? { companyId: target.companyId } : {}),
   });

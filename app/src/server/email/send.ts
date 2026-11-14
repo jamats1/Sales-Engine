@@ -204,7 +204,8 @@ export async function sendCampaignStep(
       brandId: campaign.brandId, mailboxId: mailbox!.id, contactId: contact.id,
       companyId: null, campaignId: campaign.id, recipientId: recipient.id,
       subject, status: "open", assignedTo: null, starred: false,
-      needsAttention: false, lastMessageAt: new Date().toISOString(),
+      needsAttention: false, isRead: true, // we sent it - nothing unread yet
+      lastMessageAt: new Date().toISOString(),
     });
   }
 

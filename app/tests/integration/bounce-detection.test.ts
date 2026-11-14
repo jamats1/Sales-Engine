@@ -175,7 +175,7 @@ async function makeOutboundMessage(opts: { rfcId: string; to: string; recipientI
   const threadId = await repo.createThread({
     brandId: soleyId, mailboxId: mailbox.id, contactId: null, companyId: null,
     campaignId: opts.campaignId ?? null, recipientId: opts.recipientId ?? null, subject: "Intro", status: "open",
-    assignedTo: null, starred: false, needsAttention: false, lastMessageAt: new Date().toISOString(),
+    assignedTo: null, starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
   });
   await repo.createMessage({
     brandId: soleyId, mailboxId: mailbox.id, threadId, campaignId: opts.campaignId ?? null, recipientId: opts.recipientId ?? null,
@@ -290,7 +290,7 @@ describe("4. Matching a bounce to an outbound message and brand before suppressi
       threadId: await repo.createThread({
         brandId: soleyId, mailboxId: otherMailbox.id, contactId: null, companyId: null,
         campaignId: null, recipientId: null, subject: "Intro", status: "open",
-        assignedTo: null, starred: false, needsAttention: false, lastMessageAt: new Date().toISOString(),
+        assignedTo: null, starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
       }),
       campaignId: null, recipientId: null, direction: "outbound", fromAddress: otherMailbox.emailAddress,
       toAddresses: ["mailbox-b-different-recipient@acme.example"], subject: "Intro", bodyText: "x",

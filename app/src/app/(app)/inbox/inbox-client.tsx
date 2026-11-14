@@ -44,6 +44,19 @@ export function ThreadActions({ threadId, status, starred }: { threadId: string;
   );
 }
 
+/** Marks a thread read once, the moment its detail view actually mounts -
+ *  not during the page's own server render (a write as a side effect of
+ *  rendering isn't something this app does anywhere else). Renders nothing;
+ *  skips the call entirely if the thread is already read, so opening an
+ *  already-read thread repeatedly causes no extra writes. */
+export function MarkThreadRead({ threadId, isRead }: { threadId: string; isRead: boolean }) {
+  useEffect(() => {
+    if (!isRead) void updateThreadAction(threadId, { isRead: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId, isRead]);
+  return null;
+}
+
 export function ReplyComposer({ threadId }: { threadId: string }) {
   const [state, formAction, pending] = useActionState(
     async (_p: { error: string | null; sent: number }, fd: FormData) => {
