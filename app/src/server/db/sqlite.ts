@@ -125,7 +125,9 @@ export class SqliteRepository implements Repository {
     return { id: r.id, email: r.email, name: r.name ?? null, passwordHash: r.password_hash ?? null };
   }
 
-  async createUser(email: string, name: string | null, passwordHash: string | null) {
+  async createUser(email: string, name: string | null, password: string) {
+    const bcrypt = (await import("bcryptjs")).default;
+    const passwordHash = await bcrypt.hash(password, 10);
     const id = uuid();
     this.q("INSERT INTO users (id, email, name, password_hash) VALUES (?, ?, ?, ?)").run(
       id, email.toLowerCase(), name, passwordHash,
@@ -140,6 +142,23 @@ export class SqliteRepository implements Repository {
   async getUserMembership(userId: string, brandId: string) {
     const r = this.q("SELECT role FROM memberships WHERE user_id = ? AND brand_id = ?").get(userId, brandId) as any;
     return (r?.role as BrandRole) ?? null;
+  }
+
+  async listBrandMembers(brandId: string) {
+    const rows = this.q(
+      `SELECT u.id AS user_id, u.email, u.name, m.role
+       FROM memberships m JOIN users u ON u.id = m.user_id
+       WHERE m.brand_id = ? ORDER BY u.email`,
+    ).all(brandId) as any[];
+    return rows.map((r) => ({ userId: r.user_id, email: r.email, name: r.name ?? null, role: r.role as BrandRole }));
+  }
+
+  async updateMembershipRole(userId: string, brandId: string, role: BrandRole) {
+    this.q("UPDATE memberships SET role = ? WHERE user_id = ? AND brand_id = ?").run(role, userId, brandId);
+  }
+
+  async removeMembership(userId: string, brandId: string) {
+    this.q("DELETE FROM memberships WHERE user_id = ? AND brand_id = ?").run(userId, brandId);
   }
 
   async getUserBrands(userId: string): Promise<BrandWithRole[]> {

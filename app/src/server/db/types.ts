@@ -531,10 +531,20 @@ export interface Repository {
 
   // ── auth / tenancy ─────────────────────────────────────────
   getUserByEmail(email: string): Promise<{ id: string; email: string; name: string | null; passwordHash: string | null } | null>;
-  createUser(email: string, name: string | null, passwordHash: string | null): Promise<string>;
+  /** `password` is the PLAINTEXT initial password — each driver is responsible for
+   *  storing it correctly (bcrypt hash for sqlite; a real Supabase Auth identity,
+   *  via the service-role admin API, for supabase — a user created any other way
+   *  for that driver could never actually sign in). */
+  createUser(email: string, name: string | null, password: string): Promise<string>;
   addMembership(userId: string, brandId: string, role: BrandRole): Promise<void>;
   getUserMembership(userId: string, brandId: string): Promise<BrandRole | null>;
   getUserBrands(userId: string): Promise<BrandWithRole[]>;
+  /** Everyone with a membership in this brand, for the Team & Access page. */
+  listBrandMembers(brandId: string): Promise<{ userId: string; email: string; name: string | null; role: BrandRole }[]>;
+  updateMembershipRole(userId: string, brandId: string, role: BrandRole): Promise<void>;
+  /** Removes membership in this one brand only — never deletes the user's
+   *  account or their access to any other brand they also belong to. */
+  removeMembership(userId: string, brandId: string): Promise<void>;
 
   // ── brands ─────────────────────────────────────────────────
   listBrands(): Promise<Brand[]>;

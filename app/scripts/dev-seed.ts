@@ -2,7 +2,6 @@
  * Dev seed: creates the two brands and dev users with memberships.
  * Usage: npm run seed:dev   (idempotent — safe to re-run)
  */
-import bcrypt from "bcryptjs";
 import { loadEnvFiles } from "./lib/load-env";
 
 async function main() {
@@ -26,9 +25,8 @@ async function main() {
   ] as const) {
     let user = await repo.getUserByEmail(email);
     if (!user) {
-      const hash = await bcrypt.hash(password, 10);
-      const id = await repo.createUser(email, name, hash);
-      user = { id, email, name, passwordHash: hash };
+      const id = await repo.createUser(email, name, password);
+      user = { id, email, name, passwordHash: null };
       console.log(`Created dev user ${email}`);
     } else {
       console.log(`Dev user ${email} already exists`);

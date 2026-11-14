@@ -186,13 +186,19 @@ export class SupabaseRepository implements Repository {
     return { id: (r as any).id, email: (r as any).email, name: (r as any).name ?? null, passwordHash: null };
   }
 
-  async createUser(email: string, name: string | null, _passwordHash: string | null) {
-    // In Supabase mode users are created via Supabase Auth (see scripts).
-    // This inserts the profile row for a pre-provisioned auth user.
-    const r = this.must(
-      await this.sb.from("profiles").insert({ email: email.toLowerCase(), name }).select("id").single(),
-    );
-    return (r as any).id as string;
+  async createUser(email: string, name: string | null, password: string) {
+    // Creates a REAL, login-capable Supabase Auth identity (this.sb already
+    // holds the service-role client — the only kind that can call
+    // auth.admin.*). A user created any other way (e.g. just a profiles
+    // row) could never actually sign in, which is what the old version of
+    // this method silently did.
+    const { data, error } = await this.sb.auth.admin.createUser({
+      email: email.toLowerCase(), password, email_confirm: true,
+    });
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    const userId = data.user!.id;
+    this.must(await this.sb.from("profiles").upsert({ id: userId, email: email.toLowerCase(), name }));
+    return userId;
   }
 
   async addMembership(userId: string, brandId: string, role: BrandRole) {
@@ -204,6 +210,24 @@ export class SupabaseRepository implements Repository {
       await this.sb.from("memberships").select("role").eq("user_id", userId).eq("brand_id", brandId).maybeSingle(),
     );
     return ((r as any)?.role as BrandRole) ?? null;
+  }
+
+  async listBrandMembers(brandId: string) {
+    const rows = this.must(
+      await this.sb.from("memberships").select("user_id, role, profiles(email, name)").eq("brand_id", brandId),
+    ) as any[];
+    return rows
+      .filter((r) => r.profiles)
+      .map((r) => ({ userId: r.user_id, email: r.profiles.email, name: r.profiles.name ?? null, role: r.role as BrandRole }))
+      .sort((a, b) => a.email.localeCompare(b.email));
+  }
+
+  async updateMembershipRole(userId: string, brandId: string, role: BrandRole) {
+    this.must(await this.sb.from("memberships").update({ role }).eq("user_id", userId).eq("brand_id", brandId));
+  }
+
+  async removeMembership(userId: string, brandId: string) {
+    this.must(await this.sb.from("memberships").delete().eq("user_id", userId).eq("brand_id", brandId));
   }
 
   async getUserBrands(userId: string): Promise<BrandWithRole[]> {

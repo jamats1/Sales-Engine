@@ -1,3 +1,4 @@
+import Link from "next/link";
 import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import { getAiProvider } from "@/server/ai/registry";
@@ -124,8 +125,8 @@ export default async function SettingsPage() {
               </div>
             ))}
             <p className="border-t pt-2 text-xs text-muted-foreground">
-              Signed in as {ctx.user.email} · role in this brand: {ctx.brand.role}.
-              User management UI ships in a later sprint; memberships are managed in the database for now.
+              Signed in as {ctx.user.email} · role in this brand: {ctx.brand.role}. Manage who has
+              access under Setup → <Link href="/settings/users" className="text-primary hover:underline">Team & Access</Link>.
             </p>
           </CardContent>
         </Card>
