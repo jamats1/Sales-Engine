@@ -1,8 +1,12 @@
 # Phase 3A — Inbox/Sent detail-pane error boundary
 
 **Date:** 2026-11-14
-**Candidate branch:** `fix/inbox-sent-error-boundary`, commit `a7b1bad` (on top of `9ae7dea`), built in isolated worktree `releases/inbox-bug-repro/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** `7b33981` (merge of `fix/inbox-sent-error-boundary`, which was `a7b1bad` on top of `9ae7dea`).
+**Status: DEPLOYED and verified, 2026-11-14.** Rollback checkpoint: production's own pre-deploy build, kept at `app/.next.pre-7b33981-live/`; the app source itself is byte-identical to `b9a5adb` (confirmed via `git diff --stat b9a5adb HEAD -- app/` returning empty before this merge), so the already-built, already-tested `releases/phase2-final/app` worktree is also a valid full rollback target if needed.
+
+## Deployment record
+
+`ai-sales` restarted once (86→87); every other PM2 process (`ai-sales-mailer`, `soley-b2b`, `yiwu-wax`, `zhixin`, `soley-b2b-auto-blog`, `huanda-shop`) unchanged in pid, restart count, and status. `ai-sales-mailer` was deliberately **not** restarted — this change touches only two React error-boundary files in the Next.js app, nothing in `src/server/email/*` or `scripts/email-worker.ts`, so the mailer had nothing to pick up. `.next` swapped atomically (old build kept at `.next.pre-7b33981-live/`); new `BUILD_ID` confirmed live via HTTP; confirmed the compiled bundle for both `/inbox` and `/sent` now actually contains the new error-boundary text. No new errors in the server log in the time since the restart. No email sent, no campaign touched, no database change.
 
 ## The problem this addresses
 
