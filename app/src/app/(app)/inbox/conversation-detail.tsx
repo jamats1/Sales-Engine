@@ -7,7 +7,13 @@ import { ThreadActions, ReplyComposer, NoteComposer, AiBanner, MarkThreadRead, F
 import { LeadDataToggle } from "./lead-data-toggle";
 import { CopyDraftButton } from "./draft-block";
 import { TempPill, leadTemp } from "./conversation-list";
-import { Building2, ArrowLeft } from "lucide-react";
+import { Building2, ArrowLeft, Paperclip } from "lucide-react";
+
+function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
 
 export const AI_LABEL: Record<string, string> = {
   positive_interest: "Positive interest", rfq: "Request for quotation", more_info: "Wants more info",
@@ -34,6 +40,9 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
     thread.campaignId ? repo.getCampaign(thread.campaignId) : Promise.resolve(null),
   ]);
   const contact = thread.contactId ? await repo.getContactBrief(thread.contactId) : null;
+  const attachmentsByMessage = new Map(
+    await Promise.all(messages.map(async (m) => [m.id, await repo.listAttachments(m.id)] as const)),
+  );
   const classified = [...messages].reverse().find((m) => m.aiClassification);
   const draftNotes = notes.filter((n) => splitNote(n.body).isDraft);
   const internalNotes = notes.filter((n) => !splitNote(n.body).isDraft);
@@ -93,6 +102,18 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
                 <p className="whitespace-pre-wrap pl-[30px] text-[13.5px] leading-relaxed text-foreground">{m.bodyText}</p>
                 {m.aiClassification && (
                   <p className="pl-[30px] pt-1 text-[11px] text-muted-foreground">{AI_LABEL[m.aiClassification] ?? m.aiClassification}</p>
+                )}
+                {(attachmentsByMessage.get(m.id) ?? []).length > 0 && (
+                  <div className="ml-[30px] mt-2 flex flex-wrap gap-1.5">
+                    {attachmentsByMessage.get(m.id)!.map((a) => (
+                      <a key={a.id} href={`/api/email/attachments/${a.id}`}
+                        className="flex items-center gap-1.5 rounded-md border bg-muted/40 px-2 py-1 text-[11.5px] hover:bg-muted/70">
+                        <Paperclip className="h-3 w-3 text-muted-foreground" />
+                        <span className="max-w-[200px] truncate">{a.filename}</span>
+                        <span className="text-muted-foreground/70">{formatBytes(a.sizeBytes)}</span>
+                      </a>
+                    ))}
+                  </div>
                 )}
                 <ForwardComposer messageId={m.id} />
               </div>

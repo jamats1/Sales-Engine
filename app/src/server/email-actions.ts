@@ -337,6 +337,36 @@ export async function aiDraftAction(input: {
  *  syntax beyond that; an invalid address simply fails at send time with
  *  whatever error the provider gives, same as the existing `to` field
  *  always has. */
+const MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024;
+const MAX_TOTAL_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
+/** Reads every non-empty file from the "attachments" field, buffers it,
+ *  and enforces the same per-file/combined caps on both the reply and
+ *  forward composers. Returns an error instead of throwing - the caller
+ *  surfaces it exactly like any other validation failure, before ever
+ *  attempting to send. */
+async function readAttachments(formData: FormData): Promise<{
+  attachments: { filename: string; content: Buffer; contentType: string }[]; error: string | null;
+}> {
+  const files = formData.getAll("attachments").filter((f): f is File => f instanceof File && f.size > 0);
+  let total = 0;
+  const attachments: { filename: string; content: Buffer; contentType: string }[] = [];
+  for (const f of files) {
+    if (f.size > MAX_ATTACHMENT_BYTES) {
+      return { attachments: [], error: `"${f.name}" is too large (max 20MB per file).` };
+    }
+    total += f.size;
+    if (total > MAX_TOTAL_ATTACHMENT_BYTES) {
+      return { attachments: [], error: "Attachments are too large together (max 25MB total)." };
+    }
+    attachments.push({
+      filename: f.name, content: Buffer.from(await f.arrayBuffer()),
+      contentType: f.type || "application/octet-stream",
+    });
+  }
+  return { attachments, error: null };
+}
+
 function splitAddresses(raw: FormDataEntryValue | null): string[] {
   return String(raw ?? "").split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
 }
@@ -395,6 +425,8 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
   const { kept: cc, suppressed: ccSuppressed } = await filterSuppressedCcBcc(ctx.brand.id, rawCc, exclude);
   const { kept: bcc, suppressed: bccSuppressed } = await filterSuppressedCcBcc(ctx.brand.id, rawBcc, new Set([...exclude, ...cc.map((a) => a.toLowerCase())]));
   const suppressedCcBcc = [...ccSuppressed, ...bccSuppressed];
+  const { attachments, error: attachmentError } = await readAttachments(formData);
+  if (attachmentError) return { error: attachmentError };
 
   const rfcId = `<ai-sales-reply-${threadId}-${Date.now()}@${mailbox.emailAddress.split("@")[1] ?? "local"}>`;
   // Signature is selected by the ACTUAL SENDING MAILBOX, never the logged-in
@@ -413,6 +445,7 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
         "Message-ID": rfcId,
         ...(lastInbound?.rfcMessageId ? { "In-Reply-To": lastInbound.rfcMessageId, References: [lastInbound.rfcMessageId, ...lastInbound.referencesIds].join(" ") } : {}),
       },
+      attachments: attachments.length ? attachments.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType })) : undefined,
     });
   } catch (err) {
     // Found during the production acceptance audit: this call had no
@@ -435,6 +468,16 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
     aiClassification: null, aiConfidence: null, aiSummary: null,
     aiRecommendedAction: null, classifiedAt: null,
   });
+  // The email itself already sent successfully at this point - a storage
+  // failure here must not surface as "send failed" (it didn't fail to
+  // send, only to keep its own record of the attachment).
+  for (const a of attachments) {
+    try {
+      await repo.createAttachment({ messageId, filename: a.filename, contentType: a.contentType, sizeBytes: a.content.length, data: a.content });
+    } catch (err) {
+      console.error(`[replyToThreadAction] failed to store attachment "${a.filename}" for message ${messageId}:`, err);
+    }
+  }
   await repo.addEvent({ brandId: ctx.brand.id, messageId, type: "sent", provider: mailbox.provider, payload: { manual: true } });
   await repo.updateThread(threadId, { lastMessageAt: new Date().toISOString(), status: "open", isRead: true });
   revalidatePath(`/inbox/${threadId}`);
@@ -483,6 +526,20 @@ export async function forwardMessageAction(messageId: string, formData: FormData
   const { kept: cc, suppressed: ccSuppressed } = await filterSuppressedCcBcc(ctx.brand.id, splitAddresses(formData.get("cc")), exclude);
   const { kept: bcc, suppressed: bccSuppressed } = await filterSuppressedCcBcc(ctx.brand.id, splitAddresses(formData.get("bcc")), new Set([...exclude, ...cc.map((a) => a.toLowerCase())]));
   const suppressedCcBcc = [...ccSuppressed, ...bccSuppressed];
+  const { attachments: newAttachments, error: attachmentError } = await readAttachments(formData);
+  if (attachmentError) return { error: attachmentError };
+
+  // A forward carries the original message's own attachments along by
+  // default, same as any real email client - fetched here (not just
+  // referenced) because the new message is a genuinely separate email,
+  // possibly to someone who was never part of the original thread and so
+  // could never otherwise reach the original's attachment.
+  const carriedAttachments: { filename: string; content: Buffer; contentType: string }[] = [];
+  for (const meta of await repo.listAttachments(messageId)) {
+    const full = await repo.getAttachmentData(meta.id);
+    if (full) carriedAttachments.push({ filename: full.filename, content: full.data, contentType: full.contentType });
+  }
+  const attachments = [...carriedAttachments, ...newAttachments];
 
   const note = String(formData.get("note") ?? "").trim();
   const body = note ? `${note}\n\n${quoteForward(original)}` : quoteForward(original);
@@ -495,6 +552,7 @@ export async function forwardMessageAction(messageId: string, formData: FormData
       to, cc: cc.length ? cc : undefined, bcc: bcc.length ? bcc : undefined, subject,
       text: buildOutboundText(body, signature), html: buildOutboundHtml(body, signature),
       replyTo: mailbox.emailAddress, headers: { "Message-ID": rfcId },
+      attachments: attachments.length ? attachments : undefined,
     });
   } catch (err) {
     const { message, authLike } = classifySendError(err);
@@ -529,6 +587,13 @@ export async function forwardMessageAction(messageId: string, formData: FormData
     rfcMessageId: rfcId, inReplyTo: null, referencesIds: [],
     aiClassification: null, aiConfidence: null, aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
   });
+  for (const a of attachments) {
+    try {
+      await repo.createAttachment({ messageId: newMessageId, filename: a.filename, contentType: a.contentType, sizeBytes: a.content.length, data: a.content });
+    } catch (err) {
+      console.error(`[forwardMessageAction] failed to store attachment "${a.filename}" for message ${newMessageId}:`, err);
+    }
+  }
   await repo.addEvent({ brandId: ctx.brand.id, messageId: newMessageId, type: "sent", provider: mailbox.provider, payload: { manual: true, forwardOf: messageId } });
   await repo.updateThread(threadId, { lastMessageAt: new Date().toISOString(), status: "open", isRead: true });
   revalidatePath(`/inbox/${threadId}`);

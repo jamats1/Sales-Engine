@@ -178,6 +178,21 @@ export interface EmailThreadNote {
   createdAt: string;
 }
 
+/** Metadata only - never the file bytes themselves, which live in the
+ *  driver's own storage (Supabase Storage in production; an inline base64
+ *  column for the sqlite/dev driver, which has no object storage of its
+ *  own) and are fetched separately via getAttachmentData(). */
+export interface EmailAttachment {
+  id: string;
+  messageId: string;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export type NewEmailAttachment = Omit<EmailAttachment, "id" | "createdAt"> & { data: Buffer };
+
 export type EmailEventType =
   | "sent" | "delivered" | "opened" | "bounced" | "complaint" | "replied" | "unsubscribed" | "failed";
 

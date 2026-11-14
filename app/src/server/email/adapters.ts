@@ -22,6 +22,10 @@ export interface OutboundEmail {
    *  is ever sent to the mail server; providers that support it put these
    *  addresses on a separate envelope-only API field instead. */
   bcc?: string[];
+  /** Only implemented for the smtp adapter (and ses, which reuses it) -
+   *  the one actually used in production. The other dormant provider
+   *  adapters ignore this for now - see adapters.ts's own note at each. */
+  attachments?: { filename: string; content: Buffer; contentType: string }[];
 }
 
 export interface NormalizedInbound {
@@ -43,6 +47,11 @@ export interface NormalizedInbound {
    * Pure structural fact; no suppression/campaign decision made here.
    */
   dsn: ParsedDsn | null;
+  /** Real attachments only - inline/cid-referenced images (e.g. a
+   *  signature logo) are filtered out before this point, see
+   *  mime-parser.ts. Empty for a message with none, or when the MIME body
+   *  couldn't be parsed at all (never fabricated). */
+  attachments: { filename: string; contentType: string; size: number; content: Buffer }[];
 }
 
 export interface EmailAdapter {
@@ -104,7 +113,7 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
       const info = await t.sendMail({
         from: `"${mailbox.name}" <${mailbox.emailAddress}>`,
         to: mail.to, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, text: mail.text, html: mail.html,
-        replyTo: mail.replyTo, headers: mail.headers,
+        replyTo: mail.replyTo, headers: mail.headers, attachments: mail.attachments,
       });
       return { providerMessageId: String(info.messageId ?? "") };
     },
@@ -169,6 +178,8 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
 
             const rawSource: string = msg.source?.toString?.() ?? "";
             let bodyText = "";
+            let attachments: { filename: string; contentType: string; size: number; content: Buffer }[] = [];
+            const MAX_INBOUND_ATTACHMENT_BYTES = 20 * 1024 * 1024;
 
             let dsn: ParsedDsn | null = null;
             if (rawSource) {
@@ -176,6 +187,15 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
                 // Parse MIME: decodes base64, quoted-printable, handles multipart, charsets
                 const parsed = await parseMimeEmail(rawSource);
                 bodyText = parsed.bodyText;
+                attachments = parsed.attachments
+                  .filter((a) => {
+                    if (a.size > MAX_INBOUND_ATTACHMENT_BYTES) {
+                      console.warn(`[receiveSince] skipping oversized attachment "${a.filename}" (${a.size} bytes) on UID ${uid} for ${mailbox.emailAddress}`);
+                      return false;
+                    }
+                    return true;
+                  })
+                  .map((a) => ({ filename: a.filename, contentType: a.contentType, size: a.size, content: a.content }));
                 // The envelope-level assertion alone is enough to withhold
                 // reply-counting/classification — even a malformed or
                 // truncated DSN body must never be treated as a human
@@ -202,6 +222,7 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
               references: Array.isArray(env.references) ? env.references : [],
               date: env.date ? new Date(env.date).toISOString() : new Date().toISOString(),
               dsn,
+              attachments,
             });
             lastProcessedUid = uid;
           }

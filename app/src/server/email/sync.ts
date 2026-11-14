@@ -178,6 +178,7 @@ export async function ingestInbound(
     rfcMessageId: string; fromAddress: string; toAddresses: string[]; ccAddresses?: string[];
     subject: string; bodyText: string; inReplyTo: string | null;
     references: string[]; date: string; dsn?: ParsedDsn | null;
+    attachments?: { filename: string; contentType: string; size: number; content: Buffer }[];
   },
 ): Promise<{ ingested: boolean; classification?: AiClassification; bounce?: { permanent: boolean | null; matched: boolean } }> {
   const repo = getRepository();
@@ -208,6 +209,9 @@ export async function ingestInbound(
     aiRecommendedAction: null, classifiedAt: null,
   });
   await repo.addEvent({ brandId: mailbox.brandId, messageId, type: "replied", provider: mailbox.provider, payload: {} });
+  for (const att of msg.attachments ?? []) {
+    await repo.createAttachment({ messageId, filename: att.filename, contentType: att.contentType, sizeBytes: att.size, data: att.content });
+  }
 
   const campaign = target.campaignId ? await repo.getCampaign(target.campaignId) : null;
   const ai = await classifyReply({

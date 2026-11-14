@@ -55,6 +55,7 @@ export interface AttachmentMeta {
   filename: string;
   contentType: string;
   size: number;
+  content: Buffer;
 }
 
 const SANITIZE_CONFIG: sanitizeHtml.IOptions = {
@@ -181,12 +182,18 @@ export async function parseMimeEmail(rawSource: string): Promise<ParsedEmail> {
   bodyText = bodyText.slice(0, 50_000);
   if (bodyHtml) bodyHtml = bodyHtml.slice(0, 100_000);
 
-  // Extract attachment metadata
-  const attachments: AttachmentMeta[] = (parsed.attachments ?? []).map((a) => ({
-    filename: a.filename ?? a.contentDisposition ?? "attachment",
-    contentType: a.contentType ?? "application/octet-stream",
-    size: a.size ?? 0,
-  }));
+  // Extract attachments - excluding ones mailparser marks `related` (an
+  // inline image referenced by cid: inside the HTML body itself, e.g. a
+  // signature logo), which are not something a person would recognize as
+  // "an attachment" to download, just part of the rendered message.
+  const attachments: AttachmentMeta[] = (parsed.attachments ?? [])
+    .filter((a) => !a.related)
+    .map((a) => ({
+      filename: a.filename ?? a.contentDisposition ?? "attachment",
+      contentType: a.contentType ?? "application/octet-stream",
+      size: a.size ?? a.content?.length ?? 0,
+      content: a.content as Buffer,
+    }));
 
   const { envelopeAssertsDsn, text: deliveryStatusText } = extractDeliveryStatusText(parsed, rawSource);
 
