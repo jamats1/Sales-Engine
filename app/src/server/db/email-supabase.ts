@@ -8,9 +8,9 @@
  */
 import type { Repository, ThreadListItem, LatestThreadMessage } from "./types";
 import type {
-  EmailCampaign, EmailEvent, EmailEventType, EmailMailbox, EmailMessage,
+  EmailAttachment, EmailCampaign, EmailEvent, EmailEventType, EmailMailbox, EmailMessage,
   EmailSequenceStep, EmailSuppression, EmailThread, EmailThreadNote,
-  SuppressionReason, AiClassification,
+  NewEmailAttachment, SuppressionReason, AiClassification,
 } from "@/server/email/types";
 
 type Sb = { from: (t: string) => any };
@@ -89,6 +89,7 @@ export const emailSupabaseMethods: Pick<Repository,
   | "createThread" | "getThread" | "updateThread" | "listThreads" | "countUnreadThreads" | "getLatestMessages"
   | "createMessage" | "listMessages" | "getMessage" | "getMessageByRfc" | "setMessageAi" | "updateMessageBodyText"
   | "addThreadNote" | "listThreadNotes"
+  | "createAttachment" | "listAttachments" | "getAttachmentData"
   | "addEvent" | "countEvents" | "countMailboxEvents" | "getEmailStats"
   | "logWebhookEvent" | "markWebhookProcessed" | "getSyncCursor" | "setSyncCursor"
   | "getContactEmail" | "getContactBrief"> = {
@@ -541,6 +542,43 @@ export const emailSupabaseMethods: Pick<Repository,
     return (data ?? []).map((r: any): EmailThreadNote => ({
       id: r.id, threadId: r.thread_id, authorId: r.author_id ?? null, body: r.body, createdAt: r.created_at,
     }));
+  },
+
+  async createAttachment(a: NewEmailAttachment) {
+    const sb = (this as any).sb as any;
+    const id = crypto.randomUUID();
+    const path = `${a.messageId}/${id}-${a.filename}`;
+    const { error: uploadErr } = await sb.storage.from("email-attachments").upload(path, a.data, {
+      contentType: a.contentType, upsert: false,
+    });
+    if (uploadErr) throw new Error(`Supabase Storage: ${uploadErr.message}`);
+    const { error } = await sb.from("email_attachments").insert({
+      id, message_id: a.messageId, filename: a.filename, content_type: a.contentType,
+      size_bytes: a.sizeBytes, storage_path: path,
+    });
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return id;
+  },
+  async listAttachments(messageId: string) {
+    const sb = (this as any).sb as Sb;
+    const { data, error } = await sb.from("email_attachments")
+      .select("id, message_id, filename, content_type, size_bytes, created_at")
+      .eq("message_id", messageId).order("created_at");
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return (data ?? []).map((r: any): EmailAttachment => ({
+      id: r.id, messageId: r.message_id, filename: r.filename, contentType: r.content_type,
+      sizeBytes: r.size_bytes, createdAt: r.created_at,
+    }));
+  },
+  async getAttachmentData(id: string) {
+    const sb = (this as any).sb as any;
+    const { data: row, error } = await sb.from("email_attachments").select("*").eq("id", id).maybeSingle();
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    if (!row) return null;
+    const { data: file, error: dlErr } = await sb.storage.from("email-attachments").download(row.storage_path);
+    if (dlErr) throw new Error(`Supabase Storage: ${dlErr.message}`);
+    const data = Buffer.from(await file.arrayBuffer());
+    return { data, filename: row.filename, contentType: row.content_type, messageId: row.message_id };
   },
 
   async addEvent(e: Omit<EmailEvent, "id" | "createdAt">) {

@@ -6,9 +6,9 @@
  * driver additionally enforces this with RLS at the database layer.
  */
 import type {
-  EmailCampaign, EmailCampaignRecipient, EmailDomain, EmailEvent, EmailEventType,
+  EmailAttachment, EmailCampaign, EmailCampaignRecipient, EmailDomain, EmailEvent, EmailEventType,
   EmailMailbox, EmailMessage, EmailSequenceStep, EmailSuppression, EmailThread,
-  EmailThreadNote, RecipientStatus, SuppressionReason,
+  EmailThreadNote, NewEmailAttachment, RecipientStatus, SuppressionReason,
 } from "@/server/email/types";
 import type { AiClassification } from "@/server/email/types";
 
@@ -824,6 +824,13 @@ export interface Repository {
 
   addThreadNote(n: Omit<EmailThreadNote, "id" | "createdAt">): Promise<string>;
   listThreadNotes(threadId: string): Promise<EmailThreadNote[]>;
+
+  // ── attachments (Phase 4) ──────────────────────────────────
+  createAttachment(a: NewEmailAttachment): Promise<string>;
+  listAttachments(messageId: string): Promise<EmailAttachment[]>;
+  /** Fetches the real file bytes - a separate call from listAttachments so
+   *  listing a conversation never pulls attachment content into memory. */
+  getAttachmentData(id: string): Promise<{ data: Buffer; filename: string; contentType: string; messageId: string } | null>;
 
   addEvent(e: Omit<EmailEvent, "id" | "createdAt">): Promise<string>;
   countEvents(brandId: string, type: EmailEventType, sinceIso?: string): Promise<number>;

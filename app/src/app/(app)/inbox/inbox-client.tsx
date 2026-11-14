@@ -83,6 +83,8 @@ export function ForwardComposer({ messageId }: { messageId: string }) {
       </div>
       <textarea name="note" rows={2} placeholder="Add a note (optional)"
         className="w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] resize-none" />
+      <input type="file" name="attachments" multiple className="block w-full text-[11px] text-muted-foreground file:mr-2 file:rounded-md file:border file:bg-muted/40 file:px-2 file:py-1 file:text-[11px]" />
+      <p className="text-[10px] text-muted-foreground/60">The original message&apos;s own attachments are included automatically.</p>
       <div className="flex items-center gap-2">
         <Button type="submit" size="sm" className="h-7 px-2.5 text-[11px]" disabled={pending}>{pending ? "Forwarding…" : "Forward"}</Button>
         <Button type="button" variant="ghost" size="sm" className="h-7 px-2.5 text-[11px]" onClick={() => setOpen(false)}>Cancel</Button>
@@ -142,8 +144,9 @@ export function ReplyComposer({ threadId, hasOtherRecipients }: { threadId: stri
         }}
         placeholder="Write your reply… (⌘ + Enter to send)"
         className="w-full rounded-lg border border-input bg-background px-3 py-2 text-[13px] text-foreground resize-none focus:outline-none focus:ring-1 focus:ring-primary/50" />
+      <input type="file" name="attachments" multiple className="block w-full text-[11px] text-muted-foreground file:mr-2 file:rounded-md file:border file:bg-muted/40 file:px-2 file:py-1 file:text-[11px]" />
       <div className="flex items-center justify-between">
-        <span className="text-[10px] text-muted-foreground/50">Sent through the connected mailbox</span>
+        <span className="text-[10px] text-muted-foreground/50">Sent through the connected mailbox · attachments up to 20MB each, 25MB total</span>
         <Button type="submit" size="sm" className="h-7 px-3 text-[11px] gap-1.5" disabled={pending}>
           {pending ? "Sending…" : "Send reply"}
         </Button>

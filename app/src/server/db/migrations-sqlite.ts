@@ -1067,6 +1067,17 @@ CREATE TABLE IF NOT EXISTS email_thread_notes (
   created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
 );
 
+CREATE TABLE IF NOT EXISTS email_attachments (
+  id TEXT PRIMARY KEY,
+  message_id TEXT NOT NULL REFERENCES email_messages(id) ON DELETE CASCADE,
+  filename TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  data_base64 TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_email_attachments_message ON email_attachments(message_id);
+
 CREATE TABLE IF NOT EXISTS email_events (
   id TEXT PRIMARY KEY,
   brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,

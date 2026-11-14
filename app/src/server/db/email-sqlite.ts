@@ -9,9 +9,9 @@
 import { randomUUID } from "node:crypto";
 import type { Repository, ThreadListItem, LatestThreadMessage } from "./types";
 import type {
-  EmailCampaign, EmailCampaignRecipient, EmailDomain, EmailEvent, EmailEventType,
+  EmailAttachment, EmailCampaign, EmailCampaignRecipient, EmailDomain, EmailEvent, EmailEventType,
   EmailMailbox, EmailMessage, EmailSequenceStep, EmailSuppression, EmailThread,
-  EmailThreadNote, RecipientStatus, SuppressionReason, AiClassification,
+  EmailThreadNote, NewEmailAttachment, RecipientStatus, SuppressionReason, AiClassification,
 } from "@/server/email/types";
 
 function parseJson<T>(v: unknown, fallback: T): T {
@@ -129,6 +129,7 @@ export const emailSqliteMethods: Pick<Repository,
   | "createThread" | "getThread" | "updateThread" | "listThreads" | "countUnreadThreads" | "getLatestMessages"
   | "createMessage" | "listMessages" | "getMessage" | "getMessageByRfc" | "setMessageAi" | "updateMessageBodyText"
   | "addThreadNote" | "listThreadNotes"
+  | "createAttachment" | "listAttachments" | "getAttachmentData"
   | "addEvent" | "countEvents" | "countMailboxEvents" | "getEmailStats"
   | "logWebhookEvent" | "markWebhookProcessed" | "getSyncCursor" | "setSyncCursor"
   | "getContactEmail" | "getContactBrief"> = {
@@ -475,6 +476,31 @@ export const emailSqliteMethods: Pick<Repository,
     return Promise.resolve(rows.map((r: any): EmailThreadNote => ({
       id: r.id, threadId: r.thread_id, authorId: r.author_id ?? null, body: r.body, createdAt: r.created_at,
     })));
+  },
+
+  createAttachment(a: NewEmailAttachment) {
+    const id = randomUUID();
+    (this as any).q(
+      "INSERT INTO email_attachments (id, message_id, filename, content_type, size_bytes, data_base64) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(id, a.messageId, a.filename, a.contentType, a.sizeBytes, a.data.toString("base64"));
+    return Promise.resolve(id);
+  },
+  listAttachments(messageId: string) {
+    const rows = (this as any).q(
+      "SELECT id, message_id, filename, content_type, size_bytes, created_at FROM email_attachments WHERE message_id = ? ORDER BY created_at ASC",
+    ).all(messageId) as any[];
+    return Promise.resolve(rows.map((r: any): EmailAttachment => ({
+      id: r.id, messageId: r.message_id, filename: r.filename, contentType: r.content_type,
+      sizeBytes: r.size_bytes, createdAt: r.created_at,
+    })));
+  },
+  getAttachmentData(id: string) {
+    const r = (this as any).q("SELECT * FROM email_attachments WHERE id = ?").get(id) as any;
+    if (!r) return Promise.resolve(null);
+    return Promise.resolve({
+      data: Buffer.from(r.data_base64, "base64"), filename: r.filename,
+      contentType: r.content_type, messageId: r.message_id,
+    });
   },
 
   addEvent(e: Omit<EmailEvent, "id" | "createdAt">) {

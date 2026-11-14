@@ -1889,6 +1889,9 @@ export class SqliteRepository implements Repository {
   declare updateMessageBodyText: Repository["updateMessageBodyText"];
   declare addThreadNote: Repository["addThreadNote"];
   declare listThreadNotes: Repository["listThreadNotes"];
+  declare createAttachment: Repository["createAttachment"];
+  declare listAttachments: Repository["listAttachments"];
+  declare getAttachmentData: Repository["getAttachmentData"];
   declare addEvent: Repository["addEvent"];
   declare countEvents: Repository["countEvents"];
   declare countMailboxEvents: Repository["countMailboxEvents"];
