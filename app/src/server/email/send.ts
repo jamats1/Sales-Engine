@@ -47,6 +47,28 @@ export async function resolveCatalogUrl(brandId: string, industry: string | null
   return links.find((l) => l.isDefault)?.url ?? null;
 }
 
+/**
+ * A real person's name always has at least two space-separated words
+ * (first + last). Several research providers fall back to deriving a
+ * "name" from an email's local part when no real name is found on the
+ * page (team-page.ts) - some of those are tagged "(role address)" by that
+ * provider's own GENERIC_LOCALS keyword list, but that list only covers
+ * common English words (info/sales/support/...) and misses plenty of real
+ * ones (trade@, dpo@, suppliers@, and non-English ones like kundservice@,
+ * foretagskund@, vieprivee@). Rather than chase an ever-growing,
+ * language-specific keyword list, this checks the one thing that's
+ * actually reliable regardless of language: a role-address-derived "name"
+ * is always a single token, never two. Falls back to a neutral "there"
+ * rather than literally greeting a company by its inbox address
+ * ("Hi Trade," / "Hi Kundservice,").
+ */
+export function resolveFirstName(fullName: string | null): string | null {
+  if (!fullName) return null;
+  const trimmed = fullName.trim();
+  const looksLikePerson = /\s/.test(trimmed) && !trimmed.includes("(role address)");
+  return looksLikePerson ? trimmed.split(/\s+/)[0]! : "there";
+}
+
 export function verifyUnsubscribe(recipientId: string, token: string, sig: string): boolean {
   const expected = signUnsubscribe(recipientId, token);
   const a = Buffer.from(expected, "utf8");
@@ -172,7 +194,7 @@ export async function sendCampaignStep(
   const secrets = decryptSecrets(enc) as MailboxSecrets;
 
   const ctx: PersonalizationContext = {
-    firstName: contact.fullName?.split(" ")[0] ?? null,
+    firstName: resolveFirstName(contact.fullName),
     fullName: contact.fullName, title: contact.title,
     companyName: contact.companyName, industry: contact.industry,
     country: contact.country, website: contact.website,
