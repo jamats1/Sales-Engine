@@ -10,6 +10,12 @@ export const dynamic = "force-dynamic";
 const fmtPct = (v: number | null) => (v == null ? "—" : `${Math.round(v * 100)}%`);
 const fmtMoney = (cents: number | null) => (cents == null ? "—" : `$${(cents / 100).toFixed(2)}`);
 
+const KIND_GROUP: { key: "discovery" | "contact" | "verification"; label: string; description: string }[] = [
+  { key: "discovery", label: "Finding companies", description: "Searches for businesses that might fit your target market." },
+  { key: "contact", label: "Finding contacts", description: "Looks up a real person and email address at a company already found." },
+  { key: "verification", label: "Verifying emails", description: "Double-checks that an email address found by another tool is real." },
+];
+
 export default async function ProvidersSettingsPage() {
   const ctx = await requireAppContext();
   const repo = getRepository();
@@ -72,37 +78,48 @@ export default async function ProvidersSettingsPage() {
         </Card>
       </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-base">Providers</CardTitle>
-          <CardDescription>Priority: lower runs first. Stats are measured for the active brand ({ctx.brand.name}).</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {settings.map((p) => {
-            const perf = perfByProvider.get(p.provider);
-            return (
-              <div key={p.provider} className="space-y-1.5 border-b pb-3 last:border-0 last:pb-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium">{p.label}</span>
-                  <Badge variant={p.costTier === "free" ? "success" : "secondary"}>{p.costTier}</Badge>
-                  <Badge variant="outline">{p.kind}</Badge>
-                  {!p.enabled && <Badge variant="destructive">disabled</Badge>}
-                  <span className="text-xs text-muted-foreground">
-                    {fmtMoney(p.costPerCallCents)}/call
-                    {perf ? ` · ${perf.attempts} attempts · success ${fmtPct(perf.successRate)} · ${perf.contactsDiscovered} contacts · approval ${fmtPct(perf.approvalRate)} · cost/approved ${fmtMoney(perf.costPerApprovedContactCents)}` : " · no usage yet"}
-                  </span>
-                </div>
-                {p.notes && <p className="text-xs text-muted-foreground">{p.notes}</p>}
-                {isPlatformAdmin ? <ProviderRowForm p={p} /> : (
-                  <p className="text-xs text-muted-foreground">
-                    {p.enabled ? "enabled" : "disabled"} · daily cap {p.dailyCallLimit ?? "—"} · monthly cap {fmtMoney(p.monthlyLimitCents)} · priority {p.priority}
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </CardContent>
-      </Card>
+      <div className="space-y-4">
+        {KIND_GROUP.map((group) => {
+          const rows = settings.filter((p) => p.kind === group.key);
+          if (rows.length === 0) return null;
+          return (
+            <Card key={group.key}>
+              <CardHeader>
+                <CardTitle className="text-base">{group.label}</CardTitle>
+                <CardDescription>{group.description}</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-5">
+                {rows.map((p) => {
+                  const perf = perfByProvider.get(p.provider);
+                  return (
+                    <div key={p.provider} className="space-y-2 border-b pb-5 last:border-0 last:pb-0">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-[15px] font-medium">{p.label}</span>
+                          <Badge variant={p.costTier === "free" ? "success" : "secondary"}>{p.costTier}</Badge>
+                          {!p.enabled && <Badge variant="destructive">disabled</Badge>}
+                        </div>
+                        <span className="text-sm text-muted-foreground">{fmtMoney(p.costPerCallCents)}/call</span>
+                      </div>
+                      {p.notes && <p className="text-sm text-muted-foreground">{p.notes}</p>}
+                      <p className="text-sm text-muted-foreground">
+                        {perf
+                          ? `${perf.attempts} attempts this brand · ${fmtPct(perf.successRate)} success · ${perf.contactsDiscovered} contacts found · ${fmtPct(perf.approvalRate)} approved`
+                          : "No usage yet for this brand."}
+                      </p>
+                      {isPlatformAdmin ? <ProviderRowForm p={p} /> : (
+                        <p className="text-sm text-muted-foreground">
+                          {p.enabled ? "Enabled" : "Disabled"}, priority {p.priority} · daily cap {p.dailyCallLimit ?? "none"} · monthly cap {fmtMoney(p.monthlyLimitCents)}
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          );
+        })}
+      </div>
 
       <Card>
         <CardHeader>

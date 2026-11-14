@@ -40,7 +40,7 @@ export function AccountProfileForm({
               name={f.name}
               rows={2}
               defaultValue={initial?.[f.name] ?? ""}
-              placeholder="Unknown — leave empty"
+              placeholder="Not yet researched"
               disabled={!canEdit}
             />
           </div>
@@ -78,7 +78,7 @@ export function AccountProfileForm({
             {pending ? "Saving…" : "Save research"}
           </Button>
           {state.error && <span className="text-sm text-destructive">{state.error}</span>}
-          {state.saved && !state.error && <span className="text-sm text-green-700">Saved.</span>}
+          {state.saved && !state.error && <span className="text-sm text-emerald-500">Saved.</span>}
         </div>
       ) : (
         <p className="text-xs text-muted-foreground">Your role is read-only for research data.</p>

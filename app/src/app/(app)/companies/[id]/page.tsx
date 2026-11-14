@@ -135,6 +135,11 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
         </Card>
       </div>
 
+      <div className="flex items-center gap-3 pt-2">
+        <h2 className="shrink-0 text-sm font-semibold text-muted-foreground">Research detail</h2>
+        <div className="h-px flex-1 bg-border" />
+      </div>
+
       <Card>
         <CardHeader>
           <CardTitle>Account research profile</CardTitle>

@@ -30,7 +30,7 @@ export function BudgetForm({ budget }: { budget: BudgetSettings }) {
       <div className="flex items-center gap-3">
         <Button type="submit" size="sm" disabled={pending}>{pending ? "Saving…" : "Save budget"}</Button>
         {state.error && <span className="text-sm text-destructive">{state.error}</span>}
-        {state.saved && !state.error && <span className="text-sm text-green-600">Saved.</span>}
+        {state.saved && !state.error && <span className="text-sm text-emerald-500">Saved.</span>}
       </div>
     </form>
   );
@@ -39,29 +39,31 @@ export function BudgetForm({ budget }: { budget: BudgetSettings }) {
 export function ProviderRowForm({ p }: { p: ProviderSettings }) {
   const [state, action, pending] = useActionState(updateProviderSettingsAction, { error: null, saved: false });
   return (
-    <form action={action} className="flex flex-wrap items-center gap-2 text-sm">
+    <form action={action} className="flex flex-wrap items-end gap-x-5 gap-y-2 rounded-md bg-muted/30 p-3 text-sm">
       <input type="hidden" name="provider" value={p.provider} />
-      <label className="flex items-center gap-1.5">
+      <label className="flex items-center gap-1.5 self-center">
         <input type="checkbox" name="enabled" defaultChecked={p.enabled} className="h-4 w-4" />
-        enabled
+        Enabled
       </label>
-      <label className="flex items-center gap-1.5">
-        <span className="text-muted-foreground">daily cap</span>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs text-muted-foreground">Daily call cap</span>
         <Input name="dailyCallLimit" type="number" min={0} defaultValue={p.dailyCallLimit?.toString() ?? ""}
-          placeholder="—" className="h-8 w-20" />
+          placeholder="No limit" className="h-8 w-24" />
       </label>
-      <label className="flex items-center gap-1.5">
-        <span className="text-muted-foreground">monthly ¢ cap</span>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs text-muted-foreground">Monthly cap (cents)</span>
         <Input name="monthlyLimitCents" type="number" min={0} defaultValue={p.monthlyLimitCents?.toString() ?? ""}
-          placeholder="—" className="h-8 w-24" />
+          placeholder="No limit" className="h-8 w-28" />
       </label>
-      <label className="flex items-center gap-1.5">
-        <span className="text-muted-foreground">priority</span>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs text-muted-foreground">Priority</span>
         <Input name="priority" type="number" min={0} defaultValue={p.priority} className="h-8 w-16" />
       </label>
-      <Button type="submit" size="sm" variant="outline" disabled={pending}>Save</Button>
-      {state.error && <span className="text-destructive">{state.error}</span>}
-      {state.saved && !state.error && <span className="text-green-600">Saved</span>}
+      <div className="flex items-center gap-2 self-center">
+        <Button type="submit" size="sm" variant="outline" disabled={pending}>Save</Button>
+        {state.error && <span className="text-destructive">{state.error}</span>}
+        {state.saved && !state.error && <span className="text-emerald-500">Saved</span>}
+      </div>
     </form>
   );
 }
@@ -80,7 +82,7 @@ export function EnrichmentRunForm() {
         {pending ? "Enriching…" : "Run contact enrichment"}
       </Button>
       {state.error && <p className="text-sm text-destructive">{state.error}</p>}
-      {state.summary && <p className="text-sm text-green-600">{state.summary}</p>}
+      {state.summary && <p className="text-sm text-emerald-500">{state.summary}</p>}
     </form>
   );
 }
