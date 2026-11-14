@@ -1,8 +1,8 @@
 # Phase 3B — Responsive layout fixes + audit logging gap closed
 
 **Date:** 2026-11-14
-**Candidate branch:** `fix/responsive-and-audit-logging`, commit `c0c8780` (on top of `a7b1bad`), built and tested in isolated worktree `releases/inbox-bug-repro/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `fix/responsive-and-audit-logging` (`c0c8780`) into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-14.** `ai-sales` restarted once (87→88); every other PM2 process unchanged in pid, restart count, and status — including `ai-sales-mailer`, deliberately not restarted since none of this change is reachable from `scripts/email-worker.ts` (confirmed: no import of `email-actions.ts`/`business-actions.ts` from there). `.next` swapped atomically, old build kept at `app/.next.pre-c35d618-live/` for instant rollback. New `BUILD_ID` confirmed live. No new errors in the server log since the restart. No email sent, no campaign touched.
 
 ## Part 1 — Responsive layout (never tested with a real browser before this)
 
