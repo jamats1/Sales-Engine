@@ -179,7 +179,7 @@ async function makeOutboundMessage(opts: { rfcId: string; to: string; recipientI
   });
   await repo.createMessage({
     brandId: soleyId, mailboxId: mailbox.id, threadId, campaignId: opts.campaignId ?? null, recipientId: opts.recipientId ?? null,
-    direction: "outbound", fromAddress: mailbox.emailAddress, toAddresses: [opts.to],
+    direction: "outbound", fromAddress: mailbox.emailAddress, toAddresses: [opts.to], ccAddresses: [], bccAddresses: [],
     subject: "Intro", bodyText: "Step zero body text", rfcMessageId: opts.rfcId,
     inReplyTo: null, referencesIds: [], aiClassification: null, aiConfidence: null,
     aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
@@ -293,7 +293,7 @@ describe("4. Matching a bounce to an outbound message and brand before suppressi
         assignedTo: null, starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
       }),
       campaignId: null, recipientId: null, direction: "outbound", fromAddress: otherMailbox.emailAddress,
-      toAddresses: ["mailbox-b-different-recipient@acme.example"], subject: "Intro", bodyText: "x",
+      toAddresses: ["mailbox-b-different-recipient@acme.example"], ccAddresses: [], bccAddresses: [], subject: "Intro", bodyText: "x",
       rfcMessageId: sharedRfc, inReplyTo: null, referencesIds: [], aiClassification: null,
       aiConfidence: null, aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
     });

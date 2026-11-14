@@ -1041,6 +1041,8 @@ CREATE TABLE IF NOT EXISTS email_messages (
   direction TEXT NOT NULL CHECK (direction IN ('outbound','inbound')),
   from_address TEXT NOT NULL,
   to_addresses TEXT NOT NULL DEFAULT '[]',
+  cc_addresses TEXT NOT NULL DEFAULT '[]',
+  bcc_addresses TEXT NOT NULL DEFAULT '[]',
   subject TEXT NOT NULL DEFAULT '',
   body_text TEXT NOT NULL DEFAULT '',
   rfc_message_id TEXT,

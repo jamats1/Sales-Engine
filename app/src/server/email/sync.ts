@@ -96,7 +96,7 @@ async function resolveOutboundForBounce(mailbox: EmailMailbox, msg: { inReplyTo:
  */
 async function ingestBounce(
   mailbox: EmailMailbox,
-  msg: { rfcMessageId: string; fromAddress: string; toAddresses: string[]; subject: string; bodyText: string; inReplyTo: string | null; references: string[] },
+  msg: { rfcMessageId: string; fromAddress: string; toAddresses: string[]; ccAddresses?: string[]; subject: string; bodyText: string; inReplyTo: string | null; references: string[] },
   dsn: ParsedDsn,
 ): Promise<{ ingested: boolean; classification?: AiClassification; bounce: { permanent: boolean | null; matched: boolean } }> {
   const repo = getRepository();
@@ -120,7 +120,7 @@ async function ingestBounce(
 
   const { id: messageId } = await repo.createMessage({
     brandId: mailbox.brandId, mailboxId: mailbox.id, threadId, campaignId, recipientId,
-    direction: "inbound", fromAddress: msg.fromAddress, toAddresses: msg.toAddresses,
+    direction: "inbound", fromAddress: msg.fromAddress, toAddresses: msg.toAddresses, ccAddresses: msg.ccAddresses ?? [], bccAddresses: [],
     subject: msg.subject, bodyText: msg.bodyText, rfcMessageId: msg.rfcMessageId,
     inReplyTo: msg.inReplyTo, referencesIds: msg.references,
     // Reuses the existing "automated_response" classification rather than
@@ -175,7 +175,7 @@ async function ingestBounce(
 export async function ingestInbound(
   mailbox: EmailMailbox,
   msg: {
-    rfcMessageId: string; fromAddress: string; toAddresses: string[];
+    rfcMessageId: string; fromAddress: string; toAddresses: string[]; ccAddresses?: string[];
     subject: string; bodyText: string; inReplyTo: string | null;
     references: string[]; date: string; dsn?: ParsedDsn | null;
   },
@@ -201,7 +201,7 @@ export async function ingestInbound(
   const { id: messageId } = await repo.createMessage({
     brandId: mailbox.brandId, mailboxId: mailbox.id, threadId: target.threadId,
     campaignId: target.campaignId, recipientId: target.recipientId,
-    direction: "inbound", fromAddress: msg.fromAddress, toAddresses: msg.toAddresses,
+    direction: "inbound", fromAddress: msg.fromAddress, toAddresses: msg.toAddresses, ccAddresses: msg.ccAddresses ?? [], bccAddresses: [],
     subject: msg.subject, bodyText: msg.bodyText, rfcMessageId: msg.rfcMessageId,
     inReplyTo: msg.inReplyTo, referencesIds: msg.references,
     aiClassification: null, aiConfidence: null, aiSummary: null,

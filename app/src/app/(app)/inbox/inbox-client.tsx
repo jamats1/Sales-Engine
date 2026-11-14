@@ -3,9 +3,10 @@
 import { useActionState, useEffect, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import {
-  replyToThreadAction, updateThreadAction, addThreadNoteAction,
+  replyToThreadAction, updateThreadAction, addThreadNoteAction, forwardMessageAction,
 } from "@/server/email-actions";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 
 export function InboxFilter({ current }: { current: string }) {
   return (
@@ -57,16 +58,56 @@ export function MarkThreadRead({ threadId, isRead }: { threadId: string; isRead:
   return null;
 }
 
-export function ReplyComposer({ threadId }: { threadId: string }) {
+/** Collapsed behind a "Forward" link until clicked - most messages never
+ *  get forwarded, so this stays out of the way by default. */
+export function ForwardComposer({ messageId }: { messageId: string }) {
+  const [open, setOpen] = useState(false);
   const [state, formAction, pending] = useActionState(
-    async (_p: { error: string | null; sent: number }, fd: FormData) => {
-      const r = await replyToThreadAction(threadId, fd);
-      return { error: r.error, sent: r.error ? 0 : 1 };
+    async (_p: { error: string | null; sent: number; suppressedCcBcc?: string[] }, fd: FormData) => {
+      const r = await forwardMessageAction(messageId, fd);
+      return { error: r.error, sent: r.error ? 0 : 1, suppressedCcBcc: r.suppressedCcBcc };
     },
-    { error: null as string | null, sent: 0 },
+    { error: null as string | null, sent: 0, suppressedCcBcc: undefined as string[] | undefined },
+  );
+  const formRef = useRef<HTMLFormElement>(null);
+
+  if (!open) {
+    return <button type="button" onClick={() => setOpen(true)} className="pl-[30px] pt-1 text-[11px] text-primary hover:underline">Forward</button>;
+  }
+  return (
+    <form ref={formRef} action={formAction} className="ml-[30px] mt-1.5 space-y-1.5 rounded-md border bg-muted/30 p-2.5">
+      <Input name="to" type="email" required placeholder="Forward to…" className="h-7 text-[12px]" />
+      <div className="grid gap-1.5 sm:grid-cols-2">
+        <Input name="cc" placeholder="Cc (comma-separated)" className="h-7 text-[12px]" />
+        <Input name="bcc" placeholder="Bcc (comma-separated)" className="h-7 text-[12px]" />
+      </div>
+      <textarea name="note" rows={2} placeholder="Add a note (optional)"
+        className="w-full rounded-md border border-input bg-background px-2 py-1 text-[12px] resize-none" />
+      <div className="flex items-center gap-2">
+        <Button type="submit" size="sm" className="h-7 px-2.5 text-[11px]" disabled={pending}>{pending ? "Forwarding…" : "Forward"}</Button>
+        <Button type="button" variant="ghost" size="sm" className="h-7 px-2.5 text-[11px]" onClick={() => setOpen(false)}>Cancel</Button>
+        {state.sent > 0 && !state.error && <span className="text-[11px] text-emerald-500">Forwarded.</span>}
+      </div>
+      {state.error && <p className="text-[11px] text-red-500">{state.error}</p>}
+      {state.suppressedCcBcc && state.suppressedCcBcc.length > 0 && (
+        <p className="text-[11px] text-amber-500">Skipped suppressed: {state.suppressedCcBcc.join(", ")}</p>
+      )}
+    </form>
+  );
+}
+
+export function ReplyComposer({ threadId, hasOtherRecipients }: { threadId: string; hasOtherRecipients: boolean }) {
+  const [state, formAction, pending] = useActionState(
+    async (_p: { error: string | null; sent: number; suppressedCcBcc?: string[] }, fd: FormData) => {
+      const r = await replyToThreadAction(threadId, fd);
+      return { error: r.error, sent: r.error ? 0 : 1, suppressedCcBcc: r.suppressedCcBcc };
+    },
+    { error: null as string | null, sent: 0, suppressedCcBcc: undefined as string[] | undefined },
   );
   const [body, setBody] = useState("");
   const [lastSent, setLastSent] = useState(0);
+  const [showCcBcc, setShowCcBcc] = useState(false);
+  const [replyAll, setReplyAll] = useState(false);
   const formRef = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (state.sent > lastSent) {
@@ -76,6 +117,22 @@ export function ReplyComposer({ threadId }: { threadId: string }) {
   }, [state, lastSent]);
   return (
     <form ref={formRef} action={formAction} className="space-y-2">
+      {hasOtherRecipients && (
+        <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+          <input type="checkbox" name="replyAll" checked={replyAll} onChange={(e) => setReplyAll(e.target.checked)} className="h-3.5 w-3.5 rounded border-input" />
+          Reply all (include everyone else on the original message)
+        </label>
+      )}
+      {!showCcBcc ? (
+        <button type="button" onClick={() => setShowCcBcc(true)} className="text-[11px] text-primary hover:underline">Add Cc/Bcc</button>
+      ) : (
+        <div className="grid gap-1.5 sm:grid-cols-2">
+          <input name="cc" placeholder="Cc (comma-separated)" disabled={replyAll}
+            className="h-7 rounded-md border border-input bg-background px-2 text-[12px] disabled:opacity-50" />
+          <input name="bcc" placeholder="Bcc (comma-separated)"
+            className="h-7 rounded-md border border-input bg-background px-2 text-[12px]" />
+        </div>
+      )}
       <textarea name="body" rows={3} required value={body} onChange={(e) => setBody(e.target.value)}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -93,6 +150,11 @@ export function ReplyComposer({ threadId }: { threadId: string }) {
       </div>
       {state.error && <p className="text-xs text-red-500">{state.error}</p>}
       {state.sent > 0 && !state.error && <p className="text-xs text-emerald-500">Reply sent.</p>}
+      {state.suppressedCcBcc && state.suppressedCcBcc.length > 0 && (
+        <p className="text-xs text-amber-500">
+          Sent, but skipped {state.suppressedCcBcc.length === 1 ? "this address" : "these addresses"} (suppressed — unsubscribed/bounced/blocked): {state.suppressedCcBcc.join(", ")}
+        </p>
+      )}
     </form>
   );
 }

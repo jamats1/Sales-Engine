@@ -141,7 +141,7 @@ describe("crash recovery: a message already recorded under this step's determini
     });
     await repo.createMessage({
       brandId: soleyId, mailboxId: mailbox.id, threadId, campaignId, recipientId: recipient.id,
-      direction: "outbound", fromAddress: mailbox.emailAddress, toAddresses: [contact.email!],
+      direction: "outbound", fromAddress: mailbox.emailAddress, toAddresses: [contact.email!], ccAddresses: [], bccAddresses: [],
       subject: "Intro", bodyText: "Step zero body", rfcMessageId: rfcId,
       inReplyTo: null, referencesIds: [], aiClassification: null, aiConfidence: null,
       aiSummary: null, aiRecommendedAction: null, classifiedAt: null,

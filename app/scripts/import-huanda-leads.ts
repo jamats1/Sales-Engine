@@ -146,6 +146,7 @@ async function main() {
         await repo.createMessage({
           brandId: huanda.id, mailboxId: null, threadId, campaignId: null, recipientId: null,
           direction: "inbound", fromAddress: email, toAddresses: ["amber@huanda.shop"],
+          ccAddresses: [], bccAddresses: [],
           subject, bodyText: row.why_hot, rfcMessageId: `<import-${row.person_id}@${IMPORT_BATCH}>`,
           inReplyTo: null, referencesIds: [],
           aiClassification: null, aiConfidence: null, aiSummary: null,

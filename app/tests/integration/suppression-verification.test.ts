@@ -185,7 +185,7 @@ describe("2. A suppressed address cannot be sent to through either supported sen
     });
     await repo.createMessage({
       brandId: soleyId, mailboxId, threadId, campaignId: null, recipientId: null,
-      direction: "inbound", fromAddress: "reply-suppressed@acme.example", toAddresses: [mailbox.emailAddress],
+      direction: "inbound", fromAddress: "reply-suppressed@acme.example", toAddresses: [mailbox.emailAddress], ccAddresses: [], bccAddresses: [],
       subject: "Pricing question", bodyText: "What's the price?", rfcMessageId: "<in-suppressed@acme.example>",
       inReplyTo: null, referencesIds: [], aiClassification: null, aiConfidence: null,
       aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
@@ -215,7 +215,7 @@ describe("2. A suppressed address cannot be sent to through either supported sen
     });
     await repo.createMessage({
       brandId: soleyId, mailboxId, threadId, campaignId: null, recipientId: null,
-      direction: "inbound", fromAddress: "normal-reply@acme.example", toAddresses: [mailbox.emailAddress],
+      direction: "inbound", fromAddress: "normal-reply@acme.example", toAddresses: [mailbox.emailAddress], ccAddresses: [], bccAddresses: [],
       subject: "Pricing question", bodyText: "What's the price?", rfcMessageId: "<in-normal@acme.example>",
       inReplyTo: null, referencesIds: [], aiClassification: null, aiConfidence: null,
       aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
@@ -324,7 +324,7 @@ describe("5. SMTP bounce notifications through IMAP ingestion", () => {
     const outboundRfc = "<out-bounce-1@soleyb2b.com>";
     await repo.createMessage({
       brandId: soleyId, mailboxId: mailbox.id, threadId, campaignId, recipientId: recipient.id,
-      direction: "outbound", fromAddress: mailbox.emailAddress, toAddresses: ["bounced-target@invalid-domain.example"],
+      direction: "outbound", fromAddress: mailbox.emailAddress, toAddresses: ["bounced-target@invalid-domain.example"], ccAddresses: [], bccAddresses: [],
       subject: "Intro", bodyText: "Step zero body text here", rfcMessageId: outboundRfc,
       inReplyTo: null, referencesIds: [], aiClassification: null, aiConfidence: null,
       aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
@@ -337,7 +337,7 @@ describe("5. SMTP bounce notifications through IMAP ingestion", () => {
     const bounceResult = await ingestInbound(mailbox, {
       rfcMessageId: "<bounce-1@mail.soleyb2b.com>",
       fromAddress: "mailer-daemon@mail.soleyb2b.com",
-      toAddresses: [mailbox.emailAddress],
+      toAddresses: [mailbox.emailAddress], ccAddresses: [],
       subject: "Undelivered Mail Returned to Sender",
       bodyText: [
         "This is the mail system at host mail.soleyb2b.com.",
@@ -372,7 +372,7 @@ describe("5. SMTP bounce notifications through IMAP ingestion", () => {
     const result = await ingestInbound(mailbox, {
       rfcMessageId: "<bounce-2@mail.soleyb2b.com>",
       fromAddress: "postmaster@mail.soleyb2b.com",
-      toAddresses: [mailbox.emailAddress],
+      toAddresses: [mailbox.emailAddress], ccAddresses: [],
       subject: "Delivery Status Notification (Failure)",
       bodyText: "Your message to unknown@nowhere.example could not be delivered.",
       inReplyTo: null,

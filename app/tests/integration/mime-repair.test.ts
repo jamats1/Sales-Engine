@@ -46,7 +46,7 @@ async function makeThreadAndMessage(storedBodyText: string) {
   });
   const { id } = await repo.createMessage({
     brandId: soleyId, mailboxId: mailbox.id, threadId, campaignId: null, recipientId: null,
-    direction: "inbound", fromAddress: "buyer@example.com", toAddresses: [mailbox.emailAddress],
+    direction: "inbound", fromAddress: "buyer@example.com", toAddresses: [mailbox.emailAddress], ccAddresses: [], bccAddresses: [],
     subject: "Repair test", bodyText: storedBodyText, rfcMessageId: `<${Math.random()}@example.com>`,
     inReplyTo: null, referencesIds: [], aiClassification: null, aiConfidence: null,
     aiSummary: null, aiRecommendedAction: null, classifiedAt: null,

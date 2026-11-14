@@ -332,7 +332,37 @@ export async function aiDraftAction(input: {
 }
 
 // ── Inbox ─────────────────────────────────────────────────────
-export async function replyToThreadAction(threadId: string, formData: FormData): Promise<{ error: string | null }> {
+/** Splits a comma/semicolon/newline-separated address field, trims, drops
+ *  blanks - shared by reply and forward composers. Does not validate
+ *  syntax beyond that; an invalid address simply fails at send time with
+ *  whatever error the provider gives, same as the existing `to` field
+ *  always has. */
+function splitAddresses(raw: FormDataEntryValue | null): string[] {
+  return String(raw ?? "").split(/[,;\n]+/).map((s) => s.trim()).filter(Boolean);
+}
+
+/** Cc/Bcc, filtered against suppression and de-duplicated against `to`/
+ *  self/each other. Returns which were dropped for suppression, so the
+ *  caller can tell the user rather than silently discarding anyone -
+ *  mirrors the existing `to`-suppression check (email-actions.ts's own
+ *  prior fix), extended to the addresses that check never covered. */
+async function filterSuppressedCcBcc(
+  brandId: string, addresses: string[], exclude: Set<string>,
+): Promise<{ kept: string[]; suppressed: string[] }> {
+  const repo = getRepository();
+  const seen = new Set(exclude);
+  const kept: string[] = []; const suppressed: string[] = [];
+  for (const raw of addresses) {
+    const addr = raw.toLowerCase();
+    if (seen.has(addr)) continue;
+    seen.add(addr);
+    if (await repo.isSuppressed(brandId, addr)) suppressed.push(raw);
+    else kept.push(raw);
+  }
+  return { kept, suppressed };
+}
+
+export async function replyToThreadAction(threadId: string, formData: FormData): Promise<{ error: string | null; suppressedCcBcc?: string[] }> {
   const ctx = await requireActionContext();
   const repo = getRepository();
   const thread = await repo.getThread(threadId);
@@ -356,6 +386,16 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
     return { error: "This address is suppressed (unsubscribed, bounced, or manually blocked) and cannot be emailed." };
   }
 
+  const replyAll = formData.get("replyAll") === "on";
+  const exclude = new Set([to.toLowerCase(), mailbox.emailAddress.toLowerCase()]);
+  const rawCc = replyAll
+    ? [...(lastInbound?.toAddresses ?? []), ...(lastInbound?.ccAddresses ?? [])]
+    : splitAddresses(formData.get("cc"));
+  const rawBcc = splitAddresses(formData.get("bcc"));
+  const { kept: cc, suppressed: ccSuppressed } = await filterSuppressedCcBcc(ctx.brand.id, rawCc, exclude);
+  const { kept: bcc, suppressed: bccSuppressed } = await filterSuppressedCcBcc(ctx.brand.id, rawBcc, new Set([...exclude, ...cc.map((a) => a.toLowerCase())]));
+  const suppressedCcBcc = [...ccSuppressed, ...bccSuppressed];
+
   const rfcId = `<ai-sales-reply-${threadId}-${Date.now()}@${mailbox.emailAddress.split("@")[1] ?? "local"}>`;
   // Signature is selected by the ACTUAL SENDING MAILBOX, never the logged-in
   // user, and is composed into the MIME message here only — it is never
@@ -365,7 +405,8 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
   const { getAdapter } = await import("@/server/email/adapters");
   try {
     await getAdapter(mailbox, decryptSecrets(enc)).send({
-      to, subject: thread.subject.startsWith("Re:") ? thread.subject : `Re: ${thread.subject}`,
+      to, cc: cc.length ? cc : undefined, bcc: bcc.length ? bcc : undefined,
+      subject: thread.subject.startsWith("Re:") ? thread.subject : `Re: ${thread.subject}`,
       text: buildOutboundText(body, signature), html: buildOutboundHtml(body, signature),
       replyTo: mailbox.emailAddress,
       headers: {
@@ -388,17 +429,111 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
   const { id: messageId } = await repo.createMessage({
     brandId: ctx.brand.id, mailboxId: mailbox.id, threadId, campaignId: thread.campaignId,
     recipientId: thread.recipientId, direction: "outbound", fromAddress: mailbox.emailAddress,
-    toAddresses: [to], subject: thread.subject, bodyText: body,
+    toAddresses: [to], ccAddresses: cc, bccAddresses: bcc, subject: thread.subject, bodyText: body,
     rfcMessageId: rfcId, inReplyTo: lastInbound?.rfcMessageId ?? null,
     referencesIds: lastInbound ? [lastInbound.rfcMessageId, ...lastInbound.referencesIds].filter(Boolean) as string[] : [],
     aiClassification: null, aiConfidence: null, aiSummary: null,
     aiRecommendedAction: null, classifiedAt: null,
   });
   await repo.addEvent({ brandId: ctx.brand.id, messageId, type: "sent", provider: mailbox.provider, payload: { manual: true } });
-  await repo.updateThread(threadId, { lastMessageAt: new Date().toISOString(), status: "open" });
+  await repo.updateThread(threadId, { lastMessageAt: new Date().toISOString(), status: "open", isRead: true });
   revalidatePath(`/inbox/${threadId}`);
   revalidatePath("/inbox");
+  if (suppressedCcBcc.length) return { error: null, suppressedCcBcc };
   return { error: null };
+}
+
+function quoteForward(original: { fromAddress: string; toAddresses: string[]; subject: string; bodyText: string; createdAt: string }): string {
+  return [
+    "---------- Forwarded message ----------",
+    `From: ${original.fromAddress}`,
+    `Date: ${new Date(original.createdAt).toUTCString()}`,
+    `Subject: ${original.subject}`,
+    `To: ${original.toAddresses.join(", ")}`,
+    "",
+    original.bodyText,
+  ].join("\n");
+}
+
+/**
+ * Forwards one existing message to someone new. Always starts a NEW
+ * conversation (no In-Reply-To/References to the original thread) -
+ * the new recipient was never part of it, so continuing that thread would
+ * misattribute their reply to the original contact. Reuses the same
+ * mailbox the original message belongs to; threads onto an existing open
+ * conversation with the new recipient if one already exists, same lookup
+ * sendCampaignStep already uses, otherwise starts one.
+ */
+export async function forwardMessageAction(messageId: string, formData: FormData): Promise<{ error: string | null; threadId?: string; suppressedCcBcc?: string[] }> {
+  const ctx = await requireActionContext();
+  const repo = getRepository();
+  const original = await repo.getMessage(messageId);
+  if (!original || original.brandId !== ctx.brand.id) return { error: "Original message not found." };
+  const to = String(formData.get("to") ?? "").trim().toLowerCase();
+  if (!to) return { error: "Enter who to forward this to." };
+  const mailbox = original.mailboxId ? await repo.getMailbox(original.mailboxId) : null;
+  if (!mailbox) return { error: "No mailbox attached to this conversation." };
+  const enc = await repo.getMailboxSecrets(mailbox.id);
+  if (!enc) return { error: "Mailbox credentials are missing." };
+  if (await repo.isSuppressed(ctx.brand.id, to)) {
+    return { error: "This address is suppressed (unsubscribed, bounced, or manually blocked) and cannot be emailed." };
+  }
+
+  const exclude = new Set([to, mailbox.emailAddress.toLowerCase()]);
+  const { kept: cc, suppressed: ccSuppressed } = await filterSuppressedCcBcc(ctx.brand.id, splitAddresses(formData.get("cc")), exclude);
+  const { kept: bcc, suppressed: bccSuppressed } = await filterSuppressedCcBcc(ctx.brand.id, splitAddresses(formData.get("bcc")), new Set([...exclude, ...cc.map((a) => a.toLowerCase())]));
+  const suppressedCcBcc = [...ccSuppressed, ...bccSuppressed];
+
+  const note = String(formData.get("note") ?? "").trim();
+  const body = note ? `${note}\n\n${quoteForward(original)}` : quoteForward(original);
+  const subject = /^fwd:/i.test(original.subject) ? original.subject : `Fwd: ${original.subject}`;
+  const rfcId = `<ai-sales-fwd-${messageId}-${Date.now()}@${mailbox.emailAddress.split("@")[1] ?? "local"}>`;
+  const signature = getSignatureForMailbox(mailbox.emailAddress);
+  const { getAdapter } = await import("@/server/email/adapters");
+  try {
+    await getAdapter(mailbox, decryptSecrets(enc)).send({
+      to, cc: cc.length ? cc : undefined, bcc: bcc.length ? bcc : undefined, subject,
+      text: buildOutboundText(body, signature), html: buildOutboundHtml(body, signature),
+      replyTo: mailbox.emailAddress, headers: { "Message-ID": rfcId },
+    });
+  } catch (err) {
+    const { message, authLike } = classifySendError(err);
+    await repo.updateMailbox(mailbox.id, authLike ? { authStatus: "error", health: "error" } : { health: "degraded" });
+    return { error: `Send failed: ${message}. You can try again.` };
+  }
+
+  // Thread onto an existing open conversation with this recipient if one
+  // exists (same contact-lookup pattern used elsewhere in this module),
+  // otherwise start a new, unlinked one.
+  const contact = await repo.findContactByEmail(ctx.brand.id, to);
+  let threadId: string;
+  if (contact) {
+    const existing = (await repo.listThreads(ctx.brand.id, { status: "open", limit: 100 })).items.find((t) => t.contactId === contact.id);
+    threadId = existing?.id ?? await repo.createThread({
+      brandId: ctx.brand.id, mailboxId: mailbox.id, contactId: contact.id, companyId: contact.companyId,
+      campaignId: null, recipientId: null, subject, status: "open", assignedTo: null,
+      starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
+    });
+  } else {
+    threadId = await repo.createThread({
+      brandId: ctx.brand.id, mailboxId: mailbox.id, contactId: null, companyId: null,
+      campaignId: null, recipientId: null, subject, status: "open", assignedTo: null,
+      starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
+    });
+  }
+
+  const { id: newMessageId } = await repo.createMessage({
+    brandId: ctx.brand.id, mailboxId: mailbox.id, threadId, campaignId: null, recipientId: null,
+    direction: "outbound", fromAddress: mailbox.emailAddress,
+    toAddresses: [to], ccAddresses: cc, bccAddresses: bcc, subject, bodyText: body,
+    rfcMessageId: rfcId, inReplyTo: null, referencesIds: [],
+    aiClassification: null, aiConfidence: null, aiSummary: null, aiRecommendedAction: null, classifiedAt: null,
+  });
+  await repo.addEvent({ brandId: ctx.brand.id, messageId: newMessageId, type: "sent", provider: mailbox.provider, payload: { manual: true, forwardOf: messageId } });
+  await repo.updateThread(threadId, { lastMessageAt: new Date().toISOString(), status: "open", isRead: true });
+  revalidatePath(`/inbox/${threadId}`);
+  revalidatePath("/inbox");
+  return { error: null, threadId, ...(suppressedCcBcc.length ? { suppressedCcBcc } : {}) };
 }
 
 export async function updateThreadAction(threadId: string, patch: { status?: "open" | "archived"; starred?: boolean; needsAttention?: boolean; isRead?: boolean }): Promise<{ error: string | null }> {
