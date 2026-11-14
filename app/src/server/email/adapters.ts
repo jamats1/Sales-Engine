@@ -17,12 +17,18 @@ export interface OutboundEmail {
   html?: string;
   replyTo?: string;
   headers?: Record<string, string>;
+  cc?: string[];
+  /** Never echoed back anywhere a recipient could see it - no "Bcc:" header
+   *  is ever sent to the mail server; providers that support it put these
+   *  addresses on a separate envelope-only API field instead. */
+  bcc?: string[];
 }
 
 export interface NormalizedInbound {
   rfcMessageId: string;
   fromAddress: string;
   toAddresses: string[];
+  ccAddresses: string[];
   subject: string;
   bodyText: string;
   inReplyTo: string | null;
@@ -97,7 +103,7 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
       const t = await transporter();
       const info = await t.sendMail({
         from: `"${mailbox.name}" <${mailbox.emailAddress}>`,
-        to: mail.to, subject: mail.subject, text: mail.text, html: mail.html,
+        to: mail.to, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, text: mail.text, html: mail.html,
         replyTo: mail.replyTo, headers: mail.headers,
       });
       return { providerMessageId: String(info.messageId ?? "") };
@@ -189,6 +195,7 @@ function smtpAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAdapt
               rfcMessageId: env.messageId ?? `${uid}@${mailbox.id}`,
               fromAddress: env.from?.[0]?.address ?? "unknown",
               toAddresses: (env.to ?? []).map((a: { address?: string }) => a.address ?? "").filter(Boolean),
+              ccAddresses: (env.cc ?? []).map((a: { address?: string }) => a.address ?? "").filter(Boolean),
               subject: env.subject ?? "",
               bodyText: bodyText.slice(0, 20_000),
               inReplyTo: env.inReplyTo ?? null,
@@ -255,6 +262,8 @@ function oauthAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets, provider: 
       if (isGoogle) {
         const raw = Buffer.from(
           `To: ${mail.to}\r\nFrom: ${mailbox.emailAddress}\r\nSubject: ${mail.subject}\r\n` +
+          (mail.cc?.length ? `Cc: ${mail.cc.join(", ")}\r\n` : "") +
+          (mail.bcc?.length ? `Bcc: ${mail.bcc.join(", ")}\r\n` : "") +
           (mail.replyTo ? `Reply-To: ${mail.replyTo}\r\n` : "") +
           Object.entries(mail.headers ?? {}).map(([k, v]) => `${k}: ${v}\r\n`).join("") +
           `\r\n${mail.text}`,
@@ -276,6 +285,8 @@ function oauthAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets, provider: 
             subject: mail.subject,
             body: { contentType: mail.html ? "HTML" : "Text", content: mail.html ?? mail.text },
             toRecipients: [{ emailAddress: { address: mail.to } }],
+            ...(mail.cc?.length ? { ccRecipients: mail.cc.map((a) => ({ emailAddress: { address: a } })) } : {}),
+            ...(mail.bcc?.length ? { bccRecipients: mail.bcc.map((a) => ({ emailAddress: { address: a } })) } : {}),
             ...(mail.replyTo ? { replyTo: [{ emailAddress: { address: mail.replyTo } }] } : {}),
             internetMessageHeaders: Object.entries(mail.headers ?? {}).map(([name, value]) => ({ name, value })),
           },
@@ -309,7 +320,11 @@ function resendAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAda
       const res = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { authorization: `Bearer ${secrets.api_key ?? ""}`, "content-type": "application/json" },
-        body: JSON.stringify({ from: `${mailbox.name} <${mailbox.emailAddress}>`, to: [mail.to], subject: mail.subject, text: mail.text, html: mail.html, reply_to: mail.replyTo, headers: mail.headers }),
+        body: JSON.stringify({
+          from: `${mailbox.name} <${mailbox.emailAddress}>`, to: [mail.to],
+          ...(mail.cc?.length ? { cc: mail.cc } : {}), ...(mail.bcc?.length ? { bcc: mail.bcc } : {}),
+          subject: mail.subject, text: mail.text, html: mail.html, reply_to: mail.replyTo, headers: mail.headers,
+        }),
       });
       if (!res.ok) throw new Error(`Resend send failed (HTTP ${res.status})`);
       const json = await res.json();
@@ -330,7 +345,12 @@ function sendgridAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailA
         method: "POST",
         headers: { authorization: `Bearer ${secrets.api_key ?? ""}`, "content-type": "application/json" },
         body: JSON.stringify({
-          personalizations: [{ to: [{ email: mail.to }], headers: mail.headers }],
+          personalizations: [{
+            to: [{ email: mail.to }],
+            ...(mail.cc?.length ? { cc: mail.cc.map((email) => ({ email })) } : {}),
+            ...(mail.bcc?.length ? { bcc: mail.bcc.map((email) => ({ email })) } : {}),
+            headers: mail.headers,
+          }],
           from: { email: mailbox.emailAddress, name: mailbox.name },
           subject: mail.subject,
           content: [{ type: mail.html ? "text/html" : "text/plain", value: mail.html ?? mail.text }],
@@ -356,6 +376,8 @@ function mailgunAdapter(mailbox: EmailMailbox, secrets: MailboxSecrets): EmailAd
         from: `${mailbox.name} <${mailbox.emailAddress}>`, to: mail.to,
         subject: mail.subject, text: mail.text,
         ...(mail.html ? { html: mail.html } : {}),
+        ...(mail.cc?.length ? { cc: mail.cc.join(",") } : {}),
+        ...(mail.bcc?.length ? { bcc: mail.bcc.join(",") } : {}),
         ...Object.fromEntries(Object.entries(mail.headers ?? {}).map(([k, v]) => [`h:${k}`, v])),
       });
       const res = await fetch(`https://api.mailgun.net/v3/${domain}/messages`, {

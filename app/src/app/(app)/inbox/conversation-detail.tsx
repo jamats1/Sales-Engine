@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { getRepository } from "@/server/db";
 import { Avatar } from "@/components/avatar";
 import { formatDate } from "@/lib/utils";
-import { ThreadActions, ReplyComposer, NoteComposer, AiBanner, MarkThreadRead } from "./inbox-client";
+import { ThreadActions, ReplyComposer, NoteComposer, AiBanner, MarkThreadRead, ForwardComposer } from "./inbox-client";
 import { LeadDataToggle } from "./lead-data-toggle";
 import { CopyDraftButton } from "./draft-block";
 import { TempPill, leadTemp } from "./conversation-list";
@@ -38,6 +38,8 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
   const draftNotes = notes.filter((n) => splitNote(n.body).isDraft);
   const internalNotes = notes.filter((n) => !splitNote(n.body).isDraft);
   const displayName = contact?.fullName ?? messages.find((m) => m.direction === "inbound")?.fromAddress ?? "Unknown sender";
+  const lastInbound = [...messages].reverse().find((m) => m.direction === "inbound");
+  const hasOtherRecipients = !!lastInbound && lastInbound.toAddresses.length + lastInbound.ccAddresses.length > 1;
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -85,10 +87,14 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
                   <span className="truncate text-[12px] text-muted-foreground">{m.fromAddress}</span>
                   <span className="ml-auto shrink-0 text-[11px] text-muted-foreground">{formatDate(m.createdAt)}</span>
                 </div>
+                {m.ccAddresses.length > 0 && (
+                  <p className="pl-[30px] text-[11px] text-muted-foreground">Cc: {m.ccAddresses.join(", ")}</p>
+                )}
                 <p className="whitespace-pre-wrap pl-[30px] text-[13.5px] leading-relaxed text-foreground">{m.bodyText}</p>
                 {m.aiClassification && (
                   <p className="pl-[30px] pt-1 text-[11px] text-muted-foreground">{AI_LABEL[m.aiClassification] ?? m.aiClassification}</p>
                 )}
+                <ForwardComposer messageId={m.id} />
               </div>
             );
           })}
@@ -125,7 +131,7 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
       {thread.status === "open" && (
         <div className="border-t bg-background p-3">
           <div className="mx-auto max-w-[760px]">
-            <ReplyComposer threadId={threadId} />
+            <ReplyComposer threadId={threadId} hasOtherRecipients={hasOtherRecipients} />
           </div>
         </div>
       )}

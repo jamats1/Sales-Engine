@@ -224,7 +224,7 @@ export async function sendCampaignStep(
       brandId: campaign.brandId, mailboxId: mailbox!.id, threadId,
       campaignId: campaign.id, recipientId: recipient.id,
       direction: "outbound", fromAddress: mailbox!.emailAddress,
-      toAddresses: [to], subject, bodyText: body,
+      toAddresses: [to], ccAddresses: [], bccAddresses: [], subject, bodyText: body,
       rfcMessageId: rfcId, inReplyTo: null, referencesIds: [],
       aiClassification: null, aiConfidence: null, aiSummary: null,
       aiRecommendedAction: null, classifiedAt: null,

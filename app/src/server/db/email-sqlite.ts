@@ -89,7 +89,8 @@ function messageFromRow(r: any): EmailMessage {
     id: r.id, brandId: r.brand_id, mailboxId: r.mailbox_id ?? null, threadId: r.thread_id,
     campaignId: r.campaign_id ?? null, recipientId: r.recipient_id ?? null,
     direction: r.direction, fromAddress: r.from_address,
-    toAddresses: parseJson(r.to_addresses, []), subject: r.subject, bodyText: r.body_text,
+    toAddresses: parseJson(r.to_addresses, []), ccAddresses: parseJson(r.cc_addresses, []),
+    bccAddresses: parseJson(r.bcc_addresses, []), subject: r.subject, bodyText: r.body_text,
     rfcMessageId: r.rfc_message_id ?? null, inReplyTo: r.in_reply_to ?? null,
     referencesIds: parseJson(r.references_ids, []),
     aiClassification: r.ai_classification ?? null,
@@ -432,10 +433,11 @@ export const emailSqliteMethods: Pick<Repository,
     const id = randomUUID();
     (this as any).q(
       `INSERT INTO email_messages (id, brand_id, mailbox_id, thread_id, campaign_id, recipient_id, direction,
-        from_address, to_addresses, subject, body_text, rfc_message_id, in_reply_to, references_ids, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${TS})`,
+        from_address, to_addresses, cc_addresses, bcc_addresses, subject, body_text, rfc_message_id, in_reply_to, references_ids, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${TS})`,
     ).run(id, m.brandId, m.mailboxId ?? null, m.threadId, m.campaignId ?? null, m.recipientId ?? null,
-      m.direction, m.fromAddress, JSON.stringify(m.toAddresses), m.subject, m.bodyText,
+      m.direction, m.fromAddress, JSON.stringify(m.toAddresses), JSON.stringify(m.ccAddresses ?? []),
+      JSON.stringify(m.bccAddresses ?? []), m.subject, m.bodyText,
       m.rfcMessageId ?? null, m.inReplyTo ?? null, JSON.stringify(m.referencesIds));
     return Promise.resolve({ id, duplicate: false });
   },

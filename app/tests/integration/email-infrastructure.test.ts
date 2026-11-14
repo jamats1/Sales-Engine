@@ -189,7 +189,7 @@ describe("email infrastructure (0013)", () => {
     });
     const msg = {
       brandId: soleyId, mailboxId: mailbox.id, threadId, campaignId: null, recipientId: null,
-      direction: "inbound" as const, fromAddress: "a@b.example", toAddresses: ["sales@soleyb2b.com"],
+      direction: "inbound" as const, fromAddress: "a@b.example", toAddresses: ["sales@soleyb2b.com"], ccAddresses: [], bccAddresses: [],
       subject: "Thread", bodyText: "Hello", rfcMessageId: "<unique-1@x>", inReplyTo: null,
       referencesIds: [], aiClassification: null, aiConfidence: null, aiSummary: null,
       aiRecommendedAction: null, classifiedAt: null,
@@ -227,7 +227,7 @@ describe("email infrastructure (0013)", () => {
     const outboundRfc = "<out-1@soleyb2b.com>";
     await repo.createMessage({
       brandId: soleyId, mailboxId: mailbox.id, threadId, campaignId, recipientId: recipient.id,
-      direction: "outbound", fromAddress: mailbox.emailAddress, toAddresses: ["replier@acme.example"],
+      direction: "outbound", fromAddress: mailbox.emailAddress, toAddresses: ["replier@acme.example"], ccAddresses: [], bccAddresses: [],
       subject: "Intro", bodyText: "Step zero body text", rfcMessageId: outboundRfc,
       inReplyTo: null, referencesIds: [], aiClassification: null, aiConfidence: null,
       aiSummary: null, aiRecommendedAction: null, classifiedAt: null,

@@ -150,6 +150,13 @@ export interface EmailMessage {
   direction: "outbound" | "inbound";
   fromAddress: string;
   toAddresses: string[];
+  /** Visible Cc recipients. Never includes Bcc - see bccAddresses. */
+  ccAddresses: string[];
+  /** Only ever populated for a message THIS mailbox sent (we know who we
+   *  blind-copied); never populated for inbound mail - a Bcc recipient is
+   *  invisible to us by definition, nothing to parse. Never surfaced
+   *  anywhere a reply-all/forward could leak it to someone else. */
+  bccAddresses: string[];
   subject: string;
   bodyText: string;
   rfcMessageId: string | null;
