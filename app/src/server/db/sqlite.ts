@@ -8,11 +8,12 @@ import { emailSqliteMethods } from "./email-sqlite";
 import { normalizePersonName } from "@/server/normalize/name";
 import type { BusinessProfile } from "@/server/business-profile";
 import type {
-  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, Company,
+  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, CatalogLink,
+  Company,
   CompanyDetail, CompanyListItem, CompanyListQuery, CompanyStatus, Contact, ContactListItem,
   ContactPatch, ContactReviewStatus, DashboardStats, DiscoveryFilters, DiscoveryJob, DocumentedProject,
   EmailStatus, EmailVerificationResult, EnrichmentCandidate,
-  Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCompany,
+  Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCatalogLink, NewCompany,
   NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, NewTender,
   NewTenderRelevance, ProviderAttempt,
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
@@ -576,6 +577,27 @@ export class SqliteRepository implements Repository {
   async setIcpSegmentActive(brandId: string, segmentId: string, active: boolean) {
     this.q("UPDATE icp_segments SET is_active = ?, updated_at = ? WHERE brand_id = ? AND id = ?")
       .run(active ? 1 : 0, now(), brandId, segmentId);
+  }
+
+  // ── catalog links (Phase 4) ─────────────────────────────────
+  async listCatalogLinks(brandId: string): Promise<CatalogLink[]> {
+    const rows = this.q("SELECT * FROM catalog_links WHERE brand_id = ? ORDER BY label").all(brandId) as any[];
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, label: r.label, url: r.url,
+      industryTag: r.industry_tag ?? null, isDefault: !!r.is_default, createdAt: r.created_at,
+    }));
+  }
+
+  async createCatalogLink(c: NewCatalogLink): Promise<string> {
+    const id = uuid();
+    this.q(
+      "INSERT INTO catalog_links (id, brand_id, label, url, industry_tag, is_default) VALUES (?, ?, ?, ?, ?, ?)",
+    ).run(id, c.brandId, c.label, c.url, c.industryTag, c.isDefault ? 1 : 0);
+    return id;
+  }
+
+  async deleteCatalogLink(brandId: string, id: string) {
+    this.q("DELETE FROM catalog_links WHERE brand_id = ? AND id = ?").run(brandId, id);
   }
 
   // ── account profiles (Phase C) ─────────────────────────────

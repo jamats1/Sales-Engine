@@ -1114,6 +1114,24 @@ CREATE TABLE IF NOT EXISTS email_sync_cursors (
 SELECT 1;
 `,
   },
+  {
+    // Named catalog/product links a business maintains, so a sequence step
+    // can personalize {{catalog_url}} per recipient (matched by industry)
+    // instead of one hardcoded link pasted into every message.
+    version: "0015_catalog_links",
+    sql: `
+CREATE TABLE IF NOT EXISTS catalog_links (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  label TEXT NOT NULL,
+  url TEXT NOT NULL,
+  industry_tag TEXT,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_catalog_links_brand ON catalog_links(brand_id);
+`,
+  },
 ];
 
 /**

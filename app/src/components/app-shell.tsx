@@ -8,7 +8,7 @@ import {
   Activity, Ban, BarChart3, Building2, Briefcase, CalendarClock, ChevronDown, ClipboardCheck,
   Factory, Gavel, Globe2, Inbox as InboxIcon, LayoutDashboard, LogOut, Mail, Menu, Monitor,
   Moon, PanelLeftClose, PanelLeftOpen, Plug, Radar, Radio, Send, Settings, Sun, Target, Trophy,
-  Users, FolderKanban, UserCog,
+  Users, FolderKanban, UserCog, BookOpen,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getTheme, setTheme } from "@/components/theme-switcher";
@@ -53,6 +53,7 @@ const NAV: { group: string; items: NavEntry[] }[] = [
     items: [
       { href: "/settings/businesses", label: "Project Scope", icon: FolderKanban, adminOnly: true },
       { href: "/settings/users", label: "Team & Access", icon: UserCog },
+      { href: "/settings/catalogs", label: "Catalog Links", icon: BookOpen },
       { href: "/mailboxes", label: "Mailboxes & Domains", icon: InboxIcon },
       { href: "/schedule", label: "Sending Schedule", icon: CalendarClock },
       { href: "/settings/providers", label: "Integrations", icon: Plug },

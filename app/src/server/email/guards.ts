@@ -114,6 +114,9 @@ export interface PersonalizationContext {
   country?: string | null;
   website?: string | null;
   unsubscribeUrl: string;
+  /** Resolved once per send, before calling personalize() - see
+   *  resolveCatalogUrl() in send.ts - never fetched here. */
+  catalogUrl?: string | null;
 }
 
 export function personalize(template: string, ctx: PersonalizationContext): string {
@@ -128,6 +131,7 @@ export function personalize(template: string, ctx: PersonalizationContext): stri
     country: ctx.country ?? undefined,
     website: ctx.website ?? undefined,
     unsubscribe_url: ctx.unsubscribeUrl,
+    catalog_url: ctx.catalogUrl ?? undefined,
   };
   return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (raw, key: string) => {
     if (key === "unsubscribe_url") return ctx.unsubscribeUrl;

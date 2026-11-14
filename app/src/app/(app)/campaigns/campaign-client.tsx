@@ -88,7 +88,10 @@ export function CreateCampaignForm() {
   );
 }
 
-export function SequenceEditor({ campaignId, initialSteps }: { campaignId: string; initialSteps: { stepIndex: number; subject: string; body: string; delayDays: number }[] }) {
+export function SequenceEditor({ campaignId, initialSteps, catalogLinks }: {
+  campaignId: string; initialSteps: { stepIndex: number; subject: string; body: string; delayDays: number }[];
+  catalogLinks: { label: string; url: string; industryTag: string | null; isDefault: boolean }[];
+}) {
   const [steps, setSteps] = useState(initialSteps.length ? initialSteps : [{ stepIndex: 0, subject: "", body: "", delayDays: 0 }]);
   const [state, setState] = useState<string | null>(null);
   const [pending, start] = useTransition();
@@ -119,8 +122,16 @@ export function SequenceEditor({ campaignId, initialSteps }: { campaignId: strin
               placeholder={"Hi {{first_name}},\n\nI noticed {{company}} …\n\nUnsubscribe: {{unsubscribe_url}}"}
               value={s.body} onChange={(e) => update(i, { body: e.target.value })} />
             <p className="text-xs text-muted-foreground">
-              Variables: {"{{first_name}} {{full_name}} {{title}} {{company}} {{industry}} {{country}} {{website}} {{unsubscribe_url}}"} — unknown variables are left untouched, never invented.
+              Variables: {"{{first_name}} {{full_name}} {{title}} {{company}} {{industry}} {{country}} {{website}} {{unsubscribe_url}}"}
+              {catalogLinks.length > 0 && " {{catalog_url}}"} — unknown variables are left untouched, never invented.
             </p>
+            {catalogLinks.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {"{{catalog_url}}"} picks, per recipient: {catalogLinks.map((c) => (
+                  `${c.label}${c.industryTag ? ` (industry: ${c.industryTag})` : c.isDefault ? " (default)" : ""}`
+                )).join(", ")} — manage in Settings → Catalog Links.
+              </p>
+            )}
           </div>
         </div>
       ))}

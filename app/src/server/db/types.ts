@@ -308,6 +308,27 @@ export interface IcpSegment {
 
 export type NewIcpSegment = Omit<IcpSegment, "id" | "createdAt" | "updatedAt">;
 
+/**
+ * A named catalog/product link a business maintains (e.g. different
+ * catalogs for different retailer types). Resolved per recipient into the
+ * {{catalog_url}} template variable by matching industryTag against the
+ * recipient's own industry — see personalize() in server/email/guards.ts.
+ * isDefault is the fallback when no tag matches (at most meaningful one
+ * per brand; not enforced unique at the DB level, so "first default found"
+ * wins if more than one is marked).
+ */
+export interface CatalogLink {
+  id: string;
+  brandId: string;
+  label: string;
+  url: string;
+  industryTag: string | null;
+  isDefault: boolean;
+  createdAt: string;
+}
+
+export type NewCatalogLink = Omit<CatalogLink, "id" | "createdAt">;
+
 export interface DocumentedProject {
   title: string;
   url?: string | null;
@@ -596,6 +617,11 @@ export interface Repository {
   createIcpSegment(seg: NewIcpSegment): Promise<IcpSegment>;
   updateIcpSegment(brandId: string, segmentId: string, patch: Partial<Omit<NewIcpSegment, "brandId" | "createdBy">>): Promise<IcpSegment | null>;
   setIcpSegmentActive(brandId: string, segmentId: string, active: boolean): Promise<void>;
+
+  // ── catalog links (Phase 4) ────────────────────────────────
+  listCatalogLinks(brandId: string): Promise<CatalogLink[]>;
+  createCatalogLink(c: NewCatalogLink): Promise<string>;
+  deleteCatalogLink(brandId: string, id: string): Promise<void>;
 
   // ── account profiles (Phase C) ─────────────────────────────
   getAccountProfile(brandId: string, companyId: string): Promise<AccountProfile | null>;

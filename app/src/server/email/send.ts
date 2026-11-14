@@ -17,6 +17,36 @@ export function signUnsubscribe(recipientId: string, token: string): string {
   return createHmac("sha256", getEnv().SESSION_SECRET).update(`${recipientId}.${token}`).digest("hex").slice(0, 24);
 }
 
+/**
+ * Picks the catalog link a recipient should see in {{catalog_url}}: the
+ * first one whose industryTag matches the recipient's own industry
+ * (case-insensitive substring, either direction - "home organization" vs
+ * "home-organization retailer" both match), else the brand's one marked
+ * default, else null (never fabricates a link). Reads once per send - the
+ * list is tiny and brand-scoped, no caching needed.
+ */
+/** Lowercase, and collapse any run of non-letter/digit characters to a
+ *  single space, so "Home-Organization" / "home organization" / "home_org
+ *  anization" all compare equal - loose matching, not fuzzy/unpredictable. */
+function normalizeForMatch(s: string): string {
+  return s.trim().toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+export async function resolveCatalogUrl(brandId: string, industry: string | null | undefined): Promise<string | null> {
+  const links = await getRepository().listCatalogLinks(brandId);
+  if (links.length === 0) return null;
+  if (industry) {
+    const needle = normalizeForMatch(industry);
+    const match = links.find((l) => {
+      if (!l.industryTag) return false;
+      const tag = normalizeForMatch(l.industryTag);
+      return needle.includes(tag) || tag.includes(needle);
+    });
+    if (match) return match.url;
+  }
+  return links.find((l) => l.isDefault)?.url ?? null;
+}
+
 export function verifyUnsubscribe(recipientId: string, token: string, sig: string): boolean {
   const expected = signUnsubscribe(recipientId, token);
   const a = Buffer.from(expected, "utf8");
@@ -147,6 +177,7 @@ export async function sendCampaignStep(
     companyName: contact.companyName, industry: contact.industry,
     country: contact.country, website: contact.website,
     unsubscribeUrl: unsubscribeUrl(recipient.id, recipient.token, opts.origin),
+    catalogUrl: await resolveCatalogUrl(campaign.brandId, contact.industry),
   };
   const subject = personalize(step!.subject, ctx);
   const body = personalize(step!.body, ctx);

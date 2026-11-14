@@ -3,11 +3,12 @@ import { normalizePersonName } from "@/server/normalize/name";
 import { emailSupabaseMethods } from "./email-supabase";
 import type { BusinessProfile } from "@/server/business-profile";
 import type {
-  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, Company,
+  AccountProfile, AuditEvent, Brand, BrandCompany, BrandRole, BrandWithRole, BudgetSettings, CatalogLink,
+  Company,
   CompanyDetail, CompanyListItem, CompanyListQuery, CompanyStatus, Contact, ContactListItem,
   ContactPatch, ContactReviewStatus, DashboardStats, DiscoveryFilters, DiscoveryJob,
   EmailVerificationResult, EnrichmentCandidate,
-  Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCompany,
+  Evidence, EvidenceWithSource, IcpSegment, JobOutcome, JobResult, NewAccountProfile, NewCatalogLink, NewCompany,
   NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, NewTender,
   NewTenderRelevance, ProviderAttempt,
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
@@ -646,6 +647,26 @@ export class SupabaseRepository implements Repository {
   async setIcpSegmentActive(brandId: string, segmentId: string, active: boolean) {
     this.must(await this.sb.from("icp_segments").update({ is_active: active, updated_at: now() })
       .eq("brand_id", brandId).eq("id", segmentId));
+  }
+
+  // ── catalog links (Phase 4) ─────────────────────────────────
+  async listCatalogLinks(brandId: string): Promise<CatalogLink[]> {
+    const rows = this.must(await this.sb.from("catalog_links").select("*").eq("brand_id", brandId).order("label")) as any[];
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, label: r.label, url: r.url,
+      industryTag: r.industry_tag ?? null, isDefault: !!r.is_default, createdAt: r.created_at,
+    }));
+  }
+
+  async createCatalogLink(c: NewCatalogLink): Promise<string> {
+    const r = this.must(await this.sb.from("catalog_links").insert({
+      brand_id: c.brandId, label: c.label, url: c.url, industry_tag: c.industryTag, is_default: c.isDefault,
+    }).select("id").single());
+    return (r as any).id as string;
+  }
+
+  async deleteCatalogLink(brandId: string, id: string) {
+    this.must(await this.sb.from("catalog_links").delete().eq("brand_id", brandId).eq("id", id));
   }
 
   // ── account profiles (Phase C) ─────────────────────────────

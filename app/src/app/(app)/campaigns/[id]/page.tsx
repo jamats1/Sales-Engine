@@ -28,11 +28,12 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
   if (!campaign || campaign.brandId !== ctx.brand.id) notFound();
   const isAdmin = ctx.brand.role === "admin";
 
-  const [steps, recipients, mailboxes, contacts] = await Promise.all([
+  const [steps, recipients, mailboxes, contacts, catalogLinks] = await Promise.all([
     repo.listSequenceSteps(id),
     repo.listCampaignRecipients(id, { limit: 100 }),
     repo.listMailboxes(ctx.brand.id),
     repo.listContacts(ctx.brand.id, { reviewStatus: "approved", limit: 200 }),
+    repo.listCatalogLinks(ctx.brand.id),
   ]);
   const contactNames = new Map(contacts.items.map((c) => [c.id, c]));
   const activeMailboxes = mailboxes.filter((m) => m.sendingStatus === "active");
@@ -57,7 +58,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
           </CardHeader>
           <CardContent className="p-5">
             {isAdmin
-              ? <SequenceEditor campaignId={id} initialSteps={steps.map((s) => ({ stepIndex: s.stepIndex, subject: s.subject, body: s.body, delayDays: s.delayDays }))} />
+              ? <SequenceEditor campaignId={id} initialSteps={steps.map((s) => ({ stepIndex: s.stepIndex, subject: s.subject, body: s.body, delayDays: s.delayDays }))} catalogLinks={catalogLinks} />
               : <ul className="space-y-2 text-sm">{steps.map((s) => <li key={s.id}>Step {s.stepIndex + 1}: {s.subject}</li>)}</ul>}
           </CardContent>
         </Card>
