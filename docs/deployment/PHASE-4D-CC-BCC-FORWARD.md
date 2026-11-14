@@ -1,8 +1,8 @@
 # Phase 4D — Cc/Bcc, Reply All, Forward
 
 **Date:** 2026-11-14
-**Candidate branch:** `feature/phase4-email-features`, commit `4a3a61f`, built and tested in isolated worktree `releases/phase4-email-features/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `feature/phase4-email-features` into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-14.** Additive migration applied first (confirmed absent before, present after — all 114 existing messages correctly defaulted to empty Cc/Bcc). Both `ai-sales` (91→92) and `ai-sales-mailer` (13→14) restarted — confirmed 0 due recipients before stopping the mailer. Every other PM2 process unchanged. No new errors since restart.
 
 ## What this closes
 
