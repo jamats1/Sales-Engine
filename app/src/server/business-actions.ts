@@ -94,16 +94,17 @@ export async function updateBusinessBasicsAction(
   _prev: { error: string | null },
   formData: FormData,
 ): Promise<{ error: string | null }> {
-  await requireBusinessAdmin();
+  const ctx = await requireBusinessAdmin();
   const name = String(formData.get("name") ?? "").trim();
   if (name.length < 2) return { error: "Business name is required." };
   const repo = getRepository();
   const brand = await repo.getBrand(brandId);
   if (!brand) return { error: "Business not found." };
-  await repo.upsertBrand({
-    ...brand,
-    name,
-    domain: String(formData.get("domain") ?? "").trim() || null,
+  const domain = String(formData.get("domain") ?? "").trim() || null;
+  await repo.upsertBrand({ ...brand, name, domain });
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId, entity: "business", entityId: brandId,
+    action: "update_basics", metadata: { name, domain },
   });
   revalidatePath("/settings/businesses");
   revalidatePath(`/settings/businesses/${brandId}`);
@@ -122,7 +123,7 @@ export async function updateBusinessProfileAction(
   _prev: { error: string | null },
   formData: FormData,
 ): Promise<{ error: string | null }> {
-  await requireBusinessAdmin();
+  const ctx = await requireBusinessAdmin();
   const repo = getRepository();
   const brand = await repo.getBrand(brandId);
   if (!brand) return { error: "Business not found." };
@@ -140,6 +141,10 @@ export async function updateBusinessProfileAction(
   const parsed = businessProfileSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid profile." };
   await repo.updateBusinessProfile(brandId, parsed.data);
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId, entity: "business", entityId: brandId,
+    action: "update_profile", metadata: { fieldsChanged: Object.keys(parsed.data) },
+  });
 
   revalidatePath("/settings/businesses");
   revalidatePath(`/settings/businesses/${brandId}`);
@@ -150,11 +155,15 @@ export async function setBusinessActiveAction(
   brandId: string,
   active: boolean,
 ): Promise<{ error: string | null }> {
-  await requireBusinessAdmin();
+  const ctx = await requireBusinessAdmin();
   const repo = getRepository();
   const brand = await repo.getBrand(brandId);
   if (!brand) return { error: "Business not found." };
   await repo.upsertBrand({ ...brand, active });
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId, entity: "business", entityId: brandId,
+    action: active ? "activate" : "deactivate", metadata: {},
+  });
   revalidatePath("/settings/businesses");
   return { error: null };
 }
