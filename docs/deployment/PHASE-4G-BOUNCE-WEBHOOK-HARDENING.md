@@ -1,8 +1,8 @@
 # Phase 4G — Don't permanently suppress on a transient provider bounce
 
 **Date:** 2026-11-14
-**Candidate branch:** `feature/phase4-bounce-webhook-hardening`, built and tested in isolated worktree `releases/phase4-bounce-webhook-hardening/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `feature/phase4-bounce-webhook-hardening` into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-14.** No migration needed. `ai-sales` restarted (94→95, new pid 1522692); `ai-sales-mailer` left untouched (no code it runs changed) and stayed at pid 1460284/restarts=15. Every other PM2 process unchanged. `curl` to the live login page returned HTTP 200, `.next/BUILD_ID` matched the new build (`QxnZShWzX7lwhKdQbIMEH`), and the error log showed nothing beyond the routine SQLite experimental-feature notice.
 
 ## What this closes
 
