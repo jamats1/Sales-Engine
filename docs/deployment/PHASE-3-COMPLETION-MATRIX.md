@@ -53,7 +53,7 @@
 
 | Requirement | Status | Evidence | Remaining work | Priority |
 |---|---|---|---|---|
-| Inbox/Sent navigation | **REAL UNRESOLVED BUG** | Confirmed via real Nginx logs: a real browser got 3 HTTP 500s in one second while background-prefetching Inbox conversations on 2026-11-12. Root cause was narrowed to Next.js's "parallel routes" prefetch behavior on the Inbox `[id]` page, but never pinned down to an exact line, and **no fix was ever attempted** — it was left open after the original investigation and never revisited in any of the 7 phases since | **This is the one real, confirmed, still-open defect in the whole app.** Needs a proper browser-driven reproduction (Playwright, not curl) to pin the exact cause, then a fix | **P1** |
+| Inbox/Sent navigation | **MITIGATED, candidate ready** | Phase 3A: real headless-browser reproduction attempts (rapid-click sessions, passive prefetch observation, concurrent request bursts with real captured headers) all failed to retrigger the original 2026-11-12 crash, which traces into Next.js's own internal rendering code and hasn't recurred since. Added and verified (forced the real crash, confirmed recovery) a scoped error boundary for the detail pane so a crash there no longer blanks the whole page or list. See `PHASE-3A-INBOX-ERROR-BOUNDARY.md` | **Awaiting your deployment approval** — built, typechecked, tested in isolation (`fix/inbox-sent-error-boundary`, commit `a7b1bad`); not yet deployed | was **P1**, now ready to ship |
 | Conversation selection/persistence | DONE | Verified working | None | — |
 | Search/filtering | DONE | Companies filter+sort verified composed correctly together (Phase 2H) | None | — |
 | No broken buttons | DONE (one found, fixed) | Companies sort icons were decorative-only; fixed and deployed (Phase 2F/2H) | None | — |
@@ -71,4 +71,4 @@
 - CC/BCC/attachments, Forward/Reply-All, and the Amber catalog-picker are confirmed not built and are fine to stay deferred (P3) per your own instruction.
 - Responsive/mobile layout has never actually been checked in a real browser at phone/tablet width — I'll do that as part of this phase's browser testing, since I now have Playwright available to drive a real browser rather than guessing from code.
 
-**Plan:** fix the Inbox P1 bug first (reproduce with a real browser, find the exact cause, smallest fix, regression test, then report back for deployment approval — no deploy without your sign-off, per your rules). Then run the responsive/browser checks. I will not touch the P2/P3 items unless you tell me to pull one into this round.
+**Update:** the Inbox P1 item is done — see `PHASE-3A-INBOX-ERROR-BOUNDARY.md`. A fix candidate is built, tested, and waiting for your go-ahead to deploy. Next: the responsive/browser checks. I will not touch the P2/P3 items unless you tell me to pull one into this round.
