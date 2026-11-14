@@ -1,8 +1,8 @@
 # Phase 4K — Wire Business Profile to real scoring, and fix a real save-500
 
 **Date:** 2026-11-14
-**Candidate branch:** `feature/phase4-targeting-sync`, built and tested in isolated worktree `releases/phase4-targeting-sync/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `feature/phase4-targeting-sync` into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-14.** No migration needed. `ai-sales` restarted (97→98, new pid 1596067); `ai-sales-mailer` left untouched. `curl` to the live login page returned HTTP 200, `.next/BUILD_ID` matched the new build, no new errors. Confirmed by direct query that both real businesses' target_config data is fully intact post-deploy (Huanda: 14 industries/21 industry keywords, Soley: 15 industries/29 industry keywords — exactly matching the counts from before this change).
 
 ## What this closes
 
