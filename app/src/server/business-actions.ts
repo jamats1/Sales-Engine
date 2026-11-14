@@ -5,7 +5,6 @@ import { z } from "zod";
 import { requireActionContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import {
-  BUSINESS_MODELS,
   businessProfileSchema,
   slugifyBusinessName,
   type BusinessProfile,
@@ -90,10 +89,10 @@ export async function createBusinessAction(
 }
 
 export async function updateBusinessBasicsAction(
-  brandId: string,
   _prev: { error: string | null },
   formData: FormData,
 ): Promise<{ error: string | null }> {
+  const brandId = String(formData.get("brandId") ?? "");
   const ctx = await requireBusinessAdmin();
   const name = String(formData.get("name") ?? "").trim();
   if (name.length < 2) return { error: "Business name is required." };
@@ -119,10 +118,10 @@ const LIST_FIELDS = [
 ] as const;
 
 export async function updateBusinessProfileAction(
-  brandId: string,
   _prev: { error: string | null },
   formData: FormData,
 ): Promise<{ error: string | null }> {
+  const brandId = String(formData.get("brandId") ?? "");
   const ctx = await requireBusinessAdmin();
   const repo = getRepository();
   const brand = await repo.getBrand(brandId);
@@ -141,9 +140,46 @@ export async function updateBusinessProfileAction(
   const parsed = businessProfileSchema.safeParse(raw);
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid profile." };
   await repo.updateBusinessProfile(brandId, parsed.data);
+
+  // This form used to only write business_profile (descriptive, never read
+  // by scoring) while the real scoring inputs (targetConfig) had no edit UI
+  // anywhere - a real trap where editing "Industries" here looked like it
+  // should change targeting but silently did nothing. Industries and Buyer
+  // personas map directly onto existing targetConfig fields the scoring
+  // engine actually reads (fitScore.ts); the four keyword lists and target
+  // country codes have no equivalent in business_profile at all (they're
+  // hand-tuned matching keywords, e.g. "borehole"/"mine" for an industrial
+  // sourcing business - nothing here could safely derive them), so they're
+  // their own fields below, defaulting to whatever is already live rather
+  // than ever being guessed or silently dropped. positioning/geography are
+  // untouched - this form doesn't manage them, and scoring never reads them.
+  //
+  // An empty submission for industries/buyerTypes keeps the existing value
+  // rather than clearing it - both real businesses today have an empty
+  // business_profile (it was never filled in), so their first save on this
+  // page would otherwise wipe out real, hand-tuned targeting data the
+  // moment anyone saved anything here. The UI's defaultValue already
+  // carries the current value forward on every real submission, but this
+  // is the backstop that holds even if a future form or caller doesn't.
+  // A deliberate clear is still possible - just not a plain missing field.
+  const keepIfEmpty = (submitted: string[], existing: string[]) => (submitted.length > 0 ? submitted : existing);
+  const targetConfig = {
+    ...brand.targetConfig,
+    industries: keepIfEmpty(parsed.data.industries, brand.targetConfig.industries),
+    buyerTypes: keepIfEmpty(parsed.data.buyerPersonas, brand.targetConfig.buyerTypes),
+    defaultCountries: keepIfEmpty(
+      asLines(formData.get("scoringCountries")).map((s) => s.toUpperCase()), brand.targetConfig.defaultCountries,
+    ),
+    industryKeywords: keepIfEmpty(asLines(formData.get("scoringIndustryKeywords")), brand.targetConfig.industryKeywords),
+    buyerKeywords: keepIfEmpty(asLines(formData.get("scoringBuyerKeywords")), brand.targetConfig.buyerKeywords),
+    signalKeywords: keepIfEmpty(asLines(formData.get("scoringSignalKeywords")), brand.targetConfig.signalKeywords),
+    negativeKeywords: keepIfEmpty(asLines(formData.get("scoringNegativeKeywords")), brand.targetConfig.negativeKeywords ?? []),
+  };
+  await repo.updateBrandConfigs(brandId, targetConfig, brand.scoringConfig);
+
   await repo.insertAuditEvent({
     actorId: ctx.user.id, brandId, entity: "business", entityId: brandId,
-    action: "update_profile", metadata: { fieldsChanged: Object.keys(parsed.data) },
+    action: "update_profile", metadata: { fieldsChanged: Object.keys(parsed.data), targetConfigUpdated: true },
   });
 
   revalidatePath("/settings/businesses");
@@ -167,5 +203,3 @@ export async function setBusinessActiveAction(
   revalidatePath("/settings/businesses");
   return { error: null };
 }
-
-export { BUSINESS_MODELS };
