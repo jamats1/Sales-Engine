@@ -157,8 +157,13 @@ describe("email infrastructure (0013)", () => {
     const midnight = new Date(); midnight.setHours(0, 15, 0, 0);
     expect((await evaluateSend(recipient, activeCampaign, { now: midnight })).reason).toBe("outside_window");
 
-    // Suppressed (fixed "now" keeps this deterministic regardless of wall clock).
+    // Suppressed. The campaign only permits Mon-Fri (permittedDays above), so
+    // "now" must land on one of those days regardless of which day the suite
+    // actually runs on - advance to the next permitted weekday if needed,
+    // rather than assuming today already is one (this previously failed
+    // with "outside_window" instead of "suppressed" on any real Sat/Sun run).
     const noon = new Date(); noon.setHours(12, 0, 0, 0);
+    while (!activeCampaign.permittedDays.includes(noon.getDay())) noon.setDate(noon.getDate() + 1);
     await repo.addSuppression({ brandId: soleyId, emailAddress: "guarded@acme.example", reason: "manual", source: "test" });
     expect((await evaluateSend(recipient, activeCampaign, { now: noon })).reason).toBe("suppressed");
 
