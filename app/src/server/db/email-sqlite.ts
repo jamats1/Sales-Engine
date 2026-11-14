@@ -77,7 +77,7 @@ function threadFromRow(r: any): ThreadListItem {
     contactId: r.contact_id ?? null, companyId: r.company_id ?? null,
     campaignId: r.campaign_id ?? null, recipientId: r.recipient_id ?? null,
     subject: r.subject, status: r.status, assignedTo: r.assigned_to ?? null,
-    starred: !!r.starred, needsAttention: !!r.needs_attention,
+    starred: !!r.starred, needsAttention: !!r.needs_attention, isRead: !!r.is_read,
     lastMessageAt: r.last_message_at ?? null, createdAt: r.created_at,
     contactName: r.contact_name ?? null, contactEmail: r.contact_email ?? null,
     companyName: r.company_name ?? null,
@@ -125,7 +125,7 @@ export const emailSqliteMethods: Pick<Repository,
   | "addCampaignRecipients" | "listCampaignRecipients" | "listDueRecipients"
   | "getRecipient" | "getRecipientByToken" | "updateRecipient"
   | "isSuppressed" | "addSuppression" | "listSuppressions" | "removeSuppression"
-  | "createThread" | "getThread" | "updateThread" | "listThreads" | "getLatestMessages"
+  | "createThread" | "getThread" | "updateThread" | "listThreads" | "countUnreadThreads" | "getLatestMessages"
   | "createMessage" | "listMessages" | "getMessage" | "getMessageByRfc" | "setMessageAi" | "updateMessageBodyText"
   | "addThreadNote" | "listThreadNotes"
   | "addEvent" | "countEvents" | "countMailboxEvents" | "getEmailStats"
@@ -355,11 +355,11 @@ export const emailSqliteMethods: Pick<Repository,
     const now = t.lastMessageAt ?? new Date().toISOString();
     (this as any).q(
       `INSERT INTO email_threads (id, brand_id, mailbox_id, contact_id, company_id, campaign_id, recipient_id,
-        subject, status, assigned_to, starred, needs_attention, last_message_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${TS})`,
+        subject, status, assigned_to, starred, needs_attention, is_read, last_message_at, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${TS})`,
     ).run(id, t.brandId, t.mailboxId ?? null, t.contactId ?? null, t.companyId ?? null,
       t.campaignId ?? null, t.recipientId ?? null, t.subject, t.status,
-      t.assignedTo ?? null, t.starred ? 1 : 0, t.needsAttention ? 1 : 0, now);
+      t.assignedTo ?? null, t.starred ? 1 : 0, t.needsAttention ? 1 : 0, t.isRead ? 1 : 0, now);
     return Promise.resolve(id);
   },
   getThread(id: string) {
@@ -371,13 +371,14 @@ export const emailSqliteMethods: Pick<Repository,
   updateThread(id: string, patch: any) {
     const cols: Record<string, string> = {
       subject: "subject", status: "status", assignedTo: "assigned_to", starred: "starred",
-      needsAttention: "needs_attention", contactId: "contact_id", companyId: "company_id",
+      needsAttention: "needs_attention", isRead: "is_read", contactId: "contact_id", companyId: "company_id",
       campaignId: "campaign_id", recipientId: "recipient_id", lastMessageAt: "last_message_at",
       mailboxId: "mailbox_id",
     };
+    const boolCols = new Set(["starred", "needsAttention", "isRead"]);
     const sets: string[] = []; const vals: unknown[] = [];
     for (const [k, col] of Object.entries(cols)) {
-      if (k in patch) { sets.push(`${col} = ?`); vals.push(k === "starred" || k === "needsAttention" ? (patch[k] ? 1 : 0) : patch[k]); }
+      if (k in patch) { sets.push(`${col} = ?`); vals.push(boolCols.has(k) ? (patch[k] ? 1 : 0) : patch[k]); }
     }
     if (!sets.length) return Promise.resolve();
     vals.push(id);
@@ -400,6 +401,12 @@ export const emailSqliteMethods: Pick<Repository,
        ${base} ORDER BY COALESCE(t.last_message_at, t.created_at) DESC LIMIT ? OFFSET ?`,
     ).all(...args, limit, offset) as any[];
     return Promise.resolve({ items: rows.map(threadFromRow), total });
+  },
+  countUnreadThreads(brandId: string) {
+    const r = (this as any).q(
+      "SELECT COUNT(*) AS n FROM email_threads WHERE brand_id = ? AND status = 'open' AND is_read = 0",
+    ).get(brandId) as any;
+    return Promise.resolve(r.n as number);
   },
   getLatestMessages(threadIds: string[]) {
     if (!threadIds.length) return Promise.resolve([]);

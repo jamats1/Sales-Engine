@@ -181,7 +181,7 @@ describe("2. A suppressed address cannot be sent to through either supported sen
     const threadId = await repo.createThread({
       brandId: soleyId, mailboxId, contactId: contact.id, companyId: contact.companyId,
       campaignId: null, recipientId: null, subject: "Pricing question", status: "open",
-      assignedTo: null, starred: false, needsAttention: false, lastMessageAt: new Date().toISOString(),
+      assignedTo: null, starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
     });
     await repo.createMessage({
       brandId: soleyId, mailboxId, threadId, campaignId: null, recipientId: null,
@@ -211,7 +211,7 @@ describe("2. A suppressed address cannot be sent to through either supported sen
     const threadId = await repo.createThread({
       brandId: soleyId, mailboxId, contactId: contact.id, companyId: contact.companyId,
       campaignId: null, recipientId: null, subject: "Pricing question", status: "open",
-      assignedTo: null, starred: false, needsAttention: false, lastMessageAt: new Date().toISOString(),
+      assignedTo: null, starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
     });
     await repo.createMessage({
       brandId: soleyId, mailboxId, threadId, campaignId: null, recipientId: null,
@@ -319,7 +319,7 @@ describe("5. SMTP bounce notifications through IMAP ingestion", () => {
     const threadId = await repo.createThread({
       brandId: soleyId, mailboxId: mailbox.id, contactId: contact.id, companyId: contact.companyId,
       campaignId, recipientId: recipient.id, subject: "Intro", status: "open",
-      assignedTo: null, starred: false, needsAttention: false, lastMessageAt: new Date().toISOString(),
+      assignedTo: null, starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
     });
     const outboundRfc = "<out-bounce-1@soleyb2b.com>";
     await repo.createMessage({

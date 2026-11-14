@@ -140,7 +140,7 @@ async function main() {
         const threadId = await repo.createThread({
           brandId: huanda.id, mailboxId: null, contactId: contact.id, companyId,
           campaignId: null, recipientId: null, subject, status: "open", assignedTo: null,
-          starred: true, needsAttention: true,
+          starred: true, needsAttention: true, isRead: false,
           lastMessageAt: row.replied_at ?? row.became_hot_at ?? new Date().toISOString(),
         });
         await repo.createMessage({

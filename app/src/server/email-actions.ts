@@ -401,7 +401,7 @@ export async function replyToThreadAction(threadId: string, formData: FormData):
   return { error: null };
 }
 
-export async function updateThreadAction(threadId: string, patch: { status?: "open" | "archived"; starred?: boolean; needsAttention?: boolean }): Promise<{ error: string | null }> {
+export async function updateThreadAction(threadId: string, patch: { status?: "open" | "archived"; starred?: boolean; needsAttention?: boolean; isRead?: boolean }): Promise<{ error: string | null }> {
   const ctx = await requireActionContext();
   const thread = await getRepository().getThread(threadId);
   if (!thread || thread.brandId !== ctx.brand.id) return { error: "Conversation not found." };

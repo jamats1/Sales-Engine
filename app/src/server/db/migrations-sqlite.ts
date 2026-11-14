@@ -1025,6 +1025,7 @@ CREATE TABLE IF NOT EXISTS email_threads (
   assigned_to TEXT,
   starred INTEGER NOT NULL DEFAULT 0,
   needs_attention INTEGER NOT NULL DEFAULT 0,
+  is_read INTEGER NOT NULL DEFAULT 1,
   last_message_at TEXT,
   created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
 );

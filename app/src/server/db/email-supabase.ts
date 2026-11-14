@@ -54,7 +54,7 @@ function threadFromRow(r: any): ThreadListItem {
     contactId: r.contact_id ?? null, companyId: r.company_id ?? null,
     campaignId: r.campaign_id ?? null, recipientId: r.recipient_id ?? null,
     subject: r.subject, status: r.status, assignedTo: r.assigned_to ?? null,
-    starred: !!r.starred, needsAttention: !!r.needs_attention,
+    starred: !!r.starred, needsAttention: !!r.needs_attention, isRead: !!r.is_read,
     lastMessageAt: r.last_message_at ?? null, createdAt: r.created_at,
     contactName: r.contacts?.full_name ?? null,
     contactEmail: r.contacts?.email ?? null,
@@ -85,7 +85,7 @@ export const emailSupabaseMethods: Pick<Repository,
   | "addCampaignRecipients" | "listCampaignRecipients" | "listDueRecipients"
   | "getRecipient" | "getRecipientByToken" | "updateRecipient"
   | "isSuppressed" | "addSuppression" | "listSuppressions" | "removeSuppression"
-  | "createThread" | "getThread" | "updateThread" | "listThreads" | "getLatestMessages"
+  | "createThread" | "getThread" | "updateThread" | "listThreads" | "countUnreadThreads" | "getLatestMessages"
   | "createMessage" | "listMessages" | "getMessage" | "getMessageByRfc" | "setMessageAi" | "updateMessageBodyText"
   | "addThreadNote" | "listThreadNotes"
   | "addEvent" | "countEvents" | "countMailboxEvents" | "getEmailStats"
@@ -362,7 +362,7 @@ export const emailSupabaseMethods: Pick<Repository,
       id: t.id, brand_id: t.brandId, mailbox_id: t.mailboxId, contact_id: t.contactId,
       company_id: t.companyId, campaign_id: t.campaignId, recipient_id: t.recipientId,
       subject: t.subject, status: t.status, assigned_to: t.assignedTo,
-      starred: t.starred, needs_attention: t.needsAttention,
+      starred: t.starred, needs_attention: t.needsAttention, is_read: t.isRead,
       last_message_at: t.lastMessageAt ?? new Date().toISOString(),
     };
     Object.keys(row).forEach((k) => (row as any)[k] === undefined && delete (row as any)[k]);
@@ -382,7 +382,7 @@ export const emailSupabaseMethods: Pick<Repository,
     const sb = (this as any).sb as Sb;
     const cols: Record<string, string> = {
       subject: "subject", status: "status", assignedTo: "assigned_to", starred: "starred",
-      needsAttention: "needs_attention", contactId: "contact_id", companyId: "company_id",
+      needsAttention: "needs_attention", isRead: "is_read", contactId: "contact_id", companyId: "company_id",
       campaignId: "campaign_id", recipientId: "recipient_id", lastMessageAt: "last_message_at",
       mailboxId: "mailbox_id",
     };
@@ -442,6 +442,13 @@ export const emailSupabaseMethods: Pick<Repository,
       .range(opts.offset ?? 0, (opts.offset ?? 0) + (opts.limit ?? 30) - 1);
     if (error) throw new Error(`Supabase: ${error.message}`);
     return { items: (data ?? []).map(threadFromRow), total: count ?? 0 };
+  },
+  async countUnreadThreads(brandId: string) {
+    const sb = (this as any).sb as Sb;
+    const { count, error } = await sb.from("email_threads").select("id", { count: "exact", head: true })
+      .eq("brand_id", brandId).eq("status", "open").eq("is_read", false);
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return count ?? 0;
   },
   async getLatestMessages(threadIds: string[]) {
     if (!threadIds.length) return [];

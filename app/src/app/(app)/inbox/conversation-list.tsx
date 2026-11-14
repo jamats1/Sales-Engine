@@ -107,10 +107,11 @@ export async function ConversationList({
                       <Avatar name={t.contactName ?? null} email={t.contactEmail ?? last?.fromAddress ?? null} size="sm" />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="truncate text-[13px] font-semibold">{displayName}</span>
+                          {!t.isRead && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" aria-label="Unread" />}
+                          <span className={`truncate text-[13px] ${t.isRead ? "font-medium text-muted-foreground" : "font-semibold"}`}>{displayName}</span>
                           <span className="shrink-0 text-[10.5px] text-muted-foreground/60">{counts.get(t.id) ?? 1}</span>
                         </div>
-                        <div className="truncate text-[12px] text-muted-foreground">
+                        <div className={`truncate text-[12px] ${t.isRead ? "text-muted-foreground/70" : "text-muted-foreground"}`}>
                           {t.contactEmail ?? last?.fromAddress} {t.companyName ? `· ${t.companyName}` : ""}
                         </div>
                       </div>

@@ -137,7 +137,7 @@ describe("crash recovery: a message already recorded under this step's determini
     const threadId = await repo.createThread({
       brandId: soleyId, mailboxId: mailbox.id, contactId: contact.id, companyId: contact.companyId,
       campaignId, recipientId: recipient.id, subject: "Intro", status: "open",
-      assignedTo: null, starred: false, needsAttention: false, lastMessageAt: new Date().toISOString(),
+      assignedTo: null, starred: false, needsAttention: false, isRead: true, lastMessageAt: new Date().toISOString(),
     });
     await repo.createMessage({
       brandId: soleyId, mailboxId: mailbox.id, threadId, campaignId, recipientId: recipient.id,

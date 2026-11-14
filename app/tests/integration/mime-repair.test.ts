@@ -41,7 +41,7 @@ async function makeThreadAndMessage(storedBodyText: string) {
   const threadId = await repo.createThread({
     brandId: soleyId, mailboxId: mailbox.id, contactId: null, companyId: null,
     campaignId: null, recipientId: null, subject: "Repair test", status: "open",
-    assignedTo: null, starred: false, needsAttention: false,
+    assignedTo: null, starred: false, needsAttention: false, isRead: true,
     lastMessageAt: new Date().toISOString(),
   });
   const { id } = await repo.createMessage({

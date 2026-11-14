@@ -1926,6 +1926,7 @@ export class SupabaseRepository implements Repository {
   declare getThread: Repository["getThread"];
   declare updateThread: Repository["updateThread"];
   declare listThreads: Repository["listThreads"];
+  declare countUnreadThreads: Repository["countUnreadThreads"];
   declare getLatestMessages: Repository["getLatestMessages"];
   declare createMessage: Repository["createMessage"];
   declare listMessages: Repository["listMessages"];

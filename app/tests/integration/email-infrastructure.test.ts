@@ -184,7 +184,7 @@ describe("email infrastructure (0013)", () => {
     const threadId = await repo.createThread({
       brandId: soleyId, mailboxId: mailbox.id, contactId: null, companyId: null,
       campaignId: null, recipientId: null, subject: "Thread", status: "open",
-      assignedTo: null, starred: false, needsAttention: false,
+      assignedTo: null, starred: false, needsAttention: false, isRead: true,
       lastMessageAt: new Date().toISOString(),
     });
     const msg = {
@@ -221,7 +221,7 @@ describe("email infrastructure (0013)", () => {
     const threadId = await repo.createThread({
       brandId: soleyId, mailboxId: mailbox.id, contactId: contact.id, companyId: contact.companyId,
       campaignId, recipientId: recipient.id, subject: "Intro", status: "open",
-      assignedTo: null, starred: false, needsAttention: false,
+      assignedTo: null, starred: false, needsAttention: false, isRead: true,
       lastMessageAt: new Date().toISOString(),
     });
     const outboundRfc = "<out-1@soleyb2b.com>";

@@ -103,6 +103,7 @@ export function AppShell({
   isAdmin,
   switchBrandAction,
   logoutAction,
+  unreadCount = 0,
   children,
 }: {
   user: { name: string | null; email: string };
@@ -112,6 +113,7 @@ export function AppShell({
   isAdmin: boolean;
   switchBrandAction: (formData: FormData) => Promise<void>;
   logoutAction: () => Promise<void>;
+  unreadCount?: number;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -221,7 +223,12 @@ export function AppShell({
                     title={item.label}
                   >
                     <item.icon className="nav-icon" />
-                    {!collapsed && item.label}
+                    {!collapsed && <span className="flex-1">{item.label}</span>}
+                    {item.href === "/inbox" && unreadCount > 0 && (
+                      <span className="rounded-full bg-primary px-1.5 py-0.5 text-[10px] font-semibold text-primary-foreground">
+                        {unreadCount > 99 ? "99+" : unreadCount}
+                      </span>
+                    )}
                   </Link>
                 ),
               )}

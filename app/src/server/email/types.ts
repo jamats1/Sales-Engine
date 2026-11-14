@@ -131,6 +131,11 @@ export interface EmailThread {
   assignedTo: string | null;
   starred: boolean;
   needsAttention: boolean;
+  /** True until a new inbound message arrives (ingestInbound sets it false);
+   *  set back to true when a member opens the thread. Global per thread,
+   *  same as starred/needsAttention/assignedTo - this app has no concept
+   *  of a per-viewer read state, consistent with everything else here. */
+  isRead: boolean;
   lastMessageAt: string | null;
   createdAt: string;
 }
