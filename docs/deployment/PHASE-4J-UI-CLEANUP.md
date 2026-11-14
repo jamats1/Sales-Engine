@@ -1,8 +1,8 @@
 # Phase 4J — Clean up the two pages a real UI audit flagged
 
 **Date:** 2026-11-14
-**Candidate branch:** `feature/phase4-ui-cleanup`, built and tested in isolated worktree `releases/phase4-ui-cleanup/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `feature/phase4-ui-cleanup` into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-14.** No migration needed. `ai-sales` restarted (96→97, new pid 1565966); `ai-sales-mailer` left untouched (no code it runs changed). `curl` to the live login page returned HTTP 200, `.next/BUILD_ID` matched the new build, no new errors.
 
 ## What this closes
 
