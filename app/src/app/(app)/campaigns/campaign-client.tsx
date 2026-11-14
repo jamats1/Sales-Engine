@@ -238,17 +238,38 @@ export function CampaignConfigForm({ campaignId, mailboxes, initial }: {
   );
 }
 
-export function AddRecipients({ campaignId, approvedContacts }: { campaignId: string; approvedContacts: { id: string; fullName: string; email: string | null; companyName: string | null }[] }) {
+export function AddRecipients({ campaignId, approvedContacts, providerLabels }: {
+  campaignId: string;
+  approvedContacts: { id: string; fullName: string; email: string | null; companyName: string | null; discoveredBy: string | null }[];
+  providerLabels: Record<string, string>;
+}) {
   const [selected, setSelected] = useState<string[]>([]);
   const [state, setState] = useState<string | null>(null);
+  const [sourceFilter, setSourceFilter] = useState("");
   const [pending, start] = useTransition();
+  const sources = [...new Set(approvedContacts.map((c) => c.discoveredBy).filter((v): v is string => !!v))];
+  const visibleContacts = sourceFilter ? approvedContacts.filter((c) => c.discoveredBy === sourceFilter) : approvedContacts;
   return (
     <div className="space-y-3">
+      {sources.length > 0 && (
+        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+          Found by:
+          <select value={sourceFilter} onChange={(e) => setSourceFilter(e.target.value)}
+            className="h-7 rounded-md border border-input bg-background px-1.5 text-xs">
+            <option value="">All sources</option>
+            {sources.map((s) => <option key={s} value={s}>{providerLabels[s] ?? s}</option>)}
+          </select>
+          <span>{visibleContacts.length} of {approvedContacts.length} shown</span>
+        </label>
+      )}
       <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border p-2 scrollbar-thin">
         {approvedContacts.length === 0 && (
           <p className="text-sm text-muted-foreground">No approved contacts in this workspace yet — approve contacts in the Review Queue first.</p>
         )}
-        {approvedContacts.map((c) => (
+        {approvedContacts.length > 0 && visibleContacts.length === 0 && (
+          <p className="text-sm text-muted-foreground">No approved contacts found by this source.</p>
+        )}
+        {visibleContacts.map((c) => (
           <label key={c.id} className="flex items-center gap-2 text-sm">
             <input type="checkbox" checked={selected.includes(c.id)} onChange={(e) =>
               setSelected((s) => (e.target.checked ? [...s, c.id] : s.filter((x) => x !== c.id)))} />
