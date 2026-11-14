@@ -1,8 +1,8 @@
 # Phase 4F — Filter campaign recipients by which research tool found them
 
 **Date:** 2026-11-14
-**Candidate branch:** `feature/phase4-research-filter`, built and tested in isolated worktree `releases/phase4-research-filter/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `feature/phase4-research-filter` into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-14.** No migration needed — this feature touches only display/filter logic on the Campaigns page, no schema change. `ai-sales` restarted (93→94, new pid 1473609); `ai-sales-mailer` was left untouched (code it runs was not changed) and stayed at pid 1460284/restarts=15 throughout. Every other PM2 process unchanged. `curl` to the live login page returned HTTP 200, `.next/BUILD_ID` matched the new build (`nDMrZhvjH8Bt3yj9CMcCO`), and the error log showed nothing beyond the routine SQLite experimental-feature notice.
 
 ## What this closes
 
