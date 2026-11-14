@@ -1,8 +1,8 @@
 # Phase 4E — Email attachments (sending and receiving)
 
 **Date:** 2026-11-14
-**Candidate branch:** `feature/phase4-attachments`, commit `e588fde`, built and tested in isolated worktree `releases/phase4-attachments/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `feature/phase4-attachments` into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-14.** Migration applied first — confirmed both the `email_attachments` table AND the private `email-attachments` Storage bucket (`public: false`) were absent before and present after, with the RLS policy in place. Both `ai-sales` (92→93) and `ai-sales-mailer` (14→15) restarted — confirmed 0 due recipients before stopping the mailer. Every other PM2 process unchanged. The mailer's first sync cycle after restart ran cleanly (no crash, no new errors) — no new attachment-bearing mail has arrived yet to exercise the inbound-storage path live, but the code path itself is unchanged from what 6 passing tests and the real-UI download verification already proved before this deploy.
 
 ## What this closes
 
