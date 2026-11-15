@@ -639,8 +639,13 @@ export async function addSuppressionAction(formData: FormData): Promise<{ error:
 }
 
 export async function removeSuppressionAction(id: string): Promise<{ error: string | null }> {
-  await requireEmailAdmin();
-  await getRepository().removeSuppression(id);
+  const ctx = await requireEmailAdmin();
+  // removeSuppression is now brand-scoped (id AND brand_id) - without this,
+  // any admin could unsuppress ANY brand's blocked address by guessing or
+  // reusing a suppression id, silently re-enabling outreach to a contact
+  // who bounced, complained, or unsubscribed from a completely different
+  // business's campaigns.
+  await getRepository().removeSuppression(id, ctx.brand.id);
   revalidatePath("/suppression");
   return { error: null };
 }

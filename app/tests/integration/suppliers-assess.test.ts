@@ -175,9 +175,14 @@ describe("assessAllRegistrationOpportunities", () => {
     const { assessed, summaries } = await assessAllRegistrationOpportunities(repo);
     expect(assessed).toBe(before.total);
     expect(summaries.every((s) => s.results.length === 2)).toBe(true);
-    // idempotent second run: no duplicate relevance rows
+    // idempotent second run: no duplicate relevance rows. Not every stored
+    // opportunity is actually relevant to Soley - a genuine non-match keeps
+    // relevance = null and is correctly excluded from Soley's own listing
+    // (Phase 4N), so compare Soley's own real-match count against itself,
+    // not against the unfiltered total across all opportunities/brands.
+    const soleyCountBefore = (await repo.listRegistrationOpportunities({ brandId: soley.id, limit: 500 })).total;
     await assessAllRegistrationOpportunities(repo);
-    const relCount = (await repo.listRegistrationOpportunities({ brandId: soley.id, limit: 500 })).total;
-    expect(relCount).toBe(before.total);
+    const soleyCountAfter = (await repo.listRegistrationOpportunities({ brandId: soley.id, limit: 500 })).total;
+    expect(soleyCountAfter).toBe(soleyCountBefore);
   });
 });

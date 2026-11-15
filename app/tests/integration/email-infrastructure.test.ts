@@ -168,7 +168,7 @@ describe("email infrastructure (0013)", () => {
     expect((await evaluateSend(recipient, activeCampaign, { now: noon })).reason).toBe("suppressed");
 
     // Mailbox daily limit exhausted.
-    await repo.removeSuppression((await repo.listSuppressions(soleyId, {})).items.find((s) => s.emailAddress === "guarded@acme.example")!.id);
+    await repo.removeSuppression((await repo.listSuppressions(soleyId, {})).items.find((s) => s.emailAddress === "guarded@acme.example")!.id, soleyId);
     await repo.updateMailbox(mailbox.id, { dailyLimit: 0, hourlyLimit: 0 });
     // dailyLimit 0 = unlimited → not blocked by mailbox; campaign limit 0 = unlimited.
     await repo.updateCampaign(campaignId, { dailyLimit: 0, permittedDays: [0, 1, 2, 3, 4, 5, 6], windowStartHour: 0, windowEndHour: 24 });

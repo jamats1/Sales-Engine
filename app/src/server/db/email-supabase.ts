@@ -352,9 +352,9 @@ export const emailSupabaseMethods: Pick<Repository,
     }));
     return { items, total: count ?? 0 };
   },
-  async removeSuppression(id: string) {
+  async removeSuppression(id: string, brandId: string) {
     const sb = (this as any).sb as Sb;
-    const { error } = await sb.from("email_suppressions").delete().eq("id", id);
+    const { error } = await sb.from("email_suppressions").delete().eq("id", id).eq("brand_id", brandId);
     if (error) throw new Error(`Supabase: ${error.message}`);
   },
 

@@ -803,7 +803,7 @@ export interface Repository {
   isSuppressed(brandId: string, email: string): Promise<boolean>;
   addSuppression(s: { brandId: string; emailAddress: string; domain?: string | null; reason: SuppressionReason; source: string }): Promise<boolean>;
   listSuppressions(brandId: string, opts?: { q?: string; limit?: number; offset?: number }): Promise<{ items: EmailSuppression[]; total: number }>;
-  removeSuppression(id: string): Promise<void>;
+  removeSuppression(id: string, brandId: string): Promise<void>;
 
   createThread(t: Omit<EmailThread, "id" | "createdAt"> & { id?: string }): Promise<string>;
   getThread(id: string): Promise<EmailThread | null>;

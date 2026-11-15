@@ -347,8 +347,8 @@ export const emailSqliteMethods: Pick<Repository,
     const rows = (this as any).q(`SELECT * FROM email_suppressions ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`).all(...args, limit, offset) as any[];
     return Promise.resolve({ items: rows.map(suppressionFromRow), total });
   },
-  removeSuppression(id: string) {
-    (this as any).q("DELETE FROM email_suppressions WHERE id = ?").run(id);
+  removeSuppression(id: string, brandId: string) {
+    (this as any).q("DELETE FROM email_suppressions WHERE id = ? AND brand_id = ?").run(id, brandId);
     return Promise.resolve();
   },
 
