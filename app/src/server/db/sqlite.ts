@@ -1114,7 +1114,20 @@ export class SqliteRepository implements Repository {
   async listTenders(opts: TenderListQuery): Promise<{ items: TenderListItem[]; total: number }> {
     const where: string[] = [];
     const params: (string | number)[] = [];
-    if (opts.brandId) { where.push("br.brand_id = ?"); params.push(opts.brandId); }
+    if (opts.brandId) {
+      where.push("br.brand_id = ?"); params.push(opts.brandId);
+      // A relevance row is persisted for every tender a brand's keyword
+      // profile was ever checked against, including non-matches (so the
+      // dashboard can explain "why wasn't this relevant" later) - see
+      // relevance.ts's own doc comment: "null -> no match: NOT relevant,
+      // never surfaced as an opportunity." Without this, every brand's
+      // "Tenders" list silently included every OTHER brand's non-matches
+      // too (same generic government tenders - road construction, water
+      // infrastructure - showing up regardless of which brand's profile
+      // actually matched), which is what looked like cross-brand data
+      // leakage even though the rows were correctly brand-scoped underneath.
+      where.push("br.relevance IS NOT NULL");
+    }
     if (opts.status) { where.push("t.status = ?"); params.push(opts.status); }
     if (opts.relevanceStatus) { where.push("br.status = ?"); params.push(opts.relevanceStatus); }
     if (opts.minRelevance) {

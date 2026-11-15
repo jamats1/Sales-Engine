@@ -129,13 +129,21 @@ describe("tender discovery: dedupe, relevance, company matching", () => {
     expect(second.companiesMatched).toBe(1); // issuer now known
     expect(second.signalsCreated).toBe(0);
 
+    // listTenders is the brand-facing "Tenders" list - a relevance row is
+    // persisted for every tender checked, including non-matches (so the
+    // dashboard can explain "why wasn't this relevant" later via a
+    // different query), but a null-relevance row must never surface here -
+    // relevance.ts's own doc comment: "null -> no match: NOT relevant,
+    // never surfaced as an opportunity." Confirmed directly against real
+    // production data this bug was found on: a brand's default "Tenders"
+    // view was including every non-matching tender regardless of which
+    // brand's keyword profile (if any) actually matched it.
     const { items, total } = await repo.listTenders({ brandId: soley.id });
-    expect(total).toBe(2);
+    expect(total).toBe(1); // software's assessed-but-not-relevant row is excluded
     const cement = items.find((t) => t.tenderRef === "2027/013 A")!;
     expect(cement.relevance?.relevance).toBe("high");
     expect(cement.relevance?.matchedCategories).toContain("construction materials");
-    const software = items.find((t) => t.tenderRef === "44/2026")!;
-    expect(software.relevance?.relevance).toBeNull(); // stored as assessed-but-not-relevant
+    expect(items.find((t) => t.tenderRef === "44/2026")).toBeUndefined();
   });
 
   it("dedupes by ref+entity even when the portal id changes", async () => {
@@ -162,16 +170,20 @@ describe("tender discovery: dedupe, relevance, company matching", () => {
     void events;
   });
 
-  it("keeps Huanda relevance separate (brand isolation)", async () => {
+  it("keeps Huanda relevance separate (brand isolation) - a cement tender Huanda doesn't match never appears on Huanda's list at all", async () => {
     const provider = staticProvider("etenders_za", [CEMENT_TENDER]);
     await runTenderDiscovery(repo, huanda, { providers: [provider] });
     const h = await repo.listTenders({ brandId: huanda.id });
-    const cement = h.items.find((t) => t.tenderRef === "2027/013 A")!;
-    expect(cement.relevance?.brandId).toBe(huanda.id);
-    expect(cement.relevance?.relevance).toBeNull(); // cement is not Huanda-relevant
-    // Soley's assessment is untouched.
+    // This is the real bug this fix closes: a tender that is genuinely not
+    // relevant to Huanda (cement is Soley's domain, not home goods) must
+    // not show up on Huanda's "Tenders" page at all - not even with a
+    // null relevance badge. Before the fix, this tender WAS returned here.
+    expect(h.items.find((t) => t.tenderRef === "2027/013 A")).toBeUndefined();
+    // Soley's own assessment of the exact same tender is untouched and
+    // still correctly surfaced - the two brands' views are independent.
     const s = await repo.listTenders({ brandId: soley.id, category: "cement" });
     expect(s.items[0]!.relevance?.relevance).toBe("high");
+    expect(s.items[0]!.relevance?.brandId).toBe(soley.id);
   });
 
   it("provider failure is recorded and does not stop other providers", async () => {
