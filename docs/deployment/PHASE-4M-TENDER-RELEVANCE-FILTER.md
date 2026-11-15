@@ -20,9 +20,11 @@ Both `listTenders` implementations (`sqlite.ts`, `supabase.ts`) correctly joined
 
 Both drivers now unconditionally exclude `relevance IS NULL` rows whenever `brandId` is provided. Updated two existing tests that had encoded the buggy behavior as "expected" (asserting a null-relevance tender *was* returned) to assert the correct behavior instead.
 
-## A smaller, separate issue found but not fixed here
+## A second fix, bundled in at the user's request
 
-`matchTender()`'s "low" relevance tier can trigger from 2+ generic modifier words alone (e.g. "supply and delivery," "period," "framework") with zero topical category match — producing a small number of low-confidence false positives even after this fix (e.g. a VMware licensing tender matching Soley's profile via modifiers only). This contradicts the `TenderKeywordProfile` interface's own comment ("words that raise confidence but never match alone"), but it's a much smaller, already low-confidence-labeled issue compared to the one this commit closes. Flagged for the user to decide whether it's worth a follow-up.
+`matchTender()`'s "low" relevance tier could trigger from 2+ generic modifier words alone (e.g. "supply and delivery," "period," "framework") with zero topical category match. Traced precisely: `matchedCategories.length > 0` is only ever true when a title/body keyword hit already happened (handled by "high"/"medium" above), so "low" never had any real topical signal behind it — it fired purely from procurement-boilerplate phrases shared by nearly every public tender regardless of subject. Confirmed on two real examples: a VMware licence renewal and a "Framework Panel of Service Providers" tender both scored "low" for Soley on zero industrial content; a heavy-construction-equipment ("yellow plant") supply panel scored "low" for Huanda the same way. This directly contradicted the `TenderKeywordProfile` interface's own comment that modifiers "never match alone." Removed the branch — 3 new unit tests added using these exact real tender titles.
+
+Since existing `tender_brand_relevance` rows aren't recomputed by a code deploy alone, the handful of already-stored "low" rows created by the old logic were corrected directly against production immediately after deploying (re-running the same, now-fixed `matchTender()` against each one's real stored title/description/category — no new network fetch, no human review decisions touched).
 
 ## Testing
 
