@@ -23,9 +23,24 @@ export interface EmailSignature {
   textLines: string[];
 }
 
+// Text-only by request (2026-11-15): the original signature was a
+// nested-table layout built almost entirely from remote <img> tags (a
+// portrait, a logo, and five small icon glyphs). Replaced with plain,
+// professional text carrying the exact same information - no pictures to
+// fail to load, get blocked by a recipient's mail client, or read as a
+// spam signal (an email that's mostly remote images with little real text
+// is a classic one). Amber's signature (Huanda) is untouched - this was
+// requested for Soley only.
 const JAMA_SIGNATURE: EmailSignature = {
   html:
-    '<table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td width="600"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td width="600" style="background-color:#ffffff; vertical-align: middle; padding-left:16px; padding-right:16px;" bgcolor="#ffffff" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr ><td aria-hidden="true"><div style="line-height:16px; height:16px; font-size:16px">&#8202;</div></td></tr><tr><td style="vertical-align: middle;" ><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td align="center" style="border-radius:12px; padding-left:16px; padding-right:16px;" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr ><td aria-hidden="true"><div style="line-height:16px; height:16px; font-size:16px">&#8202;</div></td></tr><tr><td width="136" align="center"><img src="https://img.markastorage.com/zi738ft4vo/286731a6d5727d99ad362059bd0ab8.png" width="136" border="0" style="min-width:136px; width:136px; border-radius:16px; height: auto; display: block;"></td></tr><tr><td aria-hidden="true"><div style="line-height:16px; height:16px; font-size:16px">&#8202;</div></td></tr><tr><td align="center"><table role="presentation" cellspacing="0" cellpadding="0" border="0"><tr><td style="vertical-align: middle;" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td style="vertical-align: middle;" width="18" ><img src="https://img.markastorage.com/zi738ft4vo/4b482950f7eb196da29f8a05c42a04.png" width="18" border="0" style="min-width:18px; width:18px; height: auto; display: block;"></td><td style="width:10px; min-width:10px;" width="10">&#8202;</td><td style="vertical-align: middle;" width="18" ><img src="https://img.markastorage.com/zi738ft4vo/d379976cea05b2b2d112f2d9e4bfe6.png" width="18" border="0" style="min-width:18px; width:18px; height: auto; display: block;"></td><td style="width:10px; min-width:10px;" width="10">&#8202;</td><td style="vertical-align: middle;" width="18" ><img src="https://img.markastorage.com/zi738ft4vo/420096c25ab5267a15ad9eb2bf3d29.png" width="18" border="0" style="min-width:18px; width:18px; height: auto; display: block;"></td></tr></table></td></tr></table></td></tr><tr ><td aria-hidden="true"><div style="line-height:16px; height:16px; font-size:16px">&#8202;</div></td></tr></table></td></tr></table></td><td style="width:16px; min-width:16px;" width="16">&#8202;</td><td style="vertical-align: middle;" ><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td width="100%" style="border-bottom-width:1px;border-bottom-color:#e0e0e0;border-bottom-style:solid; vertical-align: middle;" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr ><td aria-hidden="true"><div style="line-height:12px; height:12px; font-size:12px">&#8202;</div></td></tr><tr><td style="vertical-align: middle;" ><table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0"><tr><td align="center" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td width="100%" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td ><div style="line-height:28px;text-align:left;"><span style="color:#101828;font-weight:600;font-family:Inter,Arial,sans-serif;font-size:20px;line-height:28px;text-align:left;">JAMA T S</span></div></td></tr><tr><td ><div style="line-height:24px;text-align:left;"><span style="color:#667085;font-family:Inter,Arial,sans-serif;font-size:15px;line-height:24px;text-align:left;">ACCOUNT MANAGER</span></div></td></tr></table></td></tr></table></td></tr></table></td><td style="width:8px; min-width:8px;" width="8">&#8202;</td><td style="vertical-align: middle;" width="88" ><img src="https://img.markastorage.com/zi738ft4vo/b28852c5e53f59dba962da55177d81.png" width="88" border="0" style="min-width:88px; width:88px; height: auto; display: block;"></td></tr><tr ><td aria-hidden="true"><div style="line-height:12px; height:12px; font-size:12px">&#8202;</div></td></tr></table></td></tr><tr><td aria-hidden="true"><div style="line-height:16px; height:16px; font-size:16px">&#8202;</div></td></tr><tr><td width="100%" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td width="100%" style="vertical-align: middle;" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td style="vertical-align: middle;" width="16" ><img src="https://img.markastorage.com/zi738ft4vo/4298f8c370e5ee0a987b9c6bec7df8.png" width="16" border="0" style="min-width:16px; width:16px; height: auto; display: block;"></td><td style="width:8px; min-width:8px;" width="8">&#8202;</td><td style="vertical-align: middle;" ><div style="line-height:24px;text-align:left;"><span style="color:#5a57ff;font-family:Inter,Arial,sans-serif;font-size:15px;line-height:24px;text-align:left;"><a style="color:#5a57ff;text-decoration:none;" href="mailto:jama@soleyb2b.com" target="_blank">jama@soleyb2b.com</a></span></div></td></tr></table></td></tr><tr><td aria-hidden="true"><div style="line-height:8px; height:8px; font-size:8px">&#8202;</div></td></tr><tr><td width="100%" style="vertical-align: middle;" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td style="vertical-align: middle;" width="16" ><img src="https://img.markastorage.com/zi738ft4vo/542a40c1b3d0d0f5eba145b9743e4c.png" width="16" border="0" style="min-width:16px; width:16px; height: auto; display: block;"></td><td style="width:8px; min-width:8px;" width="8">&#8202;</td><td style="vertical-align: middle;" ><div style="line-height:24px;text-align:left;"><span style="color:#5a57ff;font-family:Inter,Arial,sans-serif;font-size:15px;line-height:24px;text-align:left;">soleyb2b.com</span></div></td></tr></table></td></tr><tr><td aria-hidden="true"><div style="line-height:8px; height:8px; font-size:8px">&#8202;</div></td></tr><tr><td width="100%" style="vertical-align: middle;" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td style="vertical-align: middle;" width="16" ><img src="https://img.markastorage.com/zi738ft4vo/81bbc9423a68f488d249ae656c5728.png" width="16" border="0" style="min-width:16px; width:16px; height: auto; display: block;"></td><td style="width:8px; min-width:8px;" width="8">&#8202;</td><td style="vertical-align: middle;" ><div style="line-height:24px;text-align:left;"><span style="color:#101828;font-family:Inter,Arial,sans-serif;font-size:15px;line-height:24px;text-align:left;">+86 151 5895 4650</span></div></td></tr></table></td></tr><tr><td aria-hidden="true"><div style="line-height:8px; height:8px; font-size:8px">&#8202;</div></td></tr><tr><td width="100%" style="vertical-align: middle;" ><table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0"><tr><td style="vertical-align: middle;" width="16" ><img src="https://img.markastorage.com/zi738ft4vo/e00f339be87dc23d174464bbe22d52.png" width="16" border="0" style="min-width:16px; width:16px; height: auto; display: block;"></td><td style="width:8px; min-width:8px;" width="8">&#8202;</td><td style="vertical-align: middle;" ><div style="line-height:24px;text-align:left;"><span style="color:#101828;font-family:Inter,Arial,sans-serif;font-size:15px;line-height:24px;text-align:left;">Room 12A07, 12A Floor, Building A2, Ningbo, China</span></div></td></tr></table></td></tr></table></td></tr></table></td></tr></table></td></tr><tr ><td aria-hidden="true"><div style="line-height:16px; height:16px; font-size:16px">&#8202;</div></td></tr></table></td></tr></table></td></tr></table>',
+    '<div style="font-family:Inter,Arial,sans-serif;font-size:14px;line-height:21px;color:#101828;">' +
+    '<div style="font-weight:600;font-size:16px;color:#101828;">JAMA T S</div>' +
+    '<div style="color:#667085;font-size:13px;margin-bottom:10px;">ACCOUNT MANAGER</div>' +
+    '<div><a href="mailto:jama@soleyb2b.com" style="color:#5a57ff;text-decoration:none;">jama@soleyb2b.com</a></div>' +
+    '<div><a href="https://soleyb2b.com" style="color:#5a57ff;text-decoration:none;">soleyb2b.com</a></div>' +
+    "<div>+86 151 5895 4650</div>" +
+    "<div>Room 12A07, 12A Floor, Building A2, Ningbo, China</div>" +
+    "</div>",
   textLines: [
     "JAMA T S",
     "ACCOUNT MANAGER",
@@ -84,9 +99,28 @@ export function textToParagraphHtml(plainText: string): string {
     .join("\n");
 }
 
-/** Full outbound HTML body: the sender's text, then the signature, exactly once. */
-export function buildOutboundHtml(plainBody: string, signature: EmailSignature | null): string {
-  const bodyHtml = textToParagraphHtml(plainBody);
+/**
+ * Swapped in for {{unsubscribe_url}} (via personalize()'s override param)
+ * before this body reaches textToParagraphHtml, which escapes everything
+ * the sender typed - so the real URL never appears as raw escaped text.
+ * Contains no characters escaping would ever touch, so it survives
+ * untouched until buildOutboundHtml below replaces it with a real link.
+ */
+export const UNSUBSCRIBE_HTML_TOKEN = "\u0000UNSUBSCRIBE_LINK\u0000";
+
+/**
+ * Full outbound HTML body: the sender's text, then the signature, exactly
+ * once. `unsubscribeUrl`, when given, turns any UNSUBSCRIBE_HTML_TOKEN left
+ * in `plainBody` (see personalize()'s override param) into a real clickable
+ * "Unsubscribe" link instead of the raw, long tracking URL as plain text.
+ */
+export function buildOutboundHtml(plainBody: string, signature: EmailSignature | null, unsubscribeUrl?: string): string {
+  let bodyHtml = textToParagraphHtml(plainBody);
+  if (unsubscribeUrl) {
+    bodyHtml = bodyHtml.split(UNSUBSCRIBE_HTML_TOKEN).join(
+      `<a href="${escapeHtml(unsubscribeUrl)}" style="color:#5a57ff;text-decoration:underline;">Unsubscribe</a>`,
+    );
+  }
   const parts = signature ? [bodyHtml, '<div style="margin-top:8px;">' + signature.html + "</div>"] : [bodyHtml];
   return (
     '<html><body style="margin:0;padding:0;font-family:Inter,Arial,sans-serif;">' +
