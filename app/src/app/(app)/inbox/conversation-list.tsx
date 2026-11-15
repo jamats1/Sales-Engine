@@ -61,25 +61,36 @@ export async function ConversationList({
   }
 
   return (
-    <div className="flex h-full flex-col border-r">
+    <div className="flex h-full min-w-0 flex-col overflow-hidden border-r">
+      {/*
+        Three stacked rows, each full sidebar width - found during the inbox
+        header-overlap fix: the campaign dropdown used to share a flex row
+        with the Open/Archived tabs via `flex-1` with no `min-width: 0`. A
+        flex item's automatic minimum width defaults to its CONTENT's
+        min-content size, not 0 - so a long campaign name's native <select>
+        sizing could force that row (and, with it, the whole sidebar flex
+        item one level up) wider than its intended 340px, visibly spilling
+        into the message panel's header next to it. Giving the dropdown its
+        own full-width row removes the competition for space entirely: a
+        block-level <select> at w-full just clips its own closed-state text
+        to that width, regardless of how long the selected option's name is.
+      */}
       <div className="space-y-2 border-b p-3">
-        <div className="flex gap-1.5">
-          <CampaignFilter basePath={basePath} campaigns={campaigns} value={campaignId ?? ""} status={status} q={q ?? ""} />
-          <div className="inline-flex h-8 rounded-md border bg-muted/50 p-0.5">
-            {[{ v: "open", l: "Open" }, { v: "archived", l: "Archived" }].map((o) => (
-              <Link key={o.v} href={`${basePath}?status=${o.v}${campaignId ? `&campaignId=${campaignId}` : ""}`}
-                className={`rounded-[4px] px-2.5 text-[12px] font-medium leading-7 ${status === o.v ? "bg-card shadow-sm" : "text-muted-foreground"}`}>
-                {o.l}
-              </Link>
-            ))}
-          </div>
+        <CampaignFilter basePath={basePath} campaigns={campaigns} value={campaignId ?? ""} status={status} q={q ?? ""} />
+        <div className="inline-flex h-8 rounded-md border bg-muted/50 p-0.5">
+          {[{ v: "open", l: "Open" }, { v: "archived", l: "Archived" }].map((o) => (
+            <Link key={o.v} href={`${basePath}?status=${o.v}${campaignId ? `&campaignId=${campaignId}` : ""}`}
+              className={`rounded-[4px] px-2.5 text-[12px] font-medium leading-7 ${status === o.v ? "bg-card shadow-sm" : "text-muted-foreground"}`}>
+              {o.l}
+            </Link>
+          ))}
         </div>
         <form action={basePath} className="relative">
           {campaignId && <input type="hidden" name="campaignId" value={campaignId} />}
           {status === "archived" && <input type="hidden" name="status" value="archived" />}
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground/60" />
           <input name="q" defaultValue={q ?? ""} placeholder="Search by name, company or email"
-            className="h-8 w-full rounded-md border border-input bg-background pl-8 pr-2 text-[12.5px] placeholder:text-muted-foreground/60" />
+            className="h-8 w-full min-w-0 rounded-md border border-input bg-background pl-8 pr-2 text-[12.5px] placeholder:text-muted-foreground/60" />
         </form>
       </div>
 

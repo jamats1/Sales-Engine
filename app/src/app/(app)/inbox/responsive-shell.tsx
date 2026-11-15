@@ -24,10 +24,19 @@ export function ResponsiveInboxShell({
 
   return (
     <>
-      <div className={`w-full shrink-0 md:w-[340px] ${hasSelection ? "hidden md:block" : "block"}`}>
+      {/* overflow-hidden is the backstop, not the fix: a flex item's own
+       * automatic minimum width is its content's min-content size, so
+       * without it, sufficiently wide content inside `list` (e.g. a long
+       * campaign name) could still force this item past 340px even with
+       * shrink-0 set. The real fix is giving that content its own
+       * full-width row (see conversation-list.tsx) so it never needs to be
+       * this wide in the first place - this just guarantees nothing here
+       * ever visibly spills into the message panel beside it, however it
+       * happens. */}
+      <div className={`w-full min-w-0 shrink-0 overflow-hidden md:w-[340px] ${hasSelection ? "hidden md:block" : "block"}`}>
         {list}
       </div>
-      <div className={`min-w-0 flex-1 ${hasSelection ? "block" : "hidden md:block"}`}>
+      <div className={`min-w-0 flex-1 overflow-hidden ${hasSelection ? "block" : "hidden md:block"}`}>
         {children}
       </div>
     </>

@@ -53,27 +53,61 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
   return (
     <div className="flex h-full min-w-0 flex-col">
       <MarkThreadRead threadId={threadId} isRead={thread.isRead} />
-      {/* Header */}
-      <div className="flex items-center gap-3 border-b px-5 py-3">
+      {/*
+        Header. `flex-wrap` + a real min-width floor on the name/details
+        block (instead of min-w-0) matters specifically on narrow screens:
+        with the back-button, avatar, and the Lead data/Star/Archive cluster
+        all shrink-0, a mobile-width (390px) measurement here showed this
+        block's computed width forced all the way down to 0 - there simply
+        isn't room for a readable name AND three full-size buttons on one
+        line. Giving it a floor means the action cluster (last in DOM order)
+        is what wraps to its own row below instead, once a screen is too
+        narrow for both - the name stays readable at every width, and nothing
+        before it or after it collides. On a wide screen it's never close to
+        the floor and everything stays on one line exactly as before.
+      */}
+      <div className="flex min-w-0 flex-wrap items-center gap-3 border-b px-5 py-3">
         <Link href={basePath} className="shrink-0 rounded-md p-1.5 text-muted-foreground hover:bg-accent hover:text-foreground md:hidden" aria-label="Back to conversation list">
           <ArrowLeft className="h-4 w-4" />
         </Link>
         <Avatar name={contact?.fullName ?? null} email={contact?.email ?? messages.find((m) => m.direction === "inbound")?.fromAddress ?? null} size="md" />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
+        <div className="min-w-[140px] flex-1">
+          <div className="min-w-0 truncate">
             <span className="text-[14.5px] font-semibold">{displayName}</span>
-            {contact?.title && <span className="text-xs text-muted-foreground">{contact.title}</span>}
-            {contact?.companyName && (
-              <span className="inline-flex items-center gap-1 rounded-full border bg-secondary/40 px-2 py-0.5 text-[11px] text-muted-foreground">
-                <Building2 className="h-3 w-3" />{contact.companyName}
-              </span>
-            )}
           </div>
+          {/*
+            `shrink-0` here used to mean "never shrink" - fine while there's
+            room, but once the trailing action cluster and a long contact
+            name left almost nothing for this row (confirmed in dev tools:
+            this block measured 61px wide at 1024px with a long name/title),
+            a shrink-0 span can't get any smaller and just overflows its own
+            box instead, painting over whatever sits to its right. `min-w-0`
+            (overriding the default content-based auto-minimum) lets these
+            actually shrink to fit, and `truncate` turns that into a clean
+            ellipsis instead of visible overflow.
+          */}
+          {(contact?.title || contact?.companyName) && (
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              {contact?.title && <span className="min-w-0 max-w-full truncate text-xs text-muted-foreground">{contact.title}</span>}
+              {contact?.companyName && (
+                <span className="inline-flex min-w-0 max-w-full shrink items-center gap-1 rounded-full border bg-secondary/40 px-2 py-0.5 text-[11px] text-muted-foreground">
+                  <Building2 className="h-3 w-3 shrink-0" /><span className="min-w-0 truncate">{contact.companyName}</span>
+                </span>
+              )}
+            </div>
+          )}
           <p className="truncate text-xs text-muted-foreground">{thread.subject || "(no subject)"} · {messages.length} message{messages.length === 1 ? "" : "s"}</p>
         </div>
-        <LeadDataToggle contact={contact} campaignName={campaign?.name ?? null} />
-        <TempPill temp={leadTemp(classified?.aiClassification ?? null)} />
-        <ThreadActions threadId={threadId} status={thread.status} starred={thread.starred} />
+        {/* Grouped and shrink-0 so Lead data / lead-temp / Star / Archive
+         * never get squeezed or wrap awkwardly - the name/company block
+         * above (min-w-0 flex-1, truncating) absorbs all the shrinking
+         * instead, so this cluster stays aligned and collision-free at any
+         * width. */}
+        <div className="flex shrink-0 items-center gap-2">
+          <LeadDataToggle contact={contact} campaignName={campaign?.name ?? null} />
+          <TempPill temp={leadTemp(classified?.aiClassification ?? null)} />
+          <ThreadActions threadId={threadId} status={thread.status} starred={thread.starred} />
+        </div>
       </div>
 
       {classified && (
