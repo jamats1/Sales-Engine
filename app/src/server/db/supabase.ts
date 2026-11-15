@@ -1175,7 +1175,20 @@ export class SupabaseRepository implements Repository {
       q = this.sb.from("tenders")
         .select("*, tender_brand_relevance!inner(*)", { count: "exact" });
     }
-    if (opts.brandId) q = q.eq("tender_brand_relevance.brand_id", opts.brandId);
+    if (opts.brandId) {
+      q = q.eq("tender_brand_relevance.brand_id", opts.brandId);
+      // A relevance row is persisted for every tender a brand's keyword
+      // profile was ever checked against, including non-matches (so the
+      // dashboard can explain "why wasn't this relevant" later) - see
+      // relevance.ts's own doc comment: "null -> no match: NOT relevant,
+      // never surfaced as an opportunity." Without this, every brand's
+      // "Tenders" list silently included every OTHER brand's non-matches
+      // too (same generic government tenders - road construction, water
+      // infrastructure - showing up regardless of which brand's profile
+      // actually matched), which is what looked like cross-brand data
+      // leakage even though the rows were correctly brand-scoped underneath.
+      q = q.not("tender_brand_relevance.relevance", "is", null);
+    }
     if (opts.relevanceStatus) q = q.eq("tender_brand_relevance.status", opts.relevanceStatus);
     if (opts.minRelevance) q = q.in("tender_brand_relevance.relevance",
       opts.minRelevance === "high" ? ["high"] : opts.minRelevance === "medium" ? ["high", "medium"] : ["high", "medium", "low"]);
