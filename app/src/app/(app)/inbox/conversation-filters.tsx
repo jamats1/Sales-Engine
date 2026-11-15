@@ -21,7 +21,7 @@ export function CampaignFilter({
         if (e.target.value) params.set("campaignId", e.target.value);
         router.push(`${basePath}${params.toString() ? `?${params.toString()}` : ""}`);
       }}
-      className="h-8 flex-1 rounded-md border border-input bg-background px-2 text-[12.5px]"
+      className="h-8 w-full min-w-0 rounded-md border border-input bg-background px-2 text-[12.5px]"
     >
       <option value="">All campaigns</option>
       {campaigns.map((c) => (
