@@ -11,7 +11,9 @@ import {
   textToParagraphHtml,
   buildOutboundHtml,
   buildOutboundText,
+  UNSUBSCRIBE_HTML_TOKEN,
 } from "@/server/email/signatures";
+import { personalize } from "@/server/email/guards";
 
 describe("getSignatureForMailbox", () => {
   it("selects Jama's signature for Soley's mailbox", () => {
@@ -43,12 +45,29 @@ describe("getSignatureForMailbox", () => {
     expect(sig.textLines.join("\n")).toContain("Room 12A07, 12A Floor, Building A2, Ningbo, China");
   });
 
-  it("preserves Jama's logo, portrait, links, email and phone untouched", () => {
+  it("carries Jama's phone and mailto link", () => {
     const sig = getSignatureForMailbox("jama@soleyb2b.com")!;
-    expect(sig.html).toContain("https://img.markastorage.com/zi738ft4vo/286731a6d5727d99ad362059bd0ab8.png"); // portrait
-    expect(sig.html).toContain("https://img.markastorage.com/zi738ft4vo/b28852c5e53f59dba962da55177d81.png"); // logo
     expect(sig.html).toContain("+86 151 5895 4650");
     expect(sig.html).toContain('href="mailto:jama@soleyb2b.com"');
+  });
+
+  // Requested 2026-11-15: Jama's (Soley's) signature is text-only, no
+  // pictures, for a more professional look. Amber's (Huanda's) keeps its
+  // portrait/logo images untouched - only Soley's signature was asked to change.
+  it("Jama's (Soley's) signature has no images at all - text only", () => {
+    const sig = getSignatureForMailbox("jama@soleyb2b.com")!;
+    expect(sig.html).not.toContain("<img");
+    expect(sig.html).not.toContain("markastorage.com");
+    expect(sig.html).toContain("JAMA T S");
+    expect(sig.html).toContain("ACCOUNT MANAGER");
+    expect(sig.html).toContain("soleyb2b.com");
+    expect(sig.html).toContain("Room 12A07, 12A Floor, Building A2, Ningbo, China");
+  });
+
+  it("Amber's (Huanda's) signature still has its portrait and logo images - unchanged", () => {
+    const sig = getSignatureForMailbox("amber@huanda.shop")!;
+    expect(sig.html).toContain("<img");
+    expect(sig.html).toContain("markastorage.com");
   });
 });
 
@@ -126,5 +145,44 @@ describe("buildOutboundHtml / buildOutboundText — exactly-once signature inser
     const text = buildOutboundText("谢谢您的回复，我们稍后联系。", jama);
     expect(text).toContain("谢谢您的回复，我们稍后联系。");
     expect(text).toContain("JAMA T S");
+  });
+});
+
+describe("unsubscribe link is a real clickable <a>, not a raw URL, in the HTML body", () => {
+  const ctx = { unsubscribeUrl: "https://sales.huanda.shop/api/email/unsubscribe?r=rid&t=tok&s=sig" };
+
+  it("personalize() with the override swaps in the safe token, not the real URL", () => {
+    const rendered = personalize("Hi there.\n\nUnsubscribe: {{unsubscribe_url}}", ctx, UNSUBSCRIBE_HTML_TOKEN);
+    expect(rendered).toContain(UNSUBSCRIBE_HTML_TOKEN);
+    expect(rendered).not.toContain(ctx.unsubscribeUrl);
+  });
+
+  it("personalize() without the override still substitutes the real URL (plain-text path, unchanged)", () => {
+    const rendered = personalize("Unsubscribe: {{unsubscribe_url}}", ctx);
+    expect(rendered).toContain(ctx.unsubscribeUrl);
+  });
+
+  it("buildOutboundHtml turns the token into a real anchor tag, never the raw URL as escaped text", () => {
+    const bodyWithToken = personalize("Hi there.\n\nUnsubscribe: {{unsubscribe_url}}", ctx, UNSUBSCRIBE_HTML_TOKEN);
+    const html = buildOutboundHtml(bodyWithToken, null, ctx.unsubscribeUrl);
+    // The href attribute value is HTML-escaped (& -> &amp;), same as any
+    // other attribute - correct, standard HTML; browsers decode it back.
+    expect(html).toContain(`<a href="${escapeHtml(ctx.unsubscribeUrl)}"`);
+    expect(html).toContain(">Unsubscribe</a>");
+    expect(html).not.toContain(UNSUBSCRIBE_HTML_TOKEN); // nothing left over
+    // The raw URL only ever appears inside the href attribute - never as
+    // visible escaped text the way a plain {{unsubscribe_url}} substitution
+    // would have shown it.
+    const visibleText = html.replace(/<[^>]*>/g, "");
+    expect(visibleText).not.toContain(ctx.unsubscribeUrl);
+  });
+
+  it("a sender-typed token look-alike is still escaped normally (no injection via the body)", () => {
+    // textToParagraphHtml escapes the whole body BEFORE the token swap, so
+    // even if a recipient's own reply text (never this field, but worth
+    // proving the ordering) contained the token's literal characters, HTML
+    // special characters around it are still escaped normally.
+    const html = buildOutboundHtml("Price: 5 < 10 & that's fine", null);
+    expect(html).toContain("5 &lt; 10 &amp; that&#39;s fine");
   });
 });

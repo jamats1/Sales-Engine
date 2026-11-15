@@ -119,7 +119,14 @@ export interface PersonalizationContext {
   catalogUrl?: string | null;
 }
 
-export function personalize(template: string, ctx: PersonalizationContext): string {
+/**
+ * `unsubscribeOverride`, when given, replaces the real unsubscribe URL in
+ * {{unsubscribe_url}} - used only to swap in a safe placeholder token for
+ * the HTML build (see UNSUBSCRIBE_HTML_TOKEN in signatures.ts), so it can
+ * survive this string's later HTML-escaping and be turned into a real
+ * clickable link afterward instead of showing the raw URL as plain text.
+ */
+export function personalize(template: string, ctx: PersonalizationContext, unsubscribeOverride?: string): string {
   const map: Record<string, string | undefined> = {
     first_name: ctx.firstName ?? undefined,
     full_name: ctx.fullName ?? undefined,
@@ -130,11 +137,11 @@ export function personalize(template: string, ctx: PersonalizationContext): stri
     industry: ctx.industry ?? undefined,
     country: ctx.country ?? undefined,
     website: ctx.website ?? undefined,
-    unsubscribe_url: ctx.unsubscribeUrl,
+    unsubscribe_url: unsubscribeOverride ?? ctx.unsubscribeUrl,
     catalog_url: ctx.catalogUrl ?? undefined,
   };
   return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (raw, key: string) => {
-    if (key === "unsubscribe_url") return ctx.unsubscribeUrl;
+    if (key === "unsubscribe_url") return unsubscribeOverride ?? ctx.unsubscribeUrl;
     const value = map[key];
     return value === undefined || value === null ? raw : value; // never fabricate
   });

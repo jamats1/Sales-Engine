@@ -4,7 +4,7 @@ import { getRepository } from "@/server/db";
 import { decryptSecrets } from "./crypto";
 import { getAdapter, setTokenRotationHook } from "./adapters";
 import { evaluateSend, personalize, classifySendError, type PersonalizationContext } from "./guards";
-import { getSignatureForMailbox, buildOutboundHtml, buildOutboundText } from "./signatures";
+import { getSignatureForMailbox, buildOutboundHtml, buildOutboundText, UNSUBSCRIBE_HTML_TOKEN } from "./signatures";
 import type { EmailCampaign, EmailCampaignRecipient } from "./types";
 import type { MailboxSecrets } from "./types";
 
@@ -203,6 +203,11 @@ export async function sendCampaignStep(
   };
   const subject = personalize(step!.subject, ctx);
   const body = personalize(step!.body, ctx);
+  // HTML gets the token in place of the real URL - buildOutboundHtml turns
+  // it into a real "Unsubscribe" link after escaping, instead of the raw,
+  // long tracking URL showing up as plain text. The plain-text part keeps
+  // the real URL (unchanged, via `body` above) - plain text has no links.
+  const bodyForHtml = personalize(step!.body, ctx, UNSUBSCRIBE_HTML_TOKEN);
   const rfcId = `<ai-sales-${recipient.id}-${recipient.currentStep}@${mailbox!.emailAddress.split("@")[1] ?? "local"}>`;
 
   // Crash recovery: this exact step's Message-ID is deterministic. If a
@@ -238,7 +243,8 @@ export async function sendCampaignStep(
     const signature = getSignatureForMailbox(mailbox!.emailAddress);
     const adapter = getAdapter(mailbox!, secrets);
     const { providerMessageId } = await adapter.send({
-      to, subject, text: buildOutboundText(body, signature), html: buildOutboundHtml(body, signature),
+      to, subject, text: buildOutboundText(body, signature),
+      html: buildOutboundHtml(bodyForHtml, signature, ctx.unsubscribeUrl),
       headers: { "Message-ID": rfcId, "X-AI-Sales-Campaign": campaign.id, "X-AI-Sales-Recipient": recipient.id },
     });
 
