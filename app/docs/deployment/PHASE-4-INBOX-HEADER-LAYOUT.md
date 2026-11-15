@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-15
 **Branch:** `feature/phase4-inbox-header-layout`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval.
+**Status: DEPLOYED and verified, 2026-11-15.** No migration needed. `ai-sales` restarted (100→101, new pid 1782278); `ai-sales-mailer` was also restarted as part of the same batched deploy (16→17) though this fix doesn't touch any mailer-path code. HTTP 200, BUILD_ID confirmed, no new errors. The four unrelated PM2 processes were untouched.
 
 ## What was reported
 

@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-15
 **Branch:** `feature/phase4-signature-unsubscribe-link`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval.
+**Status: DEPLOYED and verified, 2026-11-15.** No migration needed. `ai-sales` restarted (100→101, new pid 1782278); `ai-sales-mailer` restarted (16→17, new pid 1782373, 65s kill-timeout, needed since it's the process that actually composes and sends campaign emails). HTTP 200, BUILD_ID confirmed, mailer's own log showed a clean `[email-worker] stopped` / `[email-worker] started` cycle with no errors. The four unrelated PM2 processes were untouched.
 
 ## What was asked
 

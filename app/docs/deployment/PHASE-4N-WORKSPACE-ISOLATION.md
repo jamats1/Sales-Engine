@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-15
 **Branch:** `feature/phase4-workspace-isolation`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval.
+**Status: DEPLOYED and verified, 2026-11-15.** No migration needed. `ai-sales` restarted (100→101, new pid 1782278); `ai-sales-mailer` restarted (16→17, new pid 1782373, 65s kill-timeout) since it shares the same source tree even though this fix doesn't touch any mailer-path logic. HTTP 200, BUILD_ID confirmed, no new errors; the four unrelated PM2 processes (`soley-b2b`, `yiwu-wax`, `zhixin`, `huanda-shop`) were untouched (same pids/restart counts before and after). Checked real production data for the supplier-registration-relevance fix (Bug 2): both real brands currently have zero rows in `supplier_registration_brand_relevance` (feature not yet used in production), so there was nothing to clean up — it will behave correctly from the first real use.
 
 ## What this closes
 
