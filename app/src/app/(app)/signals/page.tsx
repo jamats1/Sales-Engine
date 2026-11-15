@@ -124,7 +124,7 @@ export default async function SignalsPage({ searchParams }: { searchParams: Prom
                         <XCircle className="h-3.5 w-3.5 text-muted-foreground" />
                       );
                     return (
-                      <tr key={s.id} className="align-top">
+                      <tr key={s.id}>
                         <td className="whitespace-nowrap pl-3 text-xs text-muted-foreground tabular-nums">{formatDate(s.detectedAt)}</td>
                         <td>
                           <Link href={`/companies/${s.companyId}`} className="text-[13px] text-primary hover:underline">

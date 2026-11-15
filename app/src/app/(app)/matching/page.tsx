@@ -5,6 +5,7 @@ import { setSupplierMatchStatusAction } from "@/server/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { CheckCircle2, XCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -83,62 +84,66 @@ export default async function MatchingPage({ searchParams }: { searchParams: Pro
               against product requirements.
             </p>
           ) : (
-            <table className="w-full text-sm">
+            <table className="data-table">
               <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-6 font-medium">Manufacturer</th>
-                  <th className="font-medium">Requirement</th>
-                  <th className="font-medium">Score</th>
-                  <th className="font-medium">Price</th>
-                  <th className="font-medium">Notes</th>
-                  <th className="font-medium">Status</th>
-                  {canEdit && <th className="pr-6 font-medium">Actions</th>}
+                <tr>
+                  <th className="pl-3">Manufacturer</th>
+                  <th>Requirement</th>
+                  <th>Score</th>
+                  <th>Price</th>
+                  <th>Notes</th>
+                  <th>Status</th>
+                  {canEdit && <th className="pr-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody>
                 {matches.items.map((m) => (
-                  <tr key={m.id} className="border-b align-top last:border-0">
-                    <td className="max-w-44 py-2 pl-6">
+                  <tr key={m.id}>
+                    <td className="max-w-44 pl-3">
                       <Link href={`/companies/${m.manufacturerCompanyId}`} className="font-medium text-primary hover:underline">
                         {companyName.get(m.manufacturerCompanyId) ?? "manufacturer"}
                       </Link>
                     </td>
-                    <td className="max-w-52 pr-3 text-xs text-muted-foreground">
+                    <td className="max-w-52 text-xs text-muted-foreground">
                       {reqDesc.get(m.requirementId) ?? "requirement"}
                     </td>
-                    <td className="pr-3">
+                    <td>
                       {m.matchScore !== null ? (
                         <Badge variant={m.matchScore >= 70 ? "success" : m.matchScore >= 45 ? "default" : "secondary"}>
                           {m.matchScore.toFixed(0)}
                         </Badge>
                       ) : <span className="text-xs text-muted-foreground">—</span>}
                     </td>
-                    <td className="pr-3 text-xs">
+                    <td className="text-xs">
                       {m.pricePosition && m.pricePosition !== "unknown"
                         ? m.pricePosition.replaceAll("_", " ")
                         : <span className="text-muted-foreground">unknown</span>}
                     </td>
-                    <td className="max-w-56 pr-3 text-xs text-muted-foreground">
+                    <td className="max-w-56 text-xs text-muted-foreground">
                       {m.qualityNotes && <div>{m.qualityNotes}</div>}
                       {m.complianceNotes && <div className="text-amber-600">{m.complianceNotes}</div>}
                       {m.deliveryNotes && <div>{m.deliveryNotes}</div>}
                     </td>
-                    <td className="pr-3">
+                    <td>
                       <Badge variant={m.status === "accepted" ? "success" : m.status === "dismissed" ? "destructive" : m.status === "new" ? "warning" : "outline"}>
                         {m.status}
                       </Badge>
                     </td>
                     {canEdit && (
-                      <td className="whitespace-nowrap pr-6">
-                        <div className="flex gap-1">
+                      <td className="whitespace-nowrap pr-3 text-right">
+                        <div className="flex items-center justify-end gap-1">
                           {m.status !== "accepted" && (
                             <form action={review.bind(null, m.id, "accepted")}>
-                              <Button size="sm" variant="ghost">Accept</Button>
+                              <Button size="sm" variant="outline" className="h-7 text-[11px] px-2">
+                                <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Accept
+                              </Button>
                             </form>
                           )}
                           {m.status !== "dismissed" && (
                             <form action={review.bind(null, m.id, "dismissed")}>
-                              <Button size="sm" variant="ghost">Dismiss</Button>
+                              <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2">
+                                <XCircle className="mr-1 h-3 w-3" /> Dismiss
+                              </Button>
                             </form>
                           )}
                         </div>
@@ -161,29 +166,29 @@ export default async function MatchingPage({ searchParams }: { searchParams: Pro
           {capabilities.length === 0 ? (
             <p className="p-6 text-sm text-muted-foreground">No capabilities seeded yet.</p>
           ) : (
-            <table className="w-full text-sm">
+            <table className="data-table">
               <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-6 font-medium">Company</th>
-                  <th className="font-medium">Category</th>
-                  <th className="font-medium">Certifications</th>
-                  <th className="font-medium">MOQ</th>
-                  <th className="font-medium">Lead time</th>
-                  <th className="font-medium">Exports</th>
+                <tr>
+                  <th className="pl-3">Company</th>
+                  <th>Category</th>
+                  <th>Certifications</th>
+                  <th>MOQ</th>
+                  <th>Lead time</th>
+                  <th>Exports</th>
                 </tr>
               </thead>
               <tbody>
                 {capabilities.map((c) => (
-                  <tr key={c.id} className="border-b last:border-0">
-                    <td className="py-2 pl-6">
+                  <tr key={c.id}>
+                    <td className="pl-3">
                       <Link href={`/companies/${c.companyId}`} className="text-primary hover:underline">
                         {companyName.get(c.companyId) ?? "company"}
                       </Link>
                     </td>
-                    <td className="pr-3 text-xs">{c.categorySlug}</td>
-                    <td className="pr-3 text-xs">{c.attributes.certifications?.join(", ") || "—"}</td>
-                    <td className="pr-3 text-xs">{c.attributes.moq ?? "—"}{c.attributes.moqUnit ? ` ${c.attributes.moqUnit}` : ""}</td>
-                    <td className="pr-3 text-xs">{c.attributes.leadTimeDays != null ? `${c.attributes.leadTimeDays}d` : "—"}</td>
+                    <td className="text-xs">{c.categorySlug}</td>
+                    <td className="text-xs">{c.attributes.certifications?.join(", ") || "—"}</td>
+                    <td className="text-xs">{c.attributes.moq ?? "—"}{c.attributes.moqUnit ? ` ${c.attributes.moqUnit}` : ""}</td>
+                    <td className="text-xs">{c.attributes.leadTimeDays != null ? `${c.attributes.leadTimeDays}d` : "—"}</td>
                     <td className="text-xs">{c.attributes.exportCountries?.join(", ") || "—"}</td>
                   </tr>
                 ))}
