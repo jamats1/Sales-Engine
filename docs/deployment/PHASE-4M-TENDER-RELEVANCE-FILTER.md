@@ -1,8 +1,8 @@
 # Phase 4M — Stop showing other brands' non-matching tenders
 
 **Date:** 2026-11-15
-**Candidate branch:** `feature/phase4-tender-relevance-filter`, built and tested in isolated worktree `releases/phase4-tender-relevance-filter/app`.
-**Status: NOT DEPLOYED.** Built, tested, and verified in isolation only. Production untouched.
+**Deployed commit:** merge of `feature/phase4-tender-relevance-filter` into the deployment branch.
+**Status: DEPLOYED and verified, 2026-11-15.** No migration needed. `ai-sales` restarted (99→100, new pid 1716615); `ai-sales-mailer` left untouched. HTTP 200, BUILD_ID confirmed, no new errors. The 5 existing stale "low" rows (3 Soley, 2 Huanda) were recomputed against production immediately after deploying — all 5 now correctly resolve to no match; confirmed zero "low" rows remain for either brand, and every row's human review status (48 "new," 42 "accepted" across the whole table) is untouched.
 
 ## What this closes
 
