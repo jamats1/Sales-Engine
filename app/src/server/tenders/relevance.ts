@@ -7,8 +7,11 @@
  * deliberately conservative:
  *
  *  - high   → strong keyword in the TITLE (the buyer is asking for our product)
- *  - medium → strong keyword only in description/category, or 2+ weak signals
- *  - low    → a single weak signal (generic words like "supply", "equipment")
+ *  - medium → strong keyword in description/category
+ *  - low    → reserved for a genuinely weaker-but-real topical signal, not
+ *             currently produced by this matcher (modifier words like
+ *             "supply", "framework" never decide relevance alone, however
+ *             many appear - generic procurement boilerplate, not a signal)
  *  - null   → no match: NOT relevant, never surfaced as an opportunity
  *
  * "Do not assume every tender is relevant simply because a keyword appears":
@@ -156,10 +159,19 @@ export function matchTender(
 
   const modifierHits = profile.modifiers.filter((m) => matches(title, m) || matches(body, m));
 
+  // NOTE: matchedCategories.length > 0 is only ever true when titleHits or
+  // bodyHits is already > 0 (that's the only place categories get pushed,
+  // right above) - so a branch here checking matchedCategories again would
+  // be unreachable, and a branch checking modifierHits alone (removed)
+  // violates TenderKeywordProfile's own contract that modifiers "never
+  // match alone". Confirmed on real data: that removed branch produced
+  // "low" relevance for tenders with ZERO topical match whenever 2+ generic
+  // procurement-boilerplate phrases ("supply and delivery", "period",
+  // "framework") happened to appear - true of nearly any public tender
+  // regardless of subject, so it was pure noise, not a real weak signal.
   let relevance: TenderMatch["relevance"] = null;
   if (titleHits > 0) relevance = "high";
-  else if (bodyHits > 0 || (matchedCategories.length > 0 && modifierHits.length > 0)) relevance = "medium";
-  else if (modifierHits.length >= 2) relevance = "low";
+  else if (bodyHits > 0) relevance = "medium";
 
   if (relevance === null) {
     return { matchedCategories: [], matchedKeywords: [], relevance: null, explanation: null };
