@@ -9,8 +9,15 @@ export const dynamic = "force-dynamic";
 
 export default async function BusinessesPage() {
   const ctx = await requireAppContext();
-  const repo = getRepository();
-  const brands = await repo.listBrands();
+  // repo.listBrands() returns EVERY business on the whole platform - this
+  // page must only ever show the ones the viewer actually belongs to.
+  // Previously showed every business to every signed-in user, with a
+  // "Manage" link gated only on the viewer's role in their own currently-
+  // active brand - so an admin of one business could open and edit a
+  // completely unrelated one just by clicking the link this page itself
+  // rendered for it. Each row's own real membership (ctx.brands) decides
+  // both whether it appears at all and whether "Manage" shows.
+  const brands = ctx.brands;
   const isAdmin = ctx.brand.role === "admin";
 
   return (

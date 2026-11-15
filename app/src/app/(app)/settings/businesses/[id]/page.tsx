@@ -8,12 +8,21 @@ export const dynamic = "force-dynamic";
 
 export default async function BusinessDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const ctx = await requireAppContext();
-  if (ctx.brand.role !== "admin") {
+  const { id } = await params;
+  // Must check the viewer's membership in THIS business (id), not their role
+  // in whichever business happens to be active in their session - otherwise
+  // an admin of one business could open (and the matching action fix means
+  // only "open," not "edit") any other business's settings page just by
+  // typing its id into the URL. A non-member gets the same 404 as a
+  // nonexistent id, so this page never confirms which ids are real
+  // businesses to someone outside them.
+  const membership = ctx.brands.find((b) => b.id === id);
+  if (!membership) notFound();
+  if (membership.role !== "admin") {
     return (
       <p className="text-sm text-muted-foreground">Administrator role required.</p>
     );
   }
-  const { id } = await params;
   const repo = getRepository();
   const brand = await repo.getBrand(id);
   if (!brand) notFound();

@@ -17,9 +17,23 @@ import {
  * allowlist membership alone never grants admin.
  */
 
-async function requireBusinessAdmin() {
+/**
+ * Verifies the caller is an admin of the SPECIFIC business being acted on -
+ * not just an admin of whichever business happens to be active in their
+ * session right now. Every one of these actions receives the target
+ * brandId from the client (a hidden form field / direct argument), and
+ * without this check a legitimate admin of Brand A could edit, rewrite the
+ * scoring config of, or deactivate Brand B just by visiting the URL for
+ * Brand B's settings page - which the app's own Business Management list
+ * already renders a link to for every business in the system, regardless
+ * of membership. Mirrors the membership check switchBrandAction already
+ * uses (src/server/actions.ts) for the same reason.
+ */
+async function requireBusinessAdmin(brandId: string) {
   const ctx = await requireActionContext();
-  if (ctx.brand.role !== "admin") throw new Error("Administrator role required.");
+  const membership = ctx.brands.find((b) => b.id === brandId);
+  if (!membership) throw new Error("You are not a member of that business.");
+  if (membership.role !== "admin") throw new Error("Administrator role required.");
   return ctx;
 }
 
@@ -48,7 +62,13 @@ export async function createBusinessAction(
   _prev: { error: string | null; id?: string },
   formData: FormData,
 ): Promise<{ error: string | null; id?: string }> {
-  const ctx = await requireBusinessAdmin();
+  // Creating a brand-new business has no existing target brandId to check
+  // membership against - unlike the other actions in this file, which all
+  // operate on a specific existing business and need requireBusinessAdmin's
+  // membership check. Being an admin of the caller's own active workspace
+  // is the existing, correct bar for "may create another workspace."
+  const ctx = await requireActionContext();
+  if (ctx.brand.role !== "admin") throw new Error("Administrator role required.");
   const parsed = createBusinessSchema.safeParse({
     name: formData.get("name"),
     domain: formData.get("domain"),
@@ -93,7 +113,7 @@ export async function updateBusinessBasicsAction(
   formData: FormData,
 ): Promise<{ error: string | null }> {
   const brandId = String(formData.get("brandId") ?? "");
-  const ctx = await requireBusinessAdmin();
+  const ctx = await requireBusinessAdmin(brandId);
   const name = String(formData.get("name") ?? "").trim();
   if (name.length < 2) return { error: "Business name is required." };
   const repo = getRepository();
@@ -122,7 +142,7 @@ export async function updateBusinessProfileAction(
   formData: FormData,
 ): Promise<{ error: string | null }> {
   const brandId = String(formData.get("brandId") ?? "");
-  const ctx = await requireBusinessAdmin();
+  const ctx = await requireBusinessAdmin(brandId);
   const repo = getRepository();
   const brand = await repo.getBrand(brandId);
   if (!brand) return { error: "Business not found." };
@@ -191,7 +211,7 @@ export async function setBusinessActiveAction(
   brandId: string,
   active: boolean,
 ): Promise<{ error: string | null }> {
-  const ctx = await requireBusinessAdmin();
+  const ctx = await requireBusinessAdmin(brandId);
   const repo = getRepository();
   const brand = await repo.getBrand(brandId);
   if (!brand) return { error: "Business not found." };

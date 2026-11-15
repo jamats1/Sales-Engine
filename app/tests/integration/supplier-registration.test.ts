@@ -137,8 +137,13 @@ describe("per-brand relevance: both / one / neither, preserved decisions", () =>
     // Brand isolation in listing
     const sList = await repo.listRegistrationOpportunities({ brandId: soley.id, countryCode: "ZW" });
     expect(sList.items[0]!.relevance?.brandId).toBe(soley.id);
+    // Huanda's own assessment of this opportunity is null ("no category
+    // overlap") - never a real match - so it's excluded from Huanda's
+    // listing even when filtering to the "dismissed" status, mirroring the
+    // tenders fix (Phase 4M): a relevance row that was never a match is
+    // never surfaced as an opportunity, status notwithstanding.
     const hList = await repo.listRegistrationOpportunities({ brandId: huanda.id, relevanceStatus: "dismissed" });
-    expect(hList.items.some((i) => i.id === opportunity.id)).toBe(true);
+    expect(hList.items.some((i) => i.id === opportunity.id)).toBe(false);
   });
 });
 

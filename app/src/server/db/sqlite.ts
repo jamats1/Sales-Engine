@@ -1354,7 +1354,15 @@ export class SqliteRepository implements Repository {
   async listRegistrationOpportunities(q: RegistrationListQuery) {
     const where: string[] = [];
     const params: (string | number)[] = [];
-    if (q.brandId) { where.push("br.brand_id = ?"); params.push(q.brandId); }
+    if (q.brandId) {
+      where.push("br.brand_id = ?");
+      params.push(q.brandId);
+      // Mirrors the listTenders fix (Phase 4M): a relevance row is kept for
+      // every opportunity ever checked against a brand's profile, including
+      // non-matches, so without this a brand's list silently included every
+      // opportunity it was ever checked against regardless of match.
+      where.push("br.relevance IS NOT NULL");
+    }
     if (q.region) { where.push("o.region = ?"); params.push(q.region); }
     if (q.countryCode) { where.push("o.country_code = ?"); params.push(q.countryCode); }
     if (q.eligibilityClass) { where.push("o.eligibility_class = ?"); params.push(q.eligibilityClass); }
@@ -1382,7 +1390,7 @@ export class SqliteRepository implements Repository {
       ...sroFromRow(r),
       relevance: r.br_id ? srbrFromRow({
         id: r.br_id, opportunity_id: r.id, brand_id: r.br_brand_id,
-        matched_categories: r.br_matched_categories, relevance: r.relevance,
+        matched_categories: r.br_matched_categories, relevance: r.br_relevance,
         explanation: r.br_explanation, status: r.br_status,
         created_at: r.br_created_at, updated_at: r.br_updated_at,
       }) : null,

@@ -1459,7 +1459,14 @@ export class SupabaseRepository implements Repository {
       query = this.sb.from("supplier_registration_opportunities")
         .select("*, supplier_registration_brand_relevance!inner(*)", { count: "exact" });
     }
-    if (q.brandId) query = query.eq("supplier_registration_brand_relevance.brand_id", q.brandId);
+    if (q.brandId) {
+      query = query.eq("supplier_registration_brand_relevance.brand_id", q.brandId);
+      // Same fix as listTenders above: a relevance row is kept for every
+      // opportunity ever checked against a brand's profile, including
+      // non-matches, so without this a brand's list silently included every
+      // opportunity it was ever checked against regardless of match.
+      query = query.not("supplier_registration_brand_relevance.relevance", "is", null);
+    }
     if (q.relevanceStatus) query = query.eq("supplier_registration_brand_relevance.status", q.relevanceStatus);
     if (q.minRelevance) query = query.in("supplier_registration_brand_relevance.relevance",
       q.minRelevance === "high" ? ["high"] : q.minRelevance === "medium" ? ["high", "medium"] : ["high", "medium", "low"]);
