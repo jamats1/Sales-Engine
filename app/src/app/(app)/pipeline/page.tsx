@@ -135,7 +135,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
                 </thead>
                 <tbody>
                   {filtered.items.map((o) => (
-                    <tr key={o.id} className="align-top">
+                    <tr key={o.id}>
                       <td className="pl-3 max-w-48">
                         <Link href={`/companies/${o.buyerCompanyId}`} className="text-[13px] font-medium text-primary hover:underline">
                           {companyName.get(o.buyerCompanyId) ?? "Unknown buyer"}
@@ -195,7 +195,9 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
                                   <option key={s} value={s}>{s.replaceAll("_", " ")}</option>
                                 ))}
                               </select>
-                              <Button size="sm" variant="ghost" className="h-7 px-2 text-[11px]">Move</Button>
+                              <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]">
+                                <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Move
+                              </Button>
                             </form>
                           )}
                         </td>

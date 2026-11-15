@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import { TenderDiscoveryForm, GdeltMonitorForm } from "./run-forms";
+import { CheckCircle2, XCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -216,18 +217,18 @@ export default async function ProcurementPage({ searchParams }: { searchParams: 
               No tenders match. Run tender discovery above to pull the public portals.
             </p>
           ) : (
-            <table className="w-full text-sm">
+            <table className="data-table">
               <thead>
-                <tr className="border-b text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-6 font-medium">Closing</th>
-                  <th className="font-medium">Tender</th>
-                  <th className="font-medium">Issuer</th>
-                  <th className="font-medium">Fit</th>
-                  <th className="font-medium">Qualification</th>
-                  <th className="font-medium">Contact</th>
-                  <th className="font-medium">Evidence</th>
-                  <th className="font-medium">Queue</th>
-                  {canEdit && <th className="pr-6 font-medium">Actions</th>}
+                <tr>
+                  <th className="pl-3">Closing</th>
+                  <th>Tender</th>
+                  <th>Issuer</th>
+                  <th>Fit</th>
+                  <th>Qualification</th>
+                  <th>Contact</th>
+                  <th>Evidence</th>
+                  <th>Queue</th>
+                  {canEdit && <th className="pr-3 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody>
@@ -236,26 +237,26 @@ export default async function ProcurementPage({ searchParams }: { searchParams: 
                     brandCountries: brandCountries(ctx.brand),
                   });
                   return (
-                    <tr key={t.id} className="border-b align-top last:border-0">
-                      <td className="whitespace-nowrap py-2 pl-6 text-xs">
+                    <tr key={t.id}>
+                      <td className="whitespace-nowrap pl-3 text-xs">
                         {t.closingAt ? formatDate(t.closingAt) : "—"}
                         {t.closingAt && new Date(t.closingAt).getTime() - now < 14 * DAY && new Date(t.closingAt).getTime() > now && (
                           <Badge variant="warning" className="ml-1">soon</Badge>
                         )}
                       </td>
-                      <td className="max-w-72 pr-3">
+                      <td className="max-w-72">
                         <div className="font-medium">{t.title}</div>
                         <div className="text-xs text-muted-foreground">
                           {t.tenderRef ?? t.portalTenderId} · {t.portal}{t.category ? ` · ${t.category}` : ""}
                         </div>
                       </td>
-                      <td className="max-w-44 pr-3 text-xs">
+                      <td className="max-w-44 text-xs">
                         {t.companyId && t.companyName ? (
                           <Link href={`/companies/${t.companyId}`} className="text-primary hover:underline">{t.companyName}</Link>
                         ) : t.procuringEntity}
                         <div className="text-muted-foreground">{t.countryCode ?? "—"}{t.province ? ` · ${t.province}` : ""}</div>
                       </td>
-                      <td className="pr-3">
+                      <td>
                         {t.relevance?.relevance ? (
                           <Badge variant={t.relevance.relevance === "high" ? "success" : t.relevance.relevance === "medium" ? "default" : "secondary"}>
                             {t.relevance.relevance}
@@ -265,7 +266,7 @@ export default async function ProcurementPage({ searchParams }: { searchParams: 
                           <div className="mt-0.5 text-xs capitalize text-muted-foreground">{t.relevance.matchedCategories[0]}</div>
                         )}
                       </td>
-                      <td className="pr-3 text-xs text-muted-foreground">
+                      <td className="text-xs text-muted-foreground">
                         {assessment.knownDimensions}/7 known
                         <div className="mt-0.5 flex gap-1">
                           {(["productRelevance", "activePurchasing", "deadline"] as const).map((d) => (
@@ -273,32 +274,36 @@ export default async function ProcurementPage({ searchParams }: { searchParams: 
                           ))}
                         </div>
                       </td>
-                      <td className="max-w-40 pr-3 text-xs">
+                      <td className="max-w-40 text-xs">
                         {t.contactName && <div>{t.contactName}</div>}
                         {t.contactEmail && <div className="truncate text-muted-foreground">{t.contactEmail}</div>}
                         {!t.contactName && !t.contactEmail && <span className="text-muted-foreground">—</span>}
                       </td>
-                      <td className="pr-3 text-xs">
+                      <td className="text-xs">
                         {t.tenderUrl ? (
                           <a href={t.tenderUrl} target="_blank" rel="noreferrer" className="text-primary hover:underline">tender ↗</a>
                         ) : (
                           <span className="text-muted-foreground" title="No per-tender public URL; record came from the portal listing API">portal API</span>
                         )}
                       </td>
-                      <td className="pr-3">
+                      <td>
                         <Badge variant={t.relevance?.status === "new" ? "warning" : "outline"}>
                           {t.relevance?.status ?? "—"}
                         </Badge>
                       </td>
                       {canEdit && (
-                        <td className="whitespace-nowrap pr-6">
+                        <td className="whitespace-nowrap pr-3 text-right">
                           {t.relevance && (
-                            <div className="flex gap-1">
+                            <div className="flex items-center justify-end gap-1">
                               <form action={reviewAction.bind(null, t.relevance.id, "accepted")}>
-                                <Button size="sm" variant="ghost">Accept</Button>
+                                <Button size="sm" variant="outline" className="h-7 text-[11px] px-2">
+                                  <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Accept
+                                </Button>
                               </form>
                               <form action={reviewAction.bind(null, t.relevance.id, "dismissed")}>
-                                <Button size="sm" variant="ghost">Dismiss</Button>
+                                <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2">
+                                  <XCircle className="mr-1 h-3 w-3" /> Dismiss
+                                </Button>
                               </form>
                             </div>
                           )}
@@ -348,12 +353,16 @@ export default async function ProcurementPage({ searchParams }: { searchParams: 
                 </div>
               </div>
               {canEdit && t.relevance && (
-                <div className="flex shrink-0 gap-1">
+                <div className="flex shrink-0 items-center gap-1">
                   <form action={reviewAction.bind(null, t.relevance.id, "accepted")}>
-                    <Button size="sm" variant="outline">Accept</Button>
+                    <Button size="sm" variant="outline" className="h-7 text-[11px] px-2">
+                      <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Accept
+                    </Button>
                   </form>
                   <form action={reviewAction.bind(null, t.relevance.id, "dismissed")}>
-                    <Button size="sm" variant="ghost">Dismiss</Button>
+                    <Button size="sm" variant="ghost" className="h-7 text-[11px] px-2">
+                      <XCircle className="mr-1 h-3 w-3" /> Dismiss
+                    </Button>
                   </form>
                 </div>
               )}
