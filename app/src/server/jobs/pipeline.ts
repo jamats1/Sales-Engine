@@ -217,6 +217,13 @@ async function scoreAndLink(
   }
 
   // ── Fit scoring (deterministic, reproducible) ──
+  // When the job targets a specific ICP segment, score against that
+  // segment's own definition instead of the brand's default targetConfig
+  // (see fitScore.ts) - this is what makes defining a segment actually
+  // change which companies qualify, instead of being pure bookkeeping.
+  const segment = job.filters.icpSegmentId
+    ? await repo.getIcpSegment(brand.id, job.filters.icpSegmentId)
+    : null;
   const explanation = computeFitScore({
     company: {
       displayName: company.displayName, countryCode: company.countryCode ?? null,
@@ -227,6 +234,7 @@ async function scoreAndLink(
     evidenceSnippets: snippets,
     evidenceCount,
     websiteReachable,
+    ...(segment ? { segment } : {}),
   });
 
   // fit-1.1.0: the buyer-relevance gate routes capped companies to review —
@@ -258,7 +266,7 @@ async function scoreAndLink(
   // mapped deterministically; contact/commercial dimensions stay null).
   const { mapFitScoreToQualification, toNewQualificationScore } = await import("@/server/scoring/qualification");
   await repo.recordQualificationScore(
-    toNewQualificationScore(brand.id, company.id, mapFitScoreToQualification(explanation)),
+    toNewQualificationScore(brand.id, company.id, mapFitScoreToQualification(explanation), segment?.id ?? null),
   );
   return { needsReview, reviewReason };
 }

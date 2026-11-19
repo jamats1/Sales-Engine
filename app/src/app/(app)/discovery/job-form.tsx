@@ -13,7 +13,12 @@ interface ProviderInfo {
   setupHint: string | null;
 }
 
-export function JobForm({ providers, canCreate }: { providers: ProviderInfo[]; canCreate: boolean }) {
+interface SegmentInfo {
+  id: string;
+  name: string;
+}
+
+export function JobForm({ providers, segments, canCreate }: { providers: ProviderInfo[]; segments: SegmentInfo[]; canCreate: boolean }) {
   const [state, formAction, pending] = useActionState(createDiscoveryJobAction, {
     error: null as string | null,
     jobId: null as string | null,
@@ -58,6 +63,21 @@ export function JobForm({ providers, canCreate }: { providers: ProviderInfo[]; c
         <label className="mb-1 block text-sm font-medium">Buyer type</label>
         <Input name="buyerType" placeholder="e.g. technical distributor, retail chain" />
       </div>
+
+      {segments.length > 0 && (
+        <div>
+          <label className="mb-1 block text-sm font-medium">Target segment (optional)</label>
+          <Select name="icpSegmentId" defaultValue="">
+            <option value="">None — use default targeting</option>
+            {segments.map((s) => (
+              <option key={s.id} value={s.id}>{s.name}</option>
+            ))}
+          </Select>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Scores candidates against this segment&apos;s own industries/buyer profiles/countries instead of the brand default.
+          </p>
+        </div>
+      )}
 
       <div>
         <label className="mb-1 block text-sm font-medium">Target count</label>
