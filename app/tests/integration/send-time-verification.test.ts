@@ -30,7 +30,7 @@ let repo: SqliteRepository;
 let soleyId: string;
 let mailbox: EmailMailbox;
 
-async function makeContact(email: string, name: string, emailStatus: "unknown" | "found" | "generated" | "verified" = "found") {
+async function makeContact(email: string, name: string, emailStatus: "unknown" | "found" | "generated" | "verified" | "accept_all" | "invalid" = "found") {
   const company = await repo.insertCompany({
     canonicalName: name.toLowerCase() + " co " + Math.random(), displayName: name + " Co",
     normalizedDomain: null, website: null, countryCode: "KE",
@@ -106,7 +106,7 @@ describe("sendCampaignStep: lazy send-time verification", () => {
     expect(sendMock).not.toHaveBeenCalled();
 
     // The result is cached on the contact - not just a one-off decision.
-    const after = await repo.getContactById(soleyId, contact.id);
+    const after = await repo.getContactBrief(contact.id);
     expect(after?.emailStatus).toBe("invalid");
 
     // The recipient is marked skipped, not left pending forever.
@@ -127,7 +127,7 @@ describe("sendCampaignStep: lazy send-time verification", () => {
     expect(result.ok).toBe(true);
     expect(sendMock).toHaveBeenCalledTimes(1);
 
-    const after = await repo.getContactById(soleyId, contact.id);
+    const after = await repo.getContactBrief(contact.id);
     expect(after?.emailStatus).toBe("accept_all");
   });
 
@@ -164,7 +164,7 @@ describe("sendCampaignStep: lazy send-time verification", () => {
 
     expect(result.ok).toBe(true);
     expect(sendMock).toHaveBeenCalledTimes(1);
-    const after = await repo.getContactById(soleyId, contact.id);
+    const after = await repo.getContactBrief(contact.id);
     expect(after?.emailStatus).toBe("found"); // untouched - no verification ran
   });
 });
