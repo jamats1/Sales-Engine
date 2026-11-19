@@ -23,6 +23,8 @@
     "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.45.4",
     "@types/sanitize-html": "^2.16.2",
+    "@ui-sdk/core": "^0.1.0-beta.12",
+    "@ui-sdk/react": "^0.1.0-beta.12",
     "bcryptjs": "^2.4.3",
     "browserslist": "^4.29.5",
     "caniuse-lite": "^1.0.30001823",
