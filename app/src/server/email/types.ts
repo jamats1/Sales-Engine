@@ -91,6 +91,13 @@ export interface EmailCampaign {
   scheduleAt: string | null;
   createdBy: string | null;
   createdAt: string;
+  /** Set when the health check auto-paused this campaign (status becomes
+   *  "paused" at the same time) - null for a manual pause or when never
+   *  auto-paused. Never auto-cleared; only a human resuming it clears both. */
+  autoPausedAt: string | null;
+  /** Plain-language reason shown to the user, e.g. "Bounces and
+   *  complaints reached 7.2% of 45 emails sent." Null unless autoPausedAt is set. */
+  autoPauseReason: string | null;
 }
 
 export interface EmailSequenceStep {

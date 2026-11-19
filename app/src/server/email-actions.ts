@@ -270,7 +270,14 @@ export async function setCampaignStatusAction(campaignId: string, status: string
     const { ok, reasons } = await canLaunchCampaign(campaign);
     if (!ok) return { error: "Launch check failed.", reasons };
   }
-  await repo.updateCampaign(campaignId, { status: status as never });
+  // Relaunching an auto-paused campaign clears the auto-pause record - a
+  // human has now explicitly decided to turn it back on, so it's eligible
+  // to be auto-paused again later if it's still unhealthy, instead of
+  // being permanently skipped by the "already auto-paused once" guard.
+  const clearAutoPause = status === "active" && campaign.autoPausedAt
+    ? { autoPausedAt: null, autoPauseReason: null }
+    : {};
+  await repo.updateCampaign(campaignId, { status: status as never, ...clearAutoPause });
   revalidatePath("/campaigns");
   revalidatePath(`/campaigns/${campaignId}`);
   return { error: null };

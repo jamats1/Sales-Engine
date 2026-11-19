@@ -785,10 +785,21 @@ export interface Repository {
   upsertDomain(brandId: string, domain: string): Promise<string>;
   updateDomain(id: string, patch: Partial<Pick<EmailDomain, "verified" | "spfStatus" | "dkimStatus" | "dmarcStatus" | "checkedAt">>): Promise<void>;
 
-  createCampaign(c: Omit<EmailCampaign, "id" | "createdAt"> & { id?: string }): Promise<string>;
+  createCampaign(c: Omit<EmailCampaign, "id" | "createdAt" | "autoPausedAt" | "autoPauseReason"> & { id?: string }): Promise<string>;
   getCampaign(id: string): Promise<EmailCampaign | null>;
   listCampaigns(brandId: string): Promise<EmailCampaign[]>;
   updateCampaign(id: string, patch: Partial<Omit<EmailCampaign, "id" | "brandId" | "createdAt">>): Promise<void>;
+  /**
+   * Real send volume and real bounce/complaint damage for one campaign,
+   * for the auto-pause safety check. `sent` comes from "sent" email_events
+   * (written on every successful send, regardless of ESP). `bouncedOrComplained`
+   * counts this campaign's recipients whose contact email appears in
+   * email_suppressions with reason hard_bounce/complaint - the one table
+   * both the DSN-bounce path and every provider webhook path reliably
+   * write to, unlike email_events' bounced/complaint types which aren't
+   * written by the webhook path at all.
+   */
+  getCampaignHealthStats(campaignId: string): Promise<{ sent: number; bouncedOrComplained: number }>;
 
   setSequenceSteps(campaignId: string, steps: Omit<EmailSequenceStep, "id" | "campaignId">[]): Promise<void>;
   listSequenceSteps(campaignId: string): Promise<EmailSequenceStep[]>;
