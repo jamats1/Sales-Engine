@@ -2,7 +2,9 @@
 
 **Date:** 2026-11-19
 **Branch:** `feature/free-email-verification`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval. **Requires a migration** (one new `provider_settings` row — see below).
+**Status: DEPLOYED and verified, 2026-11-19.** Migration applied to production first, verified before/after (the `free_verify` row now exists, enabled; every other `provider_settings` row untouched). `ai-sales` restarted (102→103, new pid 2210408); `ai-sales-mailer` restarted (18→19, new pid 2210471, 65s kill-timeout) — its own startup log confirms the new code is live. HTTP 200, BUILD_ID confirmed, no new errors. The four unrelated PM2 processes were untouched.
+
+Caught and fixed a real bug before this deployed: the full combined-candidate typecheck (merging this with everything else already live) caught that `tests/integration/send-time-verification.test.ts` called `getContactById`, a *private* method on `SqliteRepository` — this worktree's own earlier, isolated typecheck run had somehow not caught it (likely a stale incremental build-info cache). Fixed by switching to the already-public `getContactBrief`. A reminder that an isolated worktree's typecheck isn't the final word — the full merged-candidate check is.
 
 ## What this closes
 
