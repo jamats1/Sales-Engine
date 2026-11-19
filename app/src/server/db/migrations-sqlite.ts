@@ -1157,6 +1157,15 @@ ALTER TABLE email_campaigns ADD COLUMN auto_paused_at TEXT;
 ALTER TABLE email_campaigns ADD COLUMN auto_pause_reason TEXT;
 `,
   },
+  {
+    // Free email verification (no API key, no cost) - enabled by default,
+    // unlike hunter_verify which stays disabled until an admin sets a key.
+    version: "0017_free_email_verification",
+    sql: `
+INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabled, cost_per_call_cents, priority, notes) VALUES
+  ('free_verify', 'Free email verification (MX + disposable check)', 'verification', 'free', 1, 0, 10, 'No API key needed - DNS mail-server check + an actively-maintained disposable-domain blocklist. No live SMTP probe, so it can only confirm a real problem (invalid) or pass with "accept_all" - never claims "verified".');
+`,
+  },
 ];
 
 /**

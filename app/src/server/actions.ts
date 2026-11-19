@@ -632,28 +632,47 @@ export async function verifyContactEmailAction(formData: FormData) {
   const repo = getRepository();
   const budget = await repo.getBudgetSettings();
   const settings = await repo.listProviderSettings();
-  const verifySettings = settings.find((s) => s.provider === "hunter_verify");
+
+  // Prefer Hunter's real SMTP-backed check when an admin has actually
+  // configured and approved it - it can return a genuine "verified"
+  // status, which the free check never can (no live SMTP probe). Fall
+  // back to the free check (no key, no budget, no setup) otherwise - it
+  // only ever confirms real problems (invalid) or passes with an honest
+  // "accept_all" (mailbox existence unconfirmed), never overclaiming.
+  const hunterSettings = settings.find((s) => s.provider === "hunter_verify");
   const { HunterProvider } = await import("@/server/contacts/providers/hunter");
   const hunter = new HunterProvider();
-  if (!verifySettings?.enabled || !hunter.isConfigured() || !hunter.verifyEmail) {
-    throw new Error("Email verification is not available: enable hunter_verify and set HUNTER_API_KEY (paid, optional). Free mode continues without it.");
+  const useHunter = !!hunterSettings?.enabled && hunter.isConfigured() && !budget.freeOnly;
+
+  const providerName = useHunter ? "hunter_verify" : "free_verify";
+  const verifySettings = useHunter ? hunterSettings! : settings.find((s) => s.provider === "free_verify");
+  let verifier: { verifyEmail?: (email: string) => Promise<import("@/server/db/types").EmailVerificationResult> };
+  if (useHunter) {
+    verifier = hunter;
+  } else {
+    if (!verifySettings?.enabled) {
+      throw new Error("Email verification is not available: free_verify is disabled in Provider settings.");
+    }
+    const { FreeVerifyProvider } = await import("@/server/contacts/providers/free-verify");
+    verifier = new FreeVerifyProvider();
   }
-  if (budget.freeOnly) throw new Error("Free-only mode is on: paid verification is disabled.");
+  if (!verifier.verifyEmail) throw new Error("Verification is not available for the selected provider.");
+
   const contact = (await repo.listContacts(ctx.brand.id, { limit: 1000 })).items.find((c) => c.id === contactId);
   if (!contact?.email) throw new Error("Contact has no email to verify.");
   const started = Date.now();
   try {
-    const result = await hunter.verifyEmail(contact.email);
+    const result = await verifier.verifyEmail(contact.email);
     await repo.recordProviderAttempt({
-      brandId: ctx.brand.id, companyId: contact.companyId, provider: "hunter_verify",
+      brandId: ctx.brand.id, companyId: contact.companyId, provider: providerName,
       operation: "email_verification", status: "success", error: null,
-      calls: 1, costCents: verifySettings.costPerCallCents, results: 1,
+      calls: 1, costCents: verifySettings?.costPerCallCents ?? 0, results: 1,
       durationMs: Date.now() - started, detail: { status: result.status },
     });
     await repo.applyEmailVerification(ctx.brand.id, contactId, result);
   } catch (err) {
     await repo.recordProviderAttempt({
-      brandId: ctx.brand.id, companyId: contact.companyId, provider: "hunter_verify",
+      brandId: ctx.brand.id, companyId: contact.companyId, provider: providerName,
       operation: "email_verification", status: "failed",
       error: err instanceof Error ? err.message.slice(0, 300) : "verify error",
       calls: 1, costCents: 0, results: 0, durationMs: Date.now() - started, detail: {},

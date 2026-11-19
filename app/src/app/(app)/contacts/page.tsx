@@ -36,7 +36,12 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
     repo.listProviderSettings(),
     repo.getBudgetSettings(),
   ]);
-  const canVerify = !budget.freeOnly && !!providerSettings.find((s) => s.provider === "hunter_verify")?.enabled;
+  // The free check needs no key/budget and is enabled by default; Hunter
+  // is an optional, still-paid upgrade that additionally needs a key and
+  // isn't blocked by free-only mode's own rule (which only restricts PAID
+  // providers) - either one being enabled is enough to show "Verify".
+  const canVerify = !!providerSettings.find((s) => s.provider === "free_verify")?.enabled
+    || (!budget.freeOnly && !!providerSettings.find((s) => s.provider === "hunter_verify")?.enabled);
 
   async function reviewAction(contactId: string, status: string) {
     "use server";
