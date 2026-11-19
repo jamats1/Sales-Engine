@@ -7,7 +7,7 @@ import { ThreadActions, ReplyComposer, NoteComposer, AiBanner, MarkThreadRead, F
 import { LeadDataToggle } from "./lead-data-toggle";
 import { CopyDraftButton } from "./draft-block";
 import { TempPill, leadTemp } from "./conversation-list";
-import { Building2, ArrowLeft, Paperclip } from "lucide-react";
+import { Building2, ArrowLeft, Paperclip, Briefcase } from "lucide-react";
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -34,10 +34,14 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
   const thread = await repo.getThread(threadId);
   if (!thread || thread.brandId !== brandId) notFound();
 
-  const [messages, notes, campaign] = await Promise.all([
+  const [messages, notes, campaign, opportunity] = await Promise.all([
     repo.listMessages(threadId),
     repo.listThreadNotes(threadId),
     thread.campaignId ? repo.getCampaign(thread.campaignId) : Promise.resolve(null),
+    thread.companyId
+      ? repo.listOpportunities(brandId, { origin: "email_reply", buyerCompanyId: thread.companyId, limit: 1 })
+          .then((r) => r.items[0] ?? null)
+      : Promise.resolve(null),
   ]);
   const contact = thread.contactId ? await repo.getContactBrief(thread.contactId) : null;
   const attachmentsByMessage = new Map(
@@ -104,6 +108,15 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
          * instead, so this cluster stays aligned and collision-free at any
          * width. */}
         <div className="flex shrink-0 items-center gap-2">
+          {opportunity && (
+            <Link
+              href={`/pipeline?origin=email_reply`}
+              className="flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-[12px] font-medium text-muted-foreground hover:bg-accent hover:text-foreground"
+              title={`This reply created or advanced a pipeline opportunity (stage: ${opportunity.stage.replaceAll("_", " ")})`}
+            >
+              <Briefcase className="h-3.5 w-3.5" /> Pipeline: {opportunity.stage.replaceAll("_", " ")}
+            </Link>
+          )}
           <LeadDataToggle contact={contact} campaignName={campaign?.name ?? null} />
           <TempPill temp={leadTemp(classified?.aiClassification ?? null)} />
           <ThreadActions threadId={threadId} status={thread.status} starred={thread.starred} />

@@ -753,7 +753,7 @@ export interface Repository {
   createOpportunity(o: NewCommercialOpportunity): Promise<CommercialOpportunity>;
   findOpportunityByRequirement(brandId: string, requirementId: string): Promise<CommercialOpportunity | null>;
   getOpportunity(brandId: string, id: string): Promise<CommercialOpportunity | null>;
-  listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; limit?: number; offset?: number }): Promise<{ items: CommercialOpportunity[]; total: number }>;
+  listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; buyerCompanyId?: string; limit?: number; offset?: number }): Promise<{ items: CommercialOpportunity[]; total: number }>;
   /** Service-controlled patch; stage changes go through the pipeline service
    *  which also logs an event + humanDecisionAt. */
   updateOpportunity(brandId: string, id: string, patch: OpportunityPatch): Promise<CommercialOpportunity | null>;
@@ -1211,7 +1211,7 @@ export type OpportunityStage =
   | "purchase_order" | "won" | "lost";
 
 export type OpportunityOrigin =
-  | "contract_driven" | "independent_demand" | "vendor_registration" | "manual";
+  | "contract_driven" | "independent_demand" | "vendor_registration" | "manual" | "email_reply";
 
 export type ValueBasis = "rfq" | "quotation" | "published_price" | "manual_estimate";
 

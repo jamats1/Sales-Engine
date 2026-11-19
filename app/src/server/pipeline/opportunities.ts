@@ -236,3 +236,122 @@ export async function rescoreOpportunity(
   });
   return { opportunity: opportunity!, score };
 }
+
+/** Stages a qualifying reply classification maps to, and the honest,
+ *  classification-derived next action - never an invented commercial
+ *  claim, just a restatement of what the classification itself already
+ *  says. Classifications not listed here don't qualify (e.g.
+ *  "not_interested", "out_of_office") - nothing is created for them. */
+const REPLY_QUALIFICATION: Record<string, { stage: OpportunityStage; demandClass: DemandClass; nextAction: string }> = {
+  rfq: { stage: "rfq_received", demandClass: "confirmed", nextAction: "Respond to the RFQ received by email" },
+  positive_interest: { stage: "qualified", demandClass: "inferred", nextAction: "Follow up on the interest expressed by email" },
+  meeting_request: { stage: "qualified", demandClass: "inferred", nextAction: "Schedule the meeting requested by email" },
+  catalogue_request: { stage: "qualified", demandClass: "inferred", nextAction: "Send the catalogue requested by email" },
+  negotiation: { stage: "negotiation", demandClass: "confirmed", nextAction: "Continue the price/terms negotiation by email" },
+};
+
+const STAGE_ORDER: OpportunityStage[] = [
+  "discovered", "researching", "qualified", "contact_identified", "contact_approved",
+  "outreach_ready", "rfq_received", "sourcing", "supplier_matched",
+  "quotation_submitted", "negotiation", "purchase_order", "won", "lost",
+];
+
+/**
+ * Creates (or advances) an opportunity from a genuinely qualifying inbound
+ * reply — "don't stop the sales workflow at a positive email reply" (the
+ * user's own master brief, independently confirmed by the Pipeline page's
+ * own prior empty-state copy: "They are created from product requirements
+ * or vendor-registration programmes" — nothing from a real conversation).
+ *
+ * At most one open (non-won/lost) origin='email_reply' opportunity per
+ * buyer company: a later qualifying reply advances it rather than
+ * duplicating it, and a classification implying an EARLIER stage than
+ * where it already is never moves it backward (e.g. a stray
+ * "catalogue_request" after it's already reached "negotiation" doesn't
+ * regress it). An "rfq" classification additionally creates a real Rfq
+ * row, once — a second rfq-classified reply for the same opportunity
+ * advances/keeps the stage but does not create a second Rfq row. Every
+ * Rfq field that isn't actually known (specifications, quantities, target
+ * price, deadline) is left null — nothing is extracted or invented from
+ * the reply's free text.
+ *
+ * Returns null for a non-qualifying classification (nothing created).
+ */
+export async function createOrAdvanceOpportunityFromReply(
+  repo: Repository,
+  brandId: string,
+  input: {
+    buyerCompanyId: string;
+    primaryContactId: string | null;
+    classification: string;
+    messageId: string;
+    receivedAt: string;
+  },
+): Promise<{ opportunity: CommercialOpportunity; created: boolean; rfqCreated: boolean } | null> {
+  const plan = REPLY_QUALIFICATION[input.classification];
+  if (!plan) return null;
+
+  const rank = (s: OpportunityStage) => STAGE_ORDER.indexOf(s);
+  const { items } = await repo.listOpportunities(brandId, {
+    origin: "email_reply", buyerCompanyId: input.buyerCompanyId, limit: 50,
+  });
+  const existing = items.find((o) => o.stage !== "won" && o.stage !== "lost") ?? null;
+
+  let opportunity: CommercialOpportunity;
+  let created = false;
+  if (existing) {
+    opportunity = existing;
+    if (rank(plan.stage) > rank(existing.stage)) {
+      opportunity = await transitionStage(repo, brandId, existing.id, plan.stage, null);
+    }
+    if (!existing.primaryContactId && input.primaryContactId) {
+      opportunity = await setPrimaryContact(repo, brandId, existing.id, input.primaryContactId, null);
+    }
+  } else {
+    opportunity = await repo.createOpportunity({
+      brandId,
+      buyerCompanyId: input.buyerCompanyId,
+      requirementId: null,
+      awardLotId: null,
+      registrationOpportunityId: null,
+      primaryContactId: input.primaryContactId,
+      origin: "email_reply",
+      stage: plan.stage,
+      demandClass: plan.demandClass,
+      estimatedValue: null,
+      currency: null,
+      valueBasis: null,
+      estimatedQuantity: null,
+      targetDeliveryDate: null,
+      nextAction: plan.nextAction,
+      ownerUserId: null,
+    });
+    await repo.recordOpportunityEvent({
+      opportunityId: opportunity.id, brandId, field: "created",
+      oldValue: null, newValue: `email_reply (${input.classification})`, actorId: null,
+    });
+    created = true;
+  }
+
+  let rfqCreated = false;
+  if (input.classification === "rfq") {
+    const existingRfqs = await repo.listRfqs(brandId, opportunity.id);
+    if (existingRfqs.length === 0) {
+      await repo.createRfq({
+        opportunityId: opportunity.id,
+        brandId,
+        reference: null,
+        specifications: {},
+        quantities: {},
+        targetPrice: null,
+        currency: null,
+        responseDeadline: null,
+        sourceId: null,
+        receivedAt: input.receivedAt,
+      });
+      rfqCreated = true;
+    }
+  }
+
+  return { opportunity, created, rfqCreated };
+}

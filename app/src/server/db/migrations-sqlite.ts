@@ -1166,6 +1166,65 @@ INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabl
   ('free_verify', 'Free email verification (MX + disposable check)', 'verification', 'free', 1, 0, 10, 'No API key needed - DNS mail-server check + an actively-maintained disposable-domain blocklist. No live SMTP probe, so it can only confirm a real problem (invalid) or pass with "accept_all" - never claims "verified".');
 `,
   },
+  {
+    // Widens the origin CHECK to add 'email_reply' - a positive inbound
+    // reply (RFQ, interest, meeting request) now creates or advances a
+    // real pipeline opportunity instead of stopping at the inbox. Kept
+    // distinct from 'manual' (a human typing one in by hand) and
+    // 'independent_demand' (always requirement-driven, per the existing
+    // service's own invariant) so this channel is honestly labeled, not
+    // lumped into a bucket that misrepresents how it was really created.
+    // Both commercial_opportunities tables confirmed empty in production
+    // at the time of writing - this still copies rows via INSERT/SELECT
+    // rather than a bare DROP, so the migration is correct regardless.
+    version: "0018_reply_driven_opportunities",
+    sql: `
+CREATE TABLE commercial_opportunities_new (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  buyer_company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  requirement_id TEXT REFERENCES product_requirements(id) ON DELETE SET NULL,
+  award_lot_id TEXT REFERENCES award_lots(id) ON DELETE SET NULL,
+  registration_opportunity_id TEXT REFERENCES supplier_registration_opportunities(id) ON DELETE SET NULL,
+  primary_contact_id TEXT,
+  origin TEXT NOT NULL CHECK (origin IN
+    ('contract_driven','independent_demand','vendor_registration','manual','email_reply')),
+  stage TEXT NOT NULL DEFAULT 'discovered' CHECK (stage IN
+    ('discovered','researching','qualified','contact_identified','contact_approved',
+     'outreach_ready','rfq_received','sourcing','supplier_matched',
+     'quotation_submitted','negotiation','purchase_order','won','lost')),
+  demand_class TEXT NOT NULL DEFAULT 'potential' CHECK (demand_class IN
+    ('confirmed','publicly_announced','inferred','potential')),
+  estimated_value REAL,
+  currency TEXT,
+  value_basis TEXT CHECK (value_basis IN
+    ('rfq','quotation','published_price','manual_estimate')),
+  estimated_quantity REAL,
+  target_delivery_date TEXT,
+  commercial_fit REAL,
+  confidence REAL,
+  score_explanation TEXT NOT NULL DEFAULT '{}',
+  next_action TEXT,
+  owner_user_id TEXT,
+  human_decision_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  updated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, requirement_id),
+  UNIQUE (id, brand_id),
+  CONSTRAINT co_primary_contact_same_brand
+    FOREIGN KEY (primary_contact_id, brand_id)
+    REFERENCES contacts (id, brand_id) ON DELETE RESTRICT,
+  CONSTRAINT co_value_needs_basis
+    CHECK (estimated_value IS NULL OR value_basis IS NOT NULL)
+);
+INSERT INTO commercial_opportunities_new SELECT * FROM commercial_opportunities;
+DROP TABLE commercial_opportunities;
+ALTER TABLE commercial_opportunities_new RENAME TO commercial_opportunities;
+CREATE INDEX IF NOT EXISTS idx_co_brand_stage ON commercial_opportunities (brand_id, stage);
+CREATE INDEX IF NOT EXISTS idx_co_buyer ON commercial_opportunities (buyer_company_id);
+CREATE INDEX IF NOT EXISTS idx_co_award_lot ON commercial_opportunities (award_lot_id);
+`,
+  },
 ];
 
 /**
