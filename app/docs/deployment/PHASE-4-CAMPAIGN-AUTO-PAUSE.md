@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-19
 **Branch:** `feature/campaign-auto-pause`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval. **Requires a migration** (see below) — the only one of today's batch that does.
+**Status: DEPLOYED and verified, 2026-11-19.** Migration applied to production first (verified before/after: the two new columns exist, the one real production campaign's `status` and every other field were completely untouched, new columns correctly null). `ai-sales` restarted (101→102, new pid 2192323); `ai-sales-mailer` restarted (17→18, new pid 2192383, 65s kill-timeout). HTTP 200, BUILD_ID confirmed, and the mailer's own startup log line confirms the new hourly health check is active: `[email-worker] started (poll 30000ms, sync 300000ms, health check 3600000ms, ...)`. The four unrelated PM2 processes were untouched.
 
 ## What this closes
 

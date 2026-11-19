@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-19
 **Branch:** `feature/icp-segment-scoring`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval.
+**Status: DEPLOYED and verified, 2026-11-19.** No migration needed. `ai-sales` restarted (101→102, new pid 2192323); `ai-sales-mailer` restarted (17→18, new pid 2192383, 65s kill-timeout) as part of the same batched deploy, though this fix doesn't touch any mailer-path code. HTTP 200, BUILD_ID confirmed, no new errors. The four unrelated PM2 processes (`soley-b2b`, `yiwu-wax`, `zhixin`, `huanda-shop`) were untouched.
 
 ## What this closes
 
