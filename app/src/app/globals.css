@@ -1,6 +1,13 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+/* This project is on Tailwind v3 (@tailwind directives), not v4's
+   @import "tailwindcss" - ui-sdk's own setup instructions are written for
+   v4's CSS-layer syntax, which doesn't exist here. Importing after the
+   three @tailwind lines achieves the same real goal (ui-sdk's styles load
+   after Tailwind's base reset, so Tailwind can't stomp them) without a
+   Tailwind major-version migration, which nobody asked for. */
+@import "@ui-sdk/core/web.css";
 
 @layer base {
   :root {
