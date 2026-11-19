@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-19
 **Branch:** `feature/reply-driven-opportunities`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval. **Requires a migration** (widens an enum — see below).
+**Status: DEPLOYED** 2026-11-19, to production (`sales.huanda.shop`).
 
 ## What this closes
 
@@ -27,8 +27,8 @@ No structured extraction of specifications, quantities, or target price from a r
 - Full suite: 467/467 passing. `npm run typecheck` and `npm run build` both clean.
 - Real browser verification: seeded a real company, contact, thread, and an RFQ-classified inbound message, called the real creation function, and confirmed on the real Pipeline page that the opportunity shows "Email reply" origin, "confirmed" demand, "rfq received" stage, and the honest next-action text — and on the real Inbox thread view, confirmed the new "Pipeline: rfq received" link renders in the header.
 
-## Deployment note for when approved
+## Deployment record
 
-**Needs the migration applied to production Supabase first** — widening the `origin` CHECK constraint (Postgres can do this with a plain `ALTER TABLE ... DROP CONSTRAINT ... ADD CONSTRAINT ...`, unlike SQLite's rebuild). Verify before/after that the constraint now allows `'email_reply'` and that the (currently zero) existing rows are untouched.
+Supabase migration `0021_reply_driven_opportunities.sql` (plain `ALTER TABLE ... DROP/ADD CONSTRAINT`, Postgres equivalent of the app's SQLite `0018` rebuild) applied directly to production via a one-off verified script: confirmed the `origin` CHECK did not yet allow `'email_reply'` before, confirmed it did after, and confirmed `commercial_opportunities`' row count was unchanged (0 → 0 — still empty) across the change.
 
-Touches both `ai-sales` (Pipeline and Inbox pages) and `ai-sales-mailer` (the real reply-ingestion path, `sync.ts`) — both need restarting, mailer with its usual `--kill-timeout 65000`.
+Deployed via the usual candidate-worktree flow: merged `feature/reply-driven-opportunities` into `feature/ai-sales-rebrand-deployment` (two merges — the code, then a short follow-up for the Supabase migration file once it was written during the deploy step itself), built+typechecked+tested a fresh candidate (467/467, clean), atomic `.next` swap (old build kept as `app/.next.pre-reply-opportunities-live`), restarted both `ai-sales` (103 → 104 restarts) and `ai-sales-mailer` (19 → 20 restarts, `--kill-timeout 65000`) — both came up clean, confirmed `https://sales.huanda.shop/login` returns HTTP 200, no new errors in either process's logs. `soley-b2b`, `huanda-shop`, `yiwu-wax`, `zhixin` untouched. `pm2 save` run after.
