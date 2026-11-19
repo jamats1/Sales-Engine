@@ -44,6 +44,7 @@ const jobSchema = z.object({
   requestedCount: z.coerce.number().int().min(1).max(500).default(25),
   csvContent: z.string().max(2_000_000).optional(),
   csvFileName: z.string().max(300).optional(),
+  icpSegmentId: z.string().uuid().optional().or(z.literal("")),
 });
 
 export async function createDiscoveryJobAction(
@@ -60,6 +61,7 @@ export async function createDiscoveryJobAction(
     requestedCount: formData.get("requestedCount"),
     csvContent: formData.get("csvContent") || undefined,
     csvFileName: formData.get("csvFileName") || undefined,
+    icpSegmentId: formData.get("icpSegmentId") || undefined,
   });
   if (!parsed.success) {
     return { error: parsed.error.issues[0]?.message ?? "Invalid input", jobId: null };
@@ -78,11 +80,21 @@ export async function createDiscoveryJobAction(
   if (d.provider === "csv" && !d.csvContent?.trim()) {
     return { error: "CSV provider requires a CSV file upload.", jobId: null };
   }
+  const repo = getRepository();
+  // Confirm the segment actually belongs to this brand - a hidden form
+  // field could otherwise be tampered with to probe another brand's
+  // segment ids (same isolation discipline as everywhere else in the app).
+  let icpSegmentId: string | null = null;
+  if (d.icpSegmentId) {
+    const seg = await repo.getIcpSegment(ctx.brand.id, d.icpSegmentId);
+    if (!seg) return { error: "Target segment not found.", jobId: null };
+    icpSegmentId = seg.id;
+  }
   const filters: DiscoveryFilters = {
     provider: d.provider, geography: d.geography, niche: d.niche,
     buyerType: d.buyerType, csvContent: d.csvContent, csvFileName: d.csvFileName,
+    icpSegmentId,
   };
-  const repo = getRepository();
   const job = await repo.createJob(ctx.brand.id, filters, d.requestedCount, ctx.user.id, getEnv().JOB_MAX_ATTEMPTS);
   revalidatePath("/discovery");
   return { error: null, jobId: job.id };

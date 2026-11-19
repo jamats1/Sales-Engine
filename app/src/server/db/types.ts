@@ -182,6 +182,10 @@ export interface DiscoveryFilters {
   csvContent?: string; // inline CSV for the csv provider
   csvFileName?: string;
   queries?: string[]; // extra query hints for search providers
+  /** When set, candidates are fit-scored against this ICP segment's own
+   *  definition (industries/buyerProfiles/countries/scoringWeights)
+   *  instead of the brand's default targetConfig - see fitScore.ts. */
+  icpSegmentId?: string | null;
 }
 
 export interface DiscoveryJob {

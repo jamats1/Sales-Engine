@@ -24,6 +24,8 @@ export default async function DiscoveryPage() {
   const ctx = await requireAppContext();
   const repo = getRepository();
   const jobs = await repo.listJobs(ctx.brand.id, 50);
+  const segments = await repo.listIcpSegments(ctx.brand.id);
+  const segmentName = new Map(segments.map((s) => [s.id, s.name]));
   const providers = getSearchProviders().map((p) => ({
     name: p.name,
     label: p.label,
@@ -55,7 +57,7 @@ export default async function DiscoveryPage() {
             <CardDescription>Brand: {ctx.brand.name}. Geography uses ISO codes — never hard-coded.</CardDescription>
           </CardHeader>
           <CardContent>
-            <JobForm providers={providers} canCreate={ctx.brand.role !== "sales"} />
+            <JobForm providers={providers} segments={segments} canCreate={ctx.brand.role !== "sales"} />
           </CardContent>
         </Card>
 
@@ -104,6 +106,11 @@ export default async function DiscoveryPage() {
                           <td className="max-w-56 pr-3 text-xs text-muted-foreground">
                             <div className="truncate">{j.filters.geography}{j.filters.niche ? ` · ${j.filters.niche}` : ""}</div>
                             {j.filters.csvFileName && <div className="truncate text-[11px]">file: {j.filters.csvFileName}</div>}
+                            {j.filters.icpSegmentId && (
+                              <div className="truncate text-[11px] text-sky-600 dark:text-sky-400">
+                                segment: {segmentName.get(j.filters.icpSegmentId) ?? "deleted segment"}
+                              </div>
+                            )}
                           </td>
                           <td className="text-xs tabular-nums">{j.requestedCount}</td>
                           <td>

@@ -31,6 +31,14 @@ export async function rescoreBrand(repo: Repository, brand: Brand): Promise<{ re
           ? true
           : null;
 
+    // Preserve this company's existing ICP-segment association (if its
+    // last qualification was scored against one) so a brand-wide rescore
+    // doesn't silently replace a segment-specific score with a generic
+    // one - it recomputes against the SAME segment's current definition.
+    const previous = await repo.getLatestQualificationScore(brand.id, detail.id);
+    const segment = previous?.icpSegmentId
+      ? await repo.getIcpSegment(brand.id, previous.icpSegmentId)
+      : null;
     const explanation = computeFitScore({
       company: {
         displayName: detail.displayName,
@@ -44,6 +52,7 @@ export async function rescoreBrand(repo: Repository, brand: Brand): Promise<{ re
       evidenceSnippets: snippets,
       evidenceCount: detail.evidence.length,
       websiteReachable,
+      ...(segment ? { segment } : {}),
     });
 
     await repo.upsertBrandCompany({
@@ -60,7 +69,7 @@ export async function rescoreBrand(repo: Repository, brand: Brand): Promise<{ re
     // (fit-1.1.0 mapped deterministically; contact/commercial stay null).
     const { mapFitScoreToQualification, toNewQualificationScore } = await import("./qualification");
     await repo.recordQualificationScore(
-      toNewQualificationScore(brand.id, detail.id, mapFitScoreToQualification(explanation)),
+      toNewQualificationScore(brand.id, detail.id, mapFitScoreToQualification(explanation), segment?.id ?? null),
     );
     rescored += 1;
   }

@@ -1,5 +1,5 @@
 import type {
-  Brand, NewCompany, ScoreBreakdownItem, ScoreExplanation, ScoringWeights,
+  Brand, IcpSegment, NewCompany, ScoreBreakdownItem, ScoreExplanation, ScoringWeights,
 } from "@/server/db/types";
 
 /**
@@ -36,6 +36,15 @@ export interface ScoringInput {
   evidenceCount?: number;
   /** True when the company website was confirmed reachable. Null = unknown. */
   websiteReachable?: boolean | null;
+  /**
+   * When given, scores against THIS segment's own targeting instead of the
+   * brand's default targetConfig - per field, with a fallback to the
+   * brand default for any field the segment left empty (a segment that
+   * only narrows industries shouldn't suddenly match zero countries).
+   * Keyword lists (industryKeywords/buyerKeywords/signalKeywords) have no
+   * segment-level equivalent and always come from the brand, same as today.
+   */
+  segment?: Pick<IcpSegment, "industries" | "buyerProfiles" | "countries" | "productCategories" | "exclusionCriteria" | "scoringWeights">;
 }
 
 function escapeRegExp(s: string): string {
@@ -63,11 +72,18 @@ function keywordHits(text: string, keywords: string[]): string[] {
 }
 
 export function computeFitScore(input: ScoringInput): ScoreExplanation {
-  const { company, brand } = input;
-  const weights: ScoringWeights = brand.scoringConfig?.weights ?? {
+  const { company, brand, segment } = input;
+  const weights: ScoringWeights = segment?.scoringWeights ?? brand.scoringConfig?.weights ?? {
     industry: 30, buyerRole: 25, sourcing: 20, signal: 15, geography: 10,
   };
   const tc = brand.targetConfig;
+  // Per-field fallback: a segment that only defines (say) industries
+  // still uses the brand's own buyer types/countries for everything it
+  // left empty, rather than matching nothing on those dimensions.
+  const targetIndustries = segment?.industries?.length ? segment.industries : (tc.industries ?? []);
+  const targetBuyerTypes = segment?.buyerProfiles?.length ? segment.buyerProfiles : (tc.buyerTypes ?? []);
+  const targetCountries = segment?.countries?.length ? segment.countries : (tc.defaultCountries ?? []);
+  const negativeKeywords = [...(tc.negativeKeywords ?? []), ...(segment?.exclusionCriteria ?? [])];
   const text = [
     company.displayName, company.industry, company.description,
     company.buyerType, company.buyingSignal, ...(input.evidenceSnippets ?? []),
@@ -77,7 +93,7 @@ export function computeFitScore(input: ScoringInput): ScoreExplanation {
 
   // 1. Industry fit — keyword overlap between company text and target industries/keywords.
   const industryHits = [
-    ...keywordHits(company.industry ?? "", tc.industries ?? []),
+    ...keywordHits(company.industry ?? "", targetIndustries),
     ...keywordHits(text, tc.industryKeywords ?? []),
   ];
   const industryRatio = Math.min(1, industryHits.length / 3);
@@ -92,7 +108,7 @@ export function computeFitScore(input: ScoringInput): ScoreExplanation {
 
   // 2. Buyer role/type fit.
   const buyerHits = [
-    ...keywordHits(company.buyerType ?? "", tc.buyerTypes ?? []),
+    ...keywordHits(company.buyerType ?? "", targetBuyerTypes),
     ...keywordHits(text, tc.buyerKeywords ?? []),
   ];
   const buyerRatio = Math.min(1, buyerHits.length / 2);
@@ -106,10 +122,14 @@ export function computeFitScore(input: ScoringInput): ScoreExplanation {
   });
 
   // 3. Sourcing relevance — does the company look like it buys/imports products?
+  // A segment's own product categories count as sourcing-relevant too (e.g.
+  // "CMM machines" mentioned on a company's site is real sourcing signal
+  // for the "CMM and metrology buyers" segment specifically).
   const sourcingHits = keywordHits(text, [
     "import", "importer", "wholesale", "distributor", "distribution", "sourcing",
     "procurement", "supply chain", "supplier", "manufacturer", "oem", "odm",
     "private label", "own brand", "trade", "bulk",
+    ...(segment?.productCategories ?? []),
   ]);
   const sourcingRatio = Math.min(1, sourcingHits.length / 3);
   breakdown.push({
@@ -136,17 +156,17 @@ export function computeFitScore(input: ScoringInput): ScoreExplanation {
       : "No explicit buying signal recorded (unknown facts score 0).",
   });
 
-  // 5. Geography fit — ISO country in the brand's target list.
+  // 5. Geography fit — ISO country in the target list.
   const cc = (company.countryCode ?? "").toUpperCase();
-  const inTarget = !!cc && (tc.defaultCountries ?? []).includes(cc);
+  const inTarget = !!cc && targetCountries.includes(cc);
   breakdown.push({
     dimension: "geography", weight: weights.geography,
     awarded: inTarget ? weights.geography : 0,
     matched: inTarget ? [cc] : [],
     reason: cc
       ? inTarget
-        ? `${cc} is in the brand's target geography.`
-        : `${cc} is outside the brand's default target geography.`
+        ? `${cc} is in the target geography.`
+        : `${cc} is outside the target geography.`
       : "Country unknown.",
   });
 
@@ -162,7 +182,7 @@ export function computeFitScore(input: ScoringInput): ScoreExplanation {
   const buyerMax = weights.buyerRole + weights.sourcing;
   const buyerCredibility = buyerMax > 0 ? buyerAwarded / buyerMax : 0;
 
-  const negativeHits = keywordHits(text, tc.negativeKeywords ?? []);
+  const negativeHits = keywordHits(text, negativeKeywords);
 
   let gate: ScoreExplanation["gate"];
   if (negativeHits.length > 0) {
