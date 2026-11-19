@@ -859,7 +859,7 @@ export interface Repository {
   setSyncCursor(mailboxId: string, cursor: string): Promise<void>;
 
   getContactEmail(contactId: string): Promise<string | null>;
-  getContactBrief(contactId: string): Promise<{ email: string | null; fullName: string | null; title: string | null; companyName: string | null; industry: string | null; country: string | null; website: string | null } | null>;
+  getContactBrief(contactId: string): Promise<{ email: string | null; fullName: string | null; title: string | null; companyName: string | null; industry: string | null; country: string | null; website: string | null; emailStatus: EmailStatus } | null>;
 
   close?(): void;
 }

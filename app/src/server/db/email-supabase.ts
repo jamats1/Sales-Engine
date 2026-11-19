@@ -704,7 +704,7 @@ export const emailSupabaseMethods: Pick<Repository,
     // brand_companies), so embedding companies here is unresolvable for
     // PostgREST — resolve the company in a second query instead.
     const { data, error } = await sb.from("contacts")
-      .select("email, full_name, role, company_id")
+      .select("email, full_name, role, company_id, email_status")
       .eq("id", contactId).maybeSingle();
     if (error) throw new Error(`Supabase: ${error.message}`);
     if (!data) return null;
@@ -719,6 +719,7 @@ export const emailSupabaseMethods: Pick<Repository,
       email: data.email ?? null, fullName: data.full_name ?? null, title: data.role ?? null,
       companyName: company?.display_name ?? null, industry: company?.industry ?? null,
       country: company?.country_code ?? null, website: company?.website ?? null,
+      emailStatus: data.email_status ?? "unknown",
     };
   },
 };

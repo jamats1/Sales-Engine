@@ -1,6 +1,7 @@
 import { createHmac } from "node:crypto";
 import { getEnv } from "@/env";
 import { getRepository } from "@/server/db";
+import type { EmailStatus } from "@/server/db/types";
 import { decryptSecrets } from "./crypto";
 import { getAdapter, setTokenRotationHook } from "./adapters";
 import { evaluateSend, personalize, classifySendError, type PersonalizationContext } from "./guards";
@@ -168,6 +169,7 @@ export async function sendCampaignStep(
   contact: {
     id: string; email: string | null; fullName: string | null; title: string | null;
     companyName: string | null; industry: string | null; country: string | null; website: string | null;
+    emailStatus?: EmailStatus;
   },
   opts: { origin?: string; mailboxId?: string; force?: boolean } = {},
 ): Promise<SendOneResult> {
@@ -184,6 +186,32 @@ export async function sendCampaignStep(
   if (!to) {
     await repo.updateRecipient(recipient.id, { status: "skipped", lastEventAt: new Date().toISOString() });
     return { ok: false, skipped: "no_contact_email" };
+  }
+
+  // Lazy, just-in-time verification: the first time (and only the first
+  // time - emailStatus persists) a contact who was never checked is about
+  // to actually be emailed, run the free verifier. A confirmed-bad address
+  // (disposable, malformed, no mail servers) is skipped rather than sent
+  // to - sending to a known-dead address is exactly what damages sender
+  // reputation. A check that fails to resolve (e.g. a DNS timeout) fails
+  // OPEN - an inconclusive check is never treated as evidence of badness.
+  // `emailStatus` must be EXPLICITLY passed to opt in - both real callers
+  // (email-worker.ts, sendNowAction) do; a caller that omits it (e.g. an
+  // older test fixture) keeps today's unverified behavior rather than
+  // silently gaining a real DNS lookup it didn't ask for.
+  if (contact.emailStatus && ["unknown", "found", "generated"].includes(contact.emailStatus)) {
+    try {
+      const { FreeVerifyProvider } = await import("@/server/contacts/providers/free-verify");
+      const result = await new FreeVerifyProvider().verifyEmail(to);
+      await repo.applyEmailVerification(campaign.brandId, contact.id, result);
+      if (result.status === "invalid") {
+        await repo.updateRecipient(recipient.id, { status: "skipped", lastEventAt: new Date().toISOString() });
+        return { ok: false, skipped: "invalid_email" };
+      }
+    } catch {
+      // Check failed to complete (network/DNS issue) - proceed with the
+      // send unverified rather than block on an inconclusive result.
+    }
   }
 
   const enc = await repo.getMailboxSecrets(mailbox!.id);

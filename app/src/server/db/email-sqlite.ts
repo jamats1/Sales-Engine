@@ -579,7 +579,7 @@ export const emailSqliteMethods: Pick<Repository,
   },
   getContactBrief(contactId: string) {
     const r = (this as any).q(
-      `SELECT c.email, c.full_name, c.role, co.display_name, co.industry, co.country_code, co.website
+      `SELECT c.email, c.full_name, c.role, c.email_status, co.display_name, co.industry, co.country_code, co.website
        FROM contacts c LEFT JOIN companies co ON co.id = c.company_id
        WHERE c.id = ? LIMIT 1`,
     ).get(contactId) as any;
@@ -587,6 +587,7 @@ export const emailSqliteMethods: Pick<Repository,
       email: r.email ?? null, fullName: r.full_name ?? null, title: r.role ?? null,
       companyName: r.display_name ?? null, industry: r.industry ?? null,
       country: r.country_code ?? null, website: r.website ?? null,
+      emailStatus: r.email_status ?? "unknown",
     } : null);
   },
 };
