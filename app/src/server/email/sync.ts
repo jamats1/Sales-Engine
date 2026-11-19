@@ -2,6 +2,7 @@ import { getRepository } from "@/server/db";
 import { decryptSecrets } from "./crypto";
 import { getAdapter, setTokenRotationHook } from "./adapters";
 import { classifyReply } from "./ai";
+import { createOrAdvanceOpportunityFromReply } from "@/server/pipeline/opportunities";
 import type { ParsedDsn } from "./bounce";
 import type { AiClassification, EmailMailbox, MailboxSecrets } from "./types";
 
@@ -230,6 +231,26 @@ export async function ingestInbound(
     ...(target.contactId ? { contactId: target.contactId } : {}),
     ...(target.companyId ? { companyId: target.companyId } : {}),
   });
+
+  // Don't stop the sales workflow at a positive reply - a qualifying
+  // classification creates or advances a real pipeline opportunity. Needs
+  // a resolved buyer company; a reply from a contact we can't tie to a
+  // company creates nothing (never guessed). Failure here must never
+  // break reply ingestion itself - the reply is already safely recorded
+  // and classified above regardless of what happens next.
+  if (target.companyId) {
+    try {
+      await createOrAdvanceOpportunityFromReply(repo, mailbox.brandId, {
+        buyerCompanyId: target.companyId,
+        primaryContactId: target.contactId,
+        classification: ai.classification,
+        messageId,
+        receivedAt: msg.date,
+      });
+    } catch (err) {
+      console.error(`[sync] createOrAdvanceOpportunityFromReply failed for message ${messageId}:`, err instanceof Error ? err.message : err);
+    }
+  }
 
   // Replied → stop the sequence for this recipient (guard: only pending→replied).
   if (target.recipientId) {

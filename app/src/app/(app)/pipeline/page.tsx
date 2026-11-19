@@ -22,6 +22,7 @@ const ORIGIN_LABEL: Record<string, string> = {
   independent_demand: "Independent",
   vendor_registration: "Vendor reg.",
   manual: "Manual",
+  email_reply: "Email reply",
 };
 
 interface SearchParams { stage?: string; origin?: string }
@@ -33,8 +34,8 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   const canEdit = ctx.brand.role !== "sales";
 
   const stageFilter = STAGES.includes(sp.stage as OpportunityStage) ? (sp.stage as OpportunityStage) : undefined;
-  const originFilter = ["contract_driven", "independent_demand", "vendor_registration", "manual"]
-    .includes(sp.origin ?? "") ? (sp.origin as "contract_driven" | "independent_demand" | "vendor_registration" | "manual") : undefined;
+  const originFilter = ["contract_driven", "independent_demand", "vendor_registration", "manual", "email_reply"]
+    .includes(sp.origin ?? "") ? (sp.origin as "contract_driven" | "independent_demand" | "vendor_registration" | "manual" | "email_reply") : undefined;
 
   const [filtered, all, companies] = await Promise.all([
     repo.listOpportunities(ctx.brand.id, { stage: stageFilter, origin: originFilter, limit: 200 }),
@@ -116,7 +117,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
             <div className="flex flex-col items-center justify-center py-10 text-center">
               <Briefcase className="mb-2 h-8 w-8 text-muted-foreground/30" />
               <p className="text-sm font-medium text-muted-foreground">No opportunities yet.</p>
-              <p className="mt-1 text-xs text-muted-foreground/70">They are created from product requirements or vendor-registration programmes.</p>
+              <p className="mt-1 text-xs text-muted-foreground/70">They are created from product requirements, vendor-registration programmes, or a qualifying email reply (RFQ, interest, a meeting request).</p>
             </div>
           ) : (
             <div className="overflow-x-auto p-2">
