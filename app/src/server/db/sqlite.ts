@@ -1671,11 +1671,12 @@ export class SqliteRepository implements Repository {
     return row ? opportunityFromRow(row) : null;
   }
 
-  async listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; limit?: number; offset?: number }) {
+  async listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; buyerCompanyId?: string; limit?: number; offset?: number }) {
     const where = ["brand_id = ?"];
     const params: (string | number)[] = [brandId];
     if (opts?.stage) { where.push("stage = ?"); params.push(opts.stage); }
     if (opts?.origin) { where.push("origin = ?"); params.push(opts.origin); }
+    if (opts?.buyerCompanyId) { where.push("buyer_company_id = ?"); params.push(opts.buyerCompanyId); }
     const whereSql = `WHERE ${where.join(" AND ")}`;
     const total = (this.q(
       `SELECT COUNT(*) AS c FROM commercial_opportunities ${whereSql}`,

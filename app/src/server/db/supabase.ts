@@ -1740,11 +1740,12 @@ export class SupabaseRepository implements Repository {
     return data ? opportunityFromRow(data) : null;
   }
 
-  async listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; limit?: number; offset?: number }) {
+  async listOpportunities(brandId: string, opts?: { stage?: OpportunityStage; origin?: OpportunityOrigin; buyerCompanyId?: string; limit?: number; offset?: number }) {
     let query = this.sb.from("commercial_opportunities").select("*", { count: "exact" })
       .eq("brand_id", brandId);
     if (opts?.stage) query = query.eq("stage", opts.stage);
     if (opts?.origin) query = query.eq("origin", opts.origin);
+    if (opts?.buyerCompanyId) query = query.eq("buyer_company_id", opts.buyerCompanyId);
     query = query.order("created_at", { ascending: false })
       .range(opts?.offset ?? 0, (opts?.offset ?? 0) + (opts?.limit ?? 100) - 1);
     const { data, count, error } = await query;
