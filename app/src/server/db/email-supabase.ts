@@ -36,6 +36,7 @@ function campaignFromRow(r: any): EmailCampaign {
     timezone: r.timezone, permittedDays: r.permitted_days ?? [1, 2, 3, 4, 5],
     windowStartHour: r.window_start_hour, windowEndHour: r.window_end_hour,
     scheduleAt: r.schedule_at ?? null, createdBy: r.created_by ?? null, createdAt: r.created_at,
+    autoPausedAt: r.auto_paused_at ?? null, autoPauseReason: r.auto_pause_reason ?? null,
   };
 }
 
@@ -81,7 +82,7 @@ export const emailSupabaseMethods: Pick<Repository,
   | "listMailboxes" | "getMailbox" | "createMailbox" | "updateMailbox" | "deleteMailbox"
   | "setMailboxSecrets" | "getMailboxSecrets"
   | "listDomains" | "upsertDomain" | "updateDomain"
-  | "createCampaign" | "getCampaign" | "listCampaigns" | "updateCampaign"
+  | "createCampaign" | "getCampaign" | "listCampaigns" | "updateCampaign" | "getCampaignHealthStats"
   | "setSequenceSteps" | "listSequenceSteps"
   | "addCampaignRecipients" | "listCampaignRecipients" | "listDueRecipients"
   | "getRecipient" | "getRecipientByToken" | "updateRecipient"
@@ -219,11 +220,49 @@ export const emailSupabaseMethods: Pick<Repository,
       aiEnabled: "ai_enabled", mailboxIds: "mailbox_ids", dailyLimit: "daily_limit",
       timezone: "timezone", permittedDays: "permitted_days", windowStartHour: "window_start_hour",
       windowEndHour: "window_end_hour", scheduleAt: "schedule_at",
+      autoPausedAt: "auto_paused_at", autoPauseReason: "auto_pause_reason",
     };
     const row: Record<string, unknown> = { updated_at: new Date().toISOString() };
     for (const [k, col] of Object.entries(cols)) if (k in patch) row[col] = patch[k];
     const { error } = await sb.from("email_campaigns").update(row).eq("id", id);
     if (error) throw new Error(`Supabase: ${error.message}`);
+  },
+  async getCampaignHealthStats(campaignId: string) {
+    const sb = (this as any).sb as Sb;
+    const campaign = await (this as any).getCampaign(campaignId);
+    if (!campaign) return { sent: 0, bouncedOrComplained: 0 };
+
+    const { count: sent, error: sentErr } = await sb
+      .from("email_events")
+      .select("id, email_messages!inner(campaign_id)", { count: "exact", head: true })
+      .eq("type", "sent")
+      .eq("email_messages.campaign_id", campaignId);
+    if (sentErr) throw new Error(`Supabase: ${sentErr.message}`);
+
+    // email_suppressions has no campaign_id - the one table both the
+    // DSN-bounce path and every provider webhook path reliably write to,
+    // but keyed by email address, not recipient. Two queries + a JS
+    // set-intersection, rather than a join Supabase's client can't express
+    // across this many hops.
+    const { data: recipients, error: recErr } = await sb
+      .from("email_campaign_recipients")
+      .select("id, contacts(email)")
+      .eq("campaign_id", campaignId);
+    if (recErr) throw new Error(`Supabase: ${recErr.message}`);
+    const { data: suppressed, error: supErr } = await sb
+      .from("email_suppressions")
+      .select("email_address")
+      .eq("brand_id", campaign.brandId)
+      .in("reason", ["hard_bounce", "complaint"]);
+    if (supErr) throw new Error(`Supabase: ${supErr.message}`);
+
+    const suppressedEmails = new Set((suppressed ?? []).map((s: any) => String(s.email_address).toLowerCase()));
+    const bouncedOrComplained = (recipients ?? []).filter((r: any) => {
+      const email = r.contacts?.email as string | null | undefined;
+      return email && suppressedEmails.has(email.toLowerCase());
+    }).length;
+
+    return { sent: sent ?? 0, bouncedOrComplained };
   },
 
   async setSequenceSteps(campaignId: string, steps: Omit<EmailSequenceStep, "id" | "campaignId">[]) {

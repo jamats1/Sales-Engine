@@ -52,6 +52,7 @@ function campaignFromRow(r: any): EmailCampaign {
     timezone: r.timezone, permittedDays: parseJson(r.permitted_days, [1, 2, 3, 4, 5]),
     windowStartHour: r.window_start_hour, windowEndHour: r.window_end_hour,
     scheduleAt: r.schedule_at ?? null, createdBy: r.created_by ?? null, createdAt: r.created_at,
+    autoPausedAt: r.auto_paused_at ?? null, autoPauseReason: r.auto_pause_reason ?? null,
   };
 }
 
@@ -121,7 +122,7 @@ export const emailSqliteMethods: Pick<Repository,
   | "listMailboxes" | "getMailbox" | "createMailbox" | "updateMailbox" | "deleteMailbox"
   | "setMailboxSecrets" | "getMailboxSecrets"
   | "listDomains" | "upsertDomain" | "updateDomain"
-  | "createCampaign" | "getCampaign" | "listCampaigns" | "updateCampaign"
+  | "createCampaign" | "getCampaign" | "listCampaigns" | "updateCampaign" | "getCampaignHealthStats"
   | "setSequenceSteps" | "listSequenceSteps"
   | "addCampaignRecipients" | "listCampaignRecipients" | "listDueRecipients"
   | "getRecipient" | "getRecipientByToken" | "updateRecipient"
@@ -241,6 +242,7 @@ export const emailSqliteMethods: Pick<Repository,
       aiEnabled: "ai_enabled", mailboxIds: "mailbox_ids", dailyLimit: "daily_limit",
       timezone: "timezone", permittedDays: "permitted_days", windowStartHour: "window_start_hour",
       windowEndHour: "window_end_hour", scheduleAt: "schedule_at",
+      autoPausedAt: "auto_paused_at", autoPauseReason: "auto_pause_reason",
     };
     const sets: string[] = []; const vals: unknown[] = [];
     for (const [k, col] of Object.entries(cols)) {
@@ -254,6 +256,21 @@ export const emailSqliteMethods: Pick<Repository,
     vals.push(id);
     (this as any).q(`UPDATE email_campaigns SET ${sets.join(", ")}, updated_at = ${TS} WHERE id = ?`).run(...vals);
     return Promise.resolve();
+  },
+
+  getCampaignHealthStats(campaignId: string) {
+    const sent = ((this as any).q(
+      `SELECT COUNT(*) AS n FROM email_events e JOIN email_messages m ON m.id = e.message_id
+       WHERE m.campaign_id = ? AND e.type = 'sent'`,
+    ).get(campaignId) as any)?.n ?? 0;
+    const bouncedOrComplained = ((this as any).q(
+      `SELECT COUNT(DISTINCT r.id) AS n FROM email_campaign_recipients r
+       JOIN contacts c ON c.id = r.contact_id
+       JOIN email_campaigns camp ON camp.id = r.campaign_id
+       JOIN email_suppressions s ON lower(s.email_address) = lower(c.email) AND s.brand_id = camp.brand_id
+       WHERE r.campaign_id = ? AND s.reason IN ('hard_bounce', 'complaint')`,
+    ).get(campaignId) as any)?.n ?? 0;
+    return Promise.resolve({ sent, bouncedOrComplained });
   },
 
   setSequenceSteps(campaignId: string, steps: any[]) {

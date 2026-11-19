@@ -1146,6 +1146,17 @@ CREATE TABLE IF NOT EXISTS catalog_links (
 CREATE INDEX IF NOT EXISTS idx_catalog_links_brand ON catalog_links(brand_id);
 `,
   },
+  {
+    // Safety-net auto-pause: a campaign whose bounce+complaint rate gets
+    // too high after real volume is paused automatically to protect the
+    // sending mailbox's reputation. Never auto-resumed - a human decides
+    // when (if) to turn it back on, same as any other pause.
+    version: "0016_campaign_auto_pause",
+    sql: `
+ALTER TABLE email_campaigns ADD COLUMN auto_paused_at TEXT;
+ALTER TABLE email_campaigns ADD COLUMN auto_pause_reason TEXT;
+`,
+  },
 ];
 
 /**

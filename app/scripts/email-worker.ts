@@ -7,6 +7,8 @@
  *      current sequence step through the full guard matrix.
  *   2. Every SYNC_INTERVAL_MS: pull inbound mail per receive-capable
  *      mailbox (IMAP today), classify replies with the configured AI.
+ *   3. Every HEALTH_CHECK_INTERVAL_MS: auto-pause any active campaign
+ *      whose bounce+complaint rate has crossed the safety threshold.
  *
  * Idempotency: only recipients in "pending" are claimed; a successful send
  * transitions status immediately, so retries cannot double-send.
@@ -15,11 +17,13 @@ import { loadEnvFiles } from "./lib/load-env";
 import { getRepository } from "../src/server/db";
 import { sendCampaignStep } from "../src/server/email/send";
 import { syncMailboxes } from "../src/server/email/sync";
+import { checkCampaignHealthAndAutoPause } from "../src/server/email/optimize";
 
 loadEnvFiles();
 
 const POLL_MS = 30_000;
 const SYNC_INTERVAL_MS = 5 * 60_000;
+const HEALTH_CHECK_INTERVAL_MS = 60 * 60_000; // hourly - this doesn't need to react within seconds
 const BATCH = 25;
 const ORIGIN = process.env.APP_ORIGIN ?? "https://sales.huanda.shop";
 
@@ -70,9 +74,21 @@ async function syncAll(): Promise<void> {
   }
 }
 
+async function checkHealth(): Promise<void> {
+  try {
+    const paused = await checkCampaignHealthAndAutoPause();
+    for (const p of paused) {
+      console.log(`[email-worker] auto-paused campaign ${p.campaignId} (brand ${p.brandId}): ${p.reason}`);
+    }
+  } catch (err) {
+    console.error("[email-worker] health check error:", err instanceof Error ? err.message : err);
+  }
+}
+
 async function main(): Promise<void> {
-  console.log(`[email-worker] started (poll ${POLL_MS}ms, sync ${SYNC_INTERVAL_MS}ms, origin ${ORIGIN})`);
+  console.log(`[email-worker] started (poll ${POLL_MS}ms, sync ${SYNC_INTERVAL_MS}ms, health check ${HEALTH_CHECK_INTERVAL_MS}ms, origin ${ORIGIN})`);
   let lastSync = 0;
+  let lastHealthCheck = 0;
   while (!stop) {
     try {
       const sent = await sendDue();
@@ -84,6 +100,10 @@ async function main(): Promise<void> {
     if (now - lastSync >= SYNC_INTERVAL_MS) {
       lastSync = now;
       await syncAll().catch(() => undefined);
+    }
+    if (now - lastHealthCheck >= HEALTH_CHECK_INTERVAL_MS) {
+      lastHealthCheck = now;
+      await checkHealth();
     }
     await sleepUnlessStopped(POLL_MS);
   }

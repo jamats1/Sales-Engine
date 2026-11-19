@@ -4,6 +4,7 @@ import { getRepository } from "@/server/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
+import { AlertTriangle } from "lucide-react";
 import {
   CampaignStatusButtons, SequenceEditor, CampaignConfigForm, AddRecipients, SendNowButton,
 } from "../campaign-client";
@@ -51,6 +52,17 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
         </div>
         {isAdmin && <CampaignStatusButtons campaignId={id} status={campaign.status} isAdmin />}
       </div>
+
+      {campaign.autoPausedAt && (
+        <div className="flex items-start gap-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-600 dark:text-amber-400">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <div>
+            <p className="font-medium">Auto-paused {formatDate(campaign.autoPausedAt)}</p>
+            <p className="mt-0.5 text-amber-600/90 dark:text-amber-400/90">{campaign.autoPauseReason}</p>
+            <p className="mt-1 text-xs text-amber-600/70 dark:text-amber-400/70">This will not resume on its own — click Launch above when you&apos;re ready to turn it back on.</p>
+          </div>
+        </div>
+      )}
 
       <div className="grid gap-4 xl:grid-cols-2">
         <Card>

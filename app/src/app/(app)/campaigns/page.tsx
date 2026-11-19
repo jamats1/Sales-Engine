@@ -61,7 +61,10 @@ export default async function CampaignsPage() {
                         <Link href={`/campaigns/${c.id}`} className="font-medium hover:underline">{c.name}</Link>
                         <div className="text-xs text-muted-foreground">{c.offering}</div>
                       </td>
-                      <td><Badge variant={STATUS_VARIANT[c.status] ?? "muted"}>{c.status.replace("_", " ")}</Badge></td>
+                      <td>
+                        <Badge variant={STATUS_VARIANT[c.status] ?? "muted"}>{c.status.replace("_", " ")}</Badge>
+                        {c.autoPausedAt && <div className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">auto-paused</div>}
+                      </td>
                       <td className="capitalize text-muted-foreground">{c.tone}</td>
                       <td className="text-right text-muted-foreground">{c.mailboxIds.length}</td>
                       <td className="pr-3"><CampaignStatusButtons campaignId={c.id} status={c.status} isAdmin={isAdmin} /></td>

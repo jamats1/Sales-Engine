@@ -1930,6 +1930,7 @@ export class SupabaseRepository implements Repository {
   declare getCampaign: Repository["getCampaign"];
   declare listCampaigns: Repository["listCampaigns"];
   declare updateCampaign: Repository["updateCampaign"];
+  declare getCampaignHealthStats: Repository["getCampaignHealthStats"];
   declare setSequenceSteps: Repository["setSequenceSteps"];
   declare listSequenceSteps: Repository["listSequenceSteps"];
   declare addCampaignRecipients: Repository["addCampaignRecipients"];
