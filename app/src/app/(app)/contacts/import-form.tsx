@@ -10,7 +10,6 @@ const initialState = { result: null, error: null } as Awaited<ReturnType<typeof 
 
 export function ContactImportForm() {
   const [state, formAction, pending] = useActionState(importContactsCsvAction, initialState);
-  const [csvText, setCsvText] = useState("");
   const [fileName, setFileName] = useState("");
 
   return (
@@ -18,27 +17,22 @@ export function ContactImportForm() {
       <form action={formAction} className="flex flex-wrap items-center gap-3">
         <input
           type="file"
-          accept=".csv,text/csv"
+          name="file"
+          accept=".csv,text/csv,.xlsx,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           className="block text-sm"
-          onChange={async (e) => {
-            const f = e.target.files?.[0];
-            if (!f) return;
-            setCsvText(await f.text());
-            setFileName(f.name);
-          }}
+          onChange={(e) => setFileName(e.target.files?.[0]?.name ?? "")}
         />
-        <input type="hidden" name="csvContent" value={csvText} />
-        <input type="hidden" name="fileName" value={fileName} />
-        <Button type="submit" size="sm" disabled={pending || !csvText}>
+        <Button type="submit" size="sm" disabled={pending || !fileName}>
           {pending ? "Importing…" : "Import contacts"}
         </Button>
         {fileName && <span className="text-xs text-muted-foreground">{fileName} loaded</span>}
       </form>
       <p className="text-xs text-muted-foreground">
-        Columns recognised automatically (any order, unrecognised columns ignored): <code>name</code>, <code>email</code>,{" "}
-        <code>company</code>, <code>website</code>, <code>country</code>, <code>role</code>, <code>department</code>,{" "}
-        <code>phone</code>, <code>profile_url</code>. Every row needs at least a name and a company. Imported contacts are
-        added as <strong>pending</strong>, same as a contact added by hand — nothing is approved automatically.
+        CSV or Excel (.xlsx). Columns recognised automatically (any order, unrecognised columns ignored): <code>name</code>,{" "}
+        <code>email</code>, <code>company</code>, <code>website</code>, <code>country</code>, <code>role</code>,{" "}
+        <code>department</code>, <code>phone</code>, <code>profile_url</code>. Every row needs at least a name and a
+        company. Imported contacts are added as <strong>pending</strong>, same as a contact added by hand — nothing is
+        approved automatically.
       </p>
 
       {state.error && <p className="text-sm text-destructive">{state.error}</p>}

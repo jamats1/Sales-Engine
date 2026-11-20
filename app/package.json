@@ -31,6 +31,7 @@
     "class-variance-authority": "^0.7.0",
     "clsx": "^2.1.1",
     "deep-email-validator": "^0.1.27",
+    "exceljs": "^4.4.0",
     "imapflow": "^2.11.0",
     "lucide-react": "^0.453.0",
     "mailchecker": "^6.0.21",

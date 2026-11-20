@@ -10,7 +10,7 @@ import { processOneJob } from "@/server/jobs/runner";
 import type { CompanyStatus, DiscoveryFilters } from "@/server/db/types";
 import { isValidCountryCode } from "@/lib/countries";
 import { getEnv } from "@/env";
-import { importContactsFromCsv, type ContactImportResult } from "@/server/contacts/csv-import";
+import { importContactsFromCsv, importContactsFromXlsx, type ContactImportResult } from "@/server/contacts/csv-import";
 
 // ── auth ──────────────────────────────────────────────────────
 export async function loginAction(_prev: { error: string | null }, formData: FormData) {
@@ -483,14 +483,17 @@ export async function importContactsCsvAction(
   const ctx = await requireActionContext();
   const deny = requireEditor(ctx);
   if (deny) return { result: null, error: deny.error };
-  const csvContent = String(formData.get("csvContent") ?? "");
-  const fileName = String(formData.get("fileName") ?? "contacts.csv").slice(0, 200);
-  if (!csvContent.trim()) return { result: null, error: "No CSV file selected." };
+  const file = formData.get("file");
+  if (!(file instanceof File) || file.size === 0) return { result: null, error: "No file selected." };
+  const fileName = file.name.slice(0, 200);
+  const isXlsx = /\.xlsx?$/i.test(fileName);
   const repo = getRepository();
-  const result = await importContactsFromCsv(repo, ctx.brand.id, csvContent, fileName);
+  const result = isXlsx
+    ? await importContactsFromXlsx(repo, ctx.brand.id, Buffer.from(await file.arrayBuffer()), fileName)
+    : await importContactsFromCsv(repo, ctx.brand.id, await file.text(), fileName);
   await repo.insertAuditEvent({
     actorId: ctx.user.id, brandId: ctx.brand.id, entity: "contact", entityId: null,
-    action: "csv_import",
+    action: isXlsx ? "xlsx_import" : "csv_import",
     metadata: { fileName, total: result.total, created: result.created, duplicateSkipped: result.duplicateSkipped, errors: result.errors },
   });
   revalidatePath("/contacts");
