@@ -4,6 +4,7 @@ import { getRepository } from "@/server/db";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CampaignStatusButtons } from "./campaign-client";
+import { computeLifecyclePhase } from "@/server/email/lifecycle-label";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +15,24 @@ const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive" | "mu
 
 export default async function CampaignsPage() {
   const ctx = await requireAppContext();
-  const campaigns = await getRepository().listCampaigns(ctx.brand.id);
+  const repo = getRepository();
+  const campaigns = await repo.listCampaigns(ctx.brand.id);
   const isAdmin = ctx.brand.role === "admin";
+
+  // Display-only: distinguishes "active" campaigns that are still sending
+  // from ones that have finished sending and are just listening for
+  // replies now. campaign.status itself is untouched - see the matching
+  // comment on the campaign detail page for why.
+  const activeIds = campaigns.filter((c) => c.status === "active").map((c) => c.id);
+  const lifecyclePhaseEntries = await Promise.all(activeIds.map(async (id): Promise<[string, string] | null> => {
+    const [any, stillPending] = await Promise.all([
+      repo.listCampaignRecipients(id, { limit: 1 }),
+      repo.listCampaignRecipients(id, { status: "pending", limit: 1 }),
+    ]);
+    const phase = computeLifecyclePhase("active", any.total, stillPending.total);
+    return phase ? [id, phase] : null;
+  }));
+  const lifecyclePhases = new Map(lifecyclePhaseEntries.filter((e): e is [string, string] => e !== null));
 
   return (
     <div className="space-y-5">
@@ -63,6 +80,7 @@ export default async function CampaignsPage() {
                       </td>
                       <td>
                         <Badge variant={STATUS_VARIANT[c.status] ?? "muted"}>{c.status.replace("_", " ")}</Badge>
+                        {lifecyclePhases.has(c.id) && <Badge variant="muted" className="ml-1.5">{lifecyclePhases.get(c.id)}</Badge>}
                         {c.autoPausedAt && <div className="mt-0.5 text-[10px] text-amber-600 dark:text-amber-400">auto-paused</div>}
                       </td>
                       <td className="capitalize text-muted-foreground">{c.tone}</td>
