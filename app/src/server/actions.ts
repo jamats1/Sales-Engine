@@ -11,6 +11,7 @@ import type { CompanyStatus, DiscoveryFilters } from "@/server/db/types";
 import { isValidCountryCode } from "@/lib/countries";
 import { getEnv } from "@/env";
 import { importContactsFromCsv, importContactsFromXlsx, type ContactImportResult } from "@/server/contacts/csv-import";
+import { getAiProvider } from "@/server/ai/registry";
 
 // ── auth ──────────────────────────────────────────────────────
 export async function loginAction(_prev: { error: string | null }, formData: FormData) {
@@ -241,6 +242,30 @@ export async function rescoreBrandAction() {
   revalidatePath("/review");
   revalidatePath("/settings");
   return { error: null, ...result };
+}
+
+export interface AiTestState {
+  error: string | null;
+  result: string | null;
+}
+
+/** Manual "does this actually work" check — one tiny real call, no formData. */
+export async function testAiProviderAction(_prev: AiTestState): Promise<AiTestState> {
+  const ctx = await requireActionContext();
+  if (ctx.brand.role !== "admin") return { error: "Only brand admins can test the AI provider.", result: null };
+  const ai = getAiProvider();
+  if (ai.name === "none" || !ai.isConfigured()) {
+    return { error: ai.setupHint() ?? "No AI provider is configured.", result: null };
+  }
+  const started = Date.now();
+  try {
+    const reply = await ai.complete({ system: "Reply with exactly one word.", user: "Say: OK" });
+    const ms = Date.now() - started;
+    if (!reply) return { error: `${ai.name} returned no response.`, result: null };
+    return { error: null, result: `${ai.name} replied "${reply.trim().slice(0, 40)}" in ${ms}ms.` };
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : "Unknown error contacting the AI provider.", result: null };
+  }
 }
 
 // ── Phase C: commercial intelligence ─────────────────────────

@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ScoringConfigForm } from "./scoring-form";
 import { AppearanceCard } from "./appearance-card";
+import { AiTestForm } from "./ai-test-form";
 import { Settings as SettingsIcon } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -56,7 +57,20 @@ export default async function SettingsPage() {
               <span className="text-muted-foreground">AI provider</span>
               <span>{ai.name}{ai.name !== "none" && !ai.isConfigured() ? " (missing key)" : ""}</span>
             </div>
+            {env.AI_PROVIDER === "kie" && (
+              <>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">KIE primary model</span>
+                  <span>{env.KIE_PRIMARY_MODEL}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">KIE fast model</span>
+                  <span>{env.KIE_FAST_MODEL}</span>
+                </div>
+              </>
+            )}
             {ai.setupHint() && <p className="text-xs text-amber-700">{ai.setupHint()}</p>}
+            {ai.name !== "none" && ctx.brand.role === "admin" && <AiTestForm />}
             <div className="flex justify-between">
               <span className="text-muted-foreground">Job fetch timeout</span>
               <span>{env.JOB_FETCH_TIMEOUT_MS} ms</span>
