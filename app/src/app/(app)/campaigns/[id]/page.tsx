@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import { AlertTriangle } from "lucide-react";
+import { computeLifecyclePhase } from "@/server/email/lifecycle-label";
 import {
   CampaignStatusButtons, SequenceEditor, CampaignConfigForm, AddRecipients, SendNowButton,
 } from "../campaign-client";
@@ -41,6 +42,11 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
   const activeMailboxes = mailboxes.filter((m) => m.sendingStatus === "active");
   const providerLabels = Object.fromEntries(providerSettings.map((p) => [p.provider, p.label]));
 
+  const stillPending = campaign.status === "active" && recipients.total > 0
+    ? await repo.listCampaignRecipients(id, { status: "pending", limit: 1 })
+    : null;
+  const lifecyclePhase = computeLifecyclePhase(campaign.status, recipients.total, stillPending?.total ?? 0);
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -48,6 +54,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
           <h1 className="text-xl font-semibold tracking-tight">{campaign.name}</h1>
           <p className="text-sm text-muted-foreground">
             {campaign.offering} · <Badge variant={STATUS_VARIANT[campaign.status] ?? "muted"}>{campaign.status.replace("_", " ")}</Badge>
+            {lifecyclePhase && <Badge variant="muted" className="ml-1.5">{lifecyclePhase}</Badge>}
           </p>
         </div>
         {isAdmin && <CampaignStatusButtons campaignId={id} status={campaign.status} isAdmin />}
