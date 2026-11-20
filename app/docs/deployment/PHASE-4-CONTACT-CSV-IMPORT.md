@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-20
 **Branch:** `feature/contact-csv-import`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval. **No migration needed** — reuses existing tables.
+**Status: DEPLOYED** 2026-11-20, to production (`sales.huanda.shop`). **No migration needed** — reuses existing tables.
 
 ## What this closes
 
@@ -29,6 +29,6 @@ No drag-and-drop (a plain file picker — drag-and-drop is a pure UI nicety on t
 - Full suite: 474/474 passing. `npm run typecheck` and `npm run build` both clean.
 - Real browser verification: uploaded a 5-row sample file (2 valid rows at the same company, 1 valid row at a different company, 1 missing-name row, 1 malformed-email row) through the real Contacts page — confirmed 3 created / 0 duplicates / 2 flagged with their exact reasons, confirmed the two same-company contacts share one company record, confirmed the new contacts show up in the real contacts table as `pending` with `found` email status and `via csv_import` attribution. Re-uploaded the identical file a second time and confirmed the UI's own "safe to re-upload" claim is actually true: 0 created, 3 skipped as duplicates, same 2 errors reported identically.
 
-## Deployment note for when approved
+## Deployment record
 
-No database migration — uses existing `contacts`, `companies`, `brand_companies`, and `sources` tables as-is. Touches only `ai-sales` (the Contacts page and the action); `ai-sales-mailer` is unaffected and does not need restarting.
+No database migration — uses existing `contacts`, `companies`, `brand_companies`, and `sources` tables as-is. Deployed via the usual candidate-worktree flow: merged into `feature/ai-sales-rebrand-deployment`, built+typechecked+tested a fresh candidate (474/474, clean), atomic `.next` swap (old build kept as `app/.next.pre-contact-csv-import-live`), restarted only `ai-sales` (104 → 105 restarts) — `ai-sales-mailer` correctly left untouched since this feature doesn't touch it. Confirmed `https://sales.huanda.shop/login` returns HTTP 200, no new errors in the process log. `soley-b2b`, `huanda-shop`, `yiwu-wax`, `zhixin` untouched. `pm2 save` run after.
