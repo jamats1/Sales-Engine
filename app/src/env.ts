@@ -29,9 +29,25 @@ const envSchema = z.object({
   // the platform runs fully in free mode without it (PERMA §9).
   HUNTER_API_KEY: z.string().optional(),
 
-  AI_PROVIDER: z.enum(["kimi", "deepseek", "none"]).default("none"),
+  AI_PROVIDER: z.enum(["kimi", "deepseek", "kie", "none"]).default("none"),
+  // Optional: fail over to a second provider when the primary throws or
+  // returns nothing. Must be a different value than AI_PROVIDER to matter.
+  AI_FALLBACK_PROVIDER: z.enum(["kimi", "deepseek", "kie", "none"]).optional(),
   MOONSHOT_API_KEY: z.string().optional(),
   DEEPSEEK_API_KEY: z.string().optional(),
+
+  // ── KIE.ai (model marketplace; one key for many underlying models) ────
+  KIE_API_KEY: z.string().optional(),
+  KIE_BASE_URL: z.string().default("https://api.kie.ai"),
+  // Quality model: email drafts, follow-ups, research summaries.
+  KIE_PRIMARY_MODEL: z.string().default("claude-sonnet-5-5"),
+  // Cheaper/quicker model: claim extraction, reply classification.
+  KIE_FAST_MODEL: z.string().default("claude-haiku-5-5"),
+  // Explicit kill switch independent of AI_PROVIDER/API key presence.
+  KIE_PROVIDER_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === undefined || v === "1" || v === "true"),
 
   JOB_FETCH_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
   // Test-only: skip live website fetches so pipeline tests stay hermetic.

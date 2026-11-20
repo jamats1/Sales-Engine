@@ -29,6 +29,10 @@ export interface AiProvider {
    * and reply classification). Returns null when the provider is not
    * configured or does not support chat completions (e.g. "none") — callers
    * must handle null deterministically.
+   *
+   * `fast`: hint to use the provider's cheaper/quicker model (when it
+   * distinguishes one) for low-stakes calls like classification. Providers
+   * that only have one model ignore this.
    */
-  complete(input: { system: string; user: string; json?: boolean }): Promise<string | null>;
+  complete(input: { system: string; user: string; json?: boolean; fast?: boolean }): Promise<string | null>;
 }
