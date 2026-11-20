@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import { ContactForm } from "./contact-form";
+import { ContactImportForm } from "./import-form";
 import { Users, Mail, CheckCircle2, XCircle, Clock, AlertCircle } from "lucide-react";
 
 export const dynamic = "force-dynamic";
@@ -101,6 +102,18 @@ export default async function ContactsPage({ searchParams }: { searchParams: Pro
           </CardHeader>
           <CardContent>
             <ContactForm companies={companies.items.map((c) => ({ id: c.id, name: c.displayName }))} />
+          </CardContent>
+        </Card>
+      )}
+
+      {canEdit && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Import contacts from a spreadsheet</CardTitle>
+            <CardDescription>Bring in an existing list — one row per contact, company included.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <ContactImportForm />
           </CardContent>
         </Card>
       )}

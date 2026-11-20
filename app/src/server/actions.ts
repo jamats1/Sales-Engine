@@ -10,6 +10,7 @@ import { processOneJob } from "@/server/jobs/runner";
 import type { CompanyStatus, DiscoveryFilters } from "@/server/db/types";
 import { isValidCountryCode } from "@/lib/countries";
 import { getEnv } from "@/env";
+import { importContactsFromCsv, type ContactImportResult } from "@/server/contacts/csv-import";
 
 // ── auth ──────────────────────────────────────────────────────
 export async function loginAction(_prev: { error: string | null }, formData: FormData) {
@@ -473,6 +474,28 @@ export async function createContactAction(_prev: { error: string | null }, formD
   revalidatePath("/contacts");
   revalidatePath(`/companies/${d.companyId}`);
   return { error: null };
+}
+
+export async function importContactsCsvAction(
+  _prev: { result: ContactImportResult | null; error: string | null },
+  formData: FormData,
+): Promise<{ result: ContactImportResult | null; error: string | null }> {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) return { result: null, error: deny.error };
+  const csvContent = String(formData.get("csvContent") ?? "");
+  const fileName = String(formData.get("fileName") ?? "contacts.csv").slice(0, 200);
+  if (!csvContent.trim()) return { result: null, error: "No CSV file selected." };
+  const repo = getRepository();
+  const result = await importContactsFromCsv(repo, ctx.brand.id, csvContent, fileName);
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "contact", entityId: null,
+    action: "csv_import",
+    metadata: { fileName, total: result.total, created: result.created, duplicateSkipped: result.duplicateSkipped, errors: result.errors },
+  });
+  revalidatePath("/contacts");
+  revalidatePath("/companies");
+  return { result, error: null };
 }
 
 export async function setContactReviewAction(formData: FormData) {
