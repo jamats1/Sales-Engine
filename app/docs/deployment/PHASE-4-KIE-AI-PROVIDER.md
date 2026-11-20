@@ -140,6 +140,16 @@ per-call billing against the account the user supplied
 (observed: ~$0.01–$0.02 for extraction/classification, ~$0.70–$0.75 for a
 full email draft on `claude-sonnet-5-5`).
 
+## Addendum: Settings page (same day, separate deploy)
+
+Added `KIE_PRIMARY_MODEL`/`KIE_FAST_MODEL` display (when `AI_PROVIDER=kie`)
+and a brand-admin-only "Test connection" button (`testAiProviderAction` in
+`src/server/actions.ts`, one real tiny completion call, pass/fail +
+latency shown inline) to `/settings`. Covers "configured provider /
+selected models / successful connection test" from the definition of
+done. Deliberately not built: persisted usage/error history — needs new
+storage, left as a separate decision for the user.
+
 ## Incident record
 
 Documented transparently per project convention: the first build+deploy
