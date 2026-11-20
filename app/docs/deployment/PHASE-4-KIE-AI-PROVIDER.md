@@ -2,10 +2,10 @@
 
 **Date:** 2026-11-20
 **Branch:** `feature/kie-ai-provider`
-**Status: DEPLOYED (code only)** 2026-11-20, to production (`sales.huanda.shop`). No migration.
-**`AI_PROVIDER` left at `none`** — the deployed code is live but inert until that
-switch is flipped; see "Activation" below. This was a deliberate choice, confirmed
-with the user, since flipping it turns on real per-call KIE billing.
+**Status: DEPLOYED AND ACTIVE** 2026-11-20, to production (`sales.huanda.shop`). No migration.
+`AI_PROVIDER=kie` since ~14:05 UTC, after explicit user confirmation (see
+"Activation" below — originally deployed with it left at `none`, flipped on
+the same day once the user said go).
 
 ## What this closes
 
@@ -124,21 +124,33 @@ data" for `/api/auth/login`. Already pre-existing; not changed by this
 deploy. Future builds/tests on this project should `export
 PATH="/opt/node22/bin:$PATH"` first.
 
-## Activation (not yet done — pending user decision)
+## Activation
 
-Deployed code has zero behavior change today: `AI_PROVIDER=none` in
-`.env.local`, same as before. To actually turn KIE on:
+Deployed with `AI_PROVIDER=none` first (zero behavior change) specifically
+so the code could ship safely before asking the user to decide on turning
+on real, automatic KIE billing. Asked explicitly; user chose "turn it on
+now." Flipped `AI_PROVIDER=kie` in `app/.env.local`, rebuilt
+(`/opt/node22/bin/node`-based `npm run build`) + `pm2 restart ai-sales`,
+same procedure as the rest of this deploy.
 
-1. Set `AI_PROVIDER=kie` in `app/.env.local`.
-2. Rebuild (`/opt/node22/bin/node`-based `npm run build`) + `pm2 restart
-   ai-sales` (same procedure as this deploy).
+**Post-activation live verification** (ran the actual compiled
+`getAiProvider()`/`KieProvider` against the real, running `.env.local` via
+`tsx` — not just curl against the raw KIE API):
+- `complete()` (powers email drafts, reply classification, research
+  summaries): worked every time tested.
+- `extractClaims()` (claim extraction from web pages): found run-to-run
+  inconsistency (0 or 4-of-4 claims on an identical input) — root-caused
+  to a missing `temperature:0` on the Claude request (see the follow-up
+  commit `5d6b6b6`). After the fix: 4/5 runs got all 4 claims, 1/5 got
+  none. The occasional empty result is the intended anti-fabrication
+  behavior, not a defect — same as the pre-existing Kimi/DeepSeek adapter.
 
-From that point, every new campaign send step, inbound reply, and
-discovered-company page fetch that currently falls back to manual/
-deterministic behavior will instead call KIE automatically — real,
-per-call billing against the account the user supplied
-(observed: ~$0.01–$0.02 for extraction/classification, ~$0.70–$0.75 for a
-full email draft on `claude-sonnet-5-5`).
+From now on, every new campaign send step, inbound reply, and discovered-
+company page fetch that previously fell back to manual/deterministic
+behavior calls KIE automatically — real, per-call billing against the
+account the user supplied (observed: ~$0.01–$0.02 for extraction/
+classification, ~$0.70–$0.75 for a full email draft on
+`claude-sonnet-5-5`).
 
 ## Addendum: Settings page (same day, separate deploy)
 
