@@ -1,4 +1,5 @@
 import Papa from "papaparse";
+import ExcelJS from "exceljs";
 import { countryToCode } from "@/server/discovery/providers/csv";
 import { normalizeCompanyName, identityKey, normalizePersonName } from "@/server/normalize/name";
 import { isGenericPlatformDomain, normalizeDomain, normalizeWebsite } from "@/server/normalize/domain";
@@ -13,7 +14,11 @@ import type { Repository } from "@/server/db/types";
  * target, not unknown companies needing AI qualification. Column
  * recognition mirrors parseCompanyCsv in discovery/providers/csv.ts:
  * flexible, case-insensitive common header names; unrecognised columns
- * are ignored rather than requiring a manual mapping step.
+ * are ignored rather than requiring a manual mapping step. Accepts
+ * either a CSV file or a real .xlsx workbook (the npm-published `xlsx`
+ * package has known, unpatched prototype-pollution/ReDoS CVEs - exceljs
+ * has no such advisories and is actively maintained, so that's the one
+ * parsing files uploaded by any brand editor here).
  */
 
 function pick(row: Record<string, string>, keys: string[]): string | null {
@@ -60,11 +65,8 @@ interface ParsedRow {
   profileUrl: string | null;
 }
 
-function parseRows(content: string): ParsedRow[] {
-  const parsed = Papa.parse<Record<string, string>>(content, {
-    header: true, skipEmptyLines: true, transformHeader: (h) => h.trim(),
-  });
-  return parsed.data.map((row, i) => ({
+function recordsToRows(records: Record<string, string>[]): ParsedRow[] {
+  return records.map((row, i) => ({
     row: i + 2, // +1 for 1-based, +1 for the header row
     fullName: pick(row, ["full_name", "name", "contact_name", "contact"]),
     email: pick(row, ["email", "email_address", "business_email"]),
@@ -76,6 +78,46 @@ function parseRows(content: string): ParsedRow[] {
     phone: pick(row, ["phone", "phone_number", "mobile"]),
     profileUrl: pick(row, ["profile_url", "linkedin", "profile"]),
   }));
+}
+
+function parseRows(content: string): ParsedRow[] {
+  const parsed = Papa.parse<Record<string, string>>(content, {
+    header: true, skipEmptyLines: true, transformHeader: (h) => h.trim(),
+  });
+  return recordsToRows(parsed.data);
+}
+
+/** First worksheet only - this feature is a flat contact list, not a
+ *  multi-sheet workbook. A blank cell becomes "" like a CSV's empty field. */
+async function parseXlsxRows(buffer: Buffer): Promise<ParsedRow[]> {
+  const workbook = new ExcelJS.Workbook();
+  await workbook.xlsx.load(buffer as unknown as ArrayBuffer);
+  const sheet = workbook.worksheets[0];
+  if (!sheet) return [];
+  const headerRow = sheet.getRow(1);
+  const headers: string[] = [];
+  headerRow.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+    headers[colNumber - 1] = String(cell.value ?? "").trim();
+  });
+  const records: Record<string, string>[] = [];
+  for (let r = 2; r <= sheet.rowCount; r++) {
+    const row = sheet.getRow(r);
+    if (row.cellCount === 0) continue;
+    const record: Record<string, string> = {};
+    let hasAnyValue = false;
+    row.eachCell({ includeEmpty: true }, (cell, colNumber) => {
+      const header = headers[colNumber - 1];
+      if (!header) return;
+      const value = cell.value;
+      const text = value == null ? "" : typeof value === "object" && "text" in (value as object)
+        ? String((value as { text: unknown }).text ?? "")
+        : String(value);
+      if (text.trim()) hasAnyValue = true;
+      record[header] = text;
+    });
+    if (hasAnyValue) records.push(record);
+  }
+  return recordsToRows(records);
 }
 
 /**
@@ -120,13 +162,12 @@ async function resolveCompany(
   return { companyId: company.id };
 }
 
-export async function importContactsFromCsv(
-  repo: Repository, brandId: string, csvText: string, fileName: string,
+async function importRows(
+  repo: Repository, brandId: string, parsedRows: ParsedRow[], fileName: string, provider: "csv" | "xlsx",
 ): Promise<ContactImportResult> {
-  const parsedRows = parseRows(csvText);
   const source = await repo.insertSource({
-    provider: "csv", sourceUrl: `csv-import://${fileName}`, title: fileName,
-    sourceType: "csv_import", usageRights: "internal research file", jobId: null,
+    provider, sourceUrl: `${provider}-import://${fileName}`, title: fileName,
+    sourceType: `${provider}_import`, usageRights: "internal research file", jobId: null,
   });
 
   // One existing-contacts query up front, not one per row: builds the
@@ -169,7 +210,7 @@ export async function importContactsFromCsv(
       role: r.role, department: r.department, profileUrl: r.profileUrl,
       email: r.email, emailStatus: r.email ? "found" : "unknown", emailSourceId: r.email ? source.id : null,
       verificationProvider: null, verifiedAt: null, influence: null, confidence: "medium",
-      sourceId: source.id, reviewStatus: "pending", phone: r.phone, discoveredBy: "csv_import",
+      sourceId: source.id, reviewStatus: "pending", phone: r.phone, discoveredBy: `${provider}_import`,
     });
     if (r.email) existingEmails.add(r.email.toLowerCase()); // guards against dupes within the same file
     rows.push({ ...base, outcome: "created", reason: null });
@@ -182,4 +223,16 @@ export async function importContactsFromCsv(
     errors: rows.filter((r) => r.outcome === "error").length,
     rows,
   };
+}
+
+export async function importContactsFromCsv(
+  repo: Repository, brandId: string, csvText: string, fileName: string,
+): Promise<ContactImportResult> {
+  return importRows(repo, brandId, parseRows(csvText), fileName, "csv");
+}
+
+export async function importContactsFromXlsx(
+  repo: Repository, brandId: string, buffer: Buffer, fileName: string,
+): Promise<ContactImportResult> {
+  return importRows(repo, brandId, await parseXlsxRows(buffer), fileName, "xlsx");
 }
