@@ -29,10 +29,18 @@ const envSchema = z.object({
   // the platform runs fully in free mode without it (PERMA §9).
   HUNTER_API_KEY: z.string().optional(),
 
-  AI_PROVIDER: z.enum(["kimi", "deepseek", "kie", "none"]).default("none"),
+  // preprocess: an env line left blank (KEY=) reads as "", not undefined —
+  // without this, a blank enum value throws instead of falling back.
+  AI_PROVIDER: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.enum(["kimi", "deepseek", "kie", "none"]).default("none"),
+  ),
   // Optional: fail over to a second provider when the primary throws or
   // returns nothing. Must be a different value than AI_PROVIDER to matter.
-  AI_FALLBACK_PROVIDER: z.enum(["kimi", "deepseek", "kie", "none"]).optional(),
+  AI_FALLBACK_PROVIDER: z.preprocess(
+    (v) => (v === "" ? undefined : v),
+    z.enum(["kimi", "deepseek", "kie", "none"]).optional(),
+  ),
   MOONSHOT_API_KEY: z.string().optional(),
   DEEPSEEK_API_KEY: z.string().optional(),
 
