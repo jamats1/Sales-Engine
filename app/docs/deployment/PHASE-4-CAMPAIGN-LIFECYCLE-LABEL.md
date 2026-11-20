@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-20
 **Branch:** `feature/campaign-lifecycle-label`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval. **No migration** — no schema or stored-data change at all.
+**Status: DEPLOYED** 2026-11-20, to production (`sales.huanda.shop`). **No migration** — no schema or stored-data change at all.
 
 ## What this closes
 
@@ -25,6 +25,6 @@ Nothing about `campaign.status` itself, or anything that reads it, changed in an
 - Full suite: 478/478 passing. `npm run typecheck` and `npm run build` both clean.
 - Real browser verification: seeded two real active campaigns — one with a recipient still pending, one with its only recipient already marked `sent` — and confirmed the campaigns list correctly shows "Sending" on the first and "Listening for replies" on the second, both alongside the unchanged "active" status badge.
 
-## Deployment note for when approved
+## Deployment record
 
-No migration. Touches only `ai-sales` (two pages, one new pure-function file); `ai-sales-mailer` is unaffected and does not need restarting.
+No migration. Deployed via the usual candidate-worktree flow: merged into `feature/ai-sales-rebrand-deployment`, built+typechecked+tested a fresh candidate (478/478, clean), atomic `.next` swap (old build kept as `app/.next.pre-campaign-lifecycle-label-live`), restarted only `ai-sales` (105 → 106 restarts) — `ai-sales-mailer` correctly left untouched. Confirmed `https://sales.huanda.shop/login` returns HTTP 200, no new errors. `soley-b2b`, `huanda-shop`, `yiwu-wax`, `zhixin` untouched. `pm2 save` run after.
