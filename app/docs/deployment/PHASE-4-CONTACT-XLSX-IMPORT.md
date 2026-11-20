@@ -2,7 +2,7 @@
 
 **Date:** 2026-11-20
 **Branch:** `feature/contact-xlsx-import`
-**Status: candidate, NOT YET DEPLOYED.** Awaiting approval. **No migration.**
+**Status: DEPLOYED** 2026-11-20, to production (`sales.huanda.shop`). **No migration.**
 
 ## What this closes
 
@@ -20,6 +20,6 @@ Master brief §6 explicitly asks for "CSV and Excel imports" for Mode B (existin
 - The 7 existing CSV import tests still pass unchanged after the refactor — confirms the shared core wasn't altered, only split out.
 - Full suite: 482/482 passing. `npm run typecheck` and `npm run build` both clean.
 
-## Deployment note for when approved
+## Deployment record
 
-No migration. Touches only `ai-sales` (the Contacts page, the action, one new server file) and adds one new production dependency (`exceljs`, audited clean); `ai-sales-mailer` is unaffected and does not need restarting. Deploying this adds a new dependency, so remember the established extra step: `npm install` in the live `app/` directory too (the symlinked `node_modules` breaks into a real directory the moment the candidate worktree runs its own `npm install`).
+No migration. Deployed via the usual candidate-worktree flow, including the extra `npm install` step in the live `app/` directory (new dependency breaks the symlink): merged into `feature/ai-sales-rebrand-deployment`, installed `exceljs` in both the candidate and the live tree, built+typechecked+tested a fresh candidate (482/482, clean), atomic `.next` swap (old build kept as `app/.next.pre-contact-xlsx-import-live`), restarted only `ai-sales` (106 → 107 restarts) — `ai-sales-mailer` correctly left untouched. Confirmed `https://sales.huanda.shop/login` returns HTTP 200, no new errors. `soley-b2b`, `huanda-shop`, `yiwu-wax`, `zhixin` untouched. `pm2 save` run after.
