@@ -93,6 +93,7 @@ export class KieProvider implements AiProvider {
       body: JSON.stringify({
         model,
         max_tokens: MAX_TOKENS,
+        temperature: 0, // verbatim-excerpt extraction and strict JSON need low variance
         system,
         messages: [{ role: "user", content: user }],
       }),
