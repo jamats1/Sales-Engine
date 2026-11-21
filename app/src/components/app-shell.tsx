@@ -191,6 +191,14 @@ export function AppShell({
                 ))}
               </select>
             </form>
+            {isAdmin && (
+              <Link
+                href="/settings/businesses"
+                className="mt-1.5 block text-center text-[11px] font-medium text-primary hover:underline"
+              >
+                + Add business
+              </Link>
+            )}
           </div>
         )}
       </div>

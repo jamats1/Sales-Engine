@@ -12,6 +12,7 @@ import { isValidCountryCode } from "@/lib/countries";
 import { getEnv } from "@/env";
 import { importContactsFromCsv, importContactsFromXlsx, type ContactImportResult } from "@/server/contacts/csv-import";
 import { getAiProvider } from "@/server/ai/registry";
+import { requireBusinessAdmin } from "@/server/business-actions";
 
 // ── auth ──────────────────────────────────────────────────────
 export async function loginAction(_prev: { error: string | null }, formData: FormData) {
@@ -301,15 +302,26 @@ const segmentSchema = z.object({
 });
 
 export async function createIcpSegmentAction(_prev: { error: string | null }, formData: FormData) {
-  const ctx = await requireActionContext();
-  if (ctx.brand.role !== "admin") return { error: "Only brand admins can manage ICP segments." };
+  // An explicit brandId (e.g. "create this AI-recommended segment" button on
+  // a DIFFERENT business's onboarding page) must be re-checked for admin-on-
+  // THAT-business via requireBusinessAdmin - accepting a client-supplied
+  // brandId without this would let an admin of one business write ICP
+  // segments into any other business just by posting its id. Without an
+  // explicit brandId, behavior is unchanged from before: act on the
+  // viewer's own active brand.
+  const explicitBrandId = String(formData.get("brandId") ?? "").trim();
+  const ctx = explicitBrandId ? await requireBusinessAdmin(explicitBrandId) : await requireActionContext();
+  if (!explicitBrandId && ctx.brand.role !== "admin") {
+    return { error: "Only brand admins can manage ICP segments." };
+  }
+  const brandId = explicitBrandId || ctx.brand.id;
   const parsed = segmentSchema.safeParse(Object.fromEntries(formData));
   if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Invalid input" };
   const d = parsed.data;
   const repo = getRepository();
   try {
     await repo.createIcpSegment({
-      brandId: ctx.brand.id, name: d.name, description: d.description || null, isActive: true,
+      brandId, name: d.name, description: d.description || null, isActive: true,
       countries: csvList(d.countries).map((c) => c.toUpperCase()), industries: csvList(d.industries),
       subIndustries: csvList(d.subIndustries), companyTypes: csvList(d.companyTypes),
       companySizes: csvList(d.companySizes), buyerProfiles: csvList(d.buyerProfiles),
@@ -320,10 +332,11 @@ export async function createIcpSegmentAction(_prev: { error: string | null }, fo
     return { error: friendlyDuplicateError(err) ?? "Could not create segment." };
   }
   await repo.insertAuditEvent({
-    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "icp_segment", entityId: null,
+    actorId: ctx.user.id, brandId, entity: "icp_segment", entityId: null,
     action: "create", metadata: { name: d.name },
   });
   revalidatePath("/segments");
+  revalidatePath(`/settings/businesses/${brandId}`);
   return { error: null };
 }
 

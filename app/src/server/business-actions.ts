@@ -8,7 +8,11 @@ import {
   businessProfileSchema,
   slugifyBusinessName,
   type BusinessProfile,
+  type StoredBusinessAnalysis,
 } from "@/server/business-profile";
+import { getAiProvider } from "@/server/ai/registry";
+import { politeFetch } from "@/server/fetch/polite-fetch";
+import { analyzeBusinessWebsiteViaCompletion } from "@/server/ai/business-intelligence";
 
 /**
  * Business Management actions (multi-business architecture).
@@ -28,12 +32,22 @@ import {
  * already renders a link to for every business in the system, regardless
  * of membership. Mirrors the membership check switchBrandAction already
  * uses (src/server/actions.ts) for the same reason.
+ *
+ * Deliberately checks repo.getUserMembership(brandId) directly rather than
+ * ctx.brands: ctx.brands (requireActionContext -> getUserBrands) only ever
+ * returns ACTIVE brands (by design, for the workspace switcher). Using it
+ * here would mean a paused business's own admin gets "You are not a member
+ * of that business" on every action for it - including the one action
+ * (setBusinessActiveAction, below) that could resume it. Real bug this
+ * surfaced during testing: pausing a business made it permanently stuck,
+ * since resuming it is itself one of these admin-gated actions.
  */
-async function requireBusinessAdmin(brandId: string) {
+export async function requireBusinessAdmin(brandId: string) {
   const ctx = await requireActionContext();
-  const membership = ctx.brands.find((b) => b.id === brandId);
-  if (!membership) throw new Error("You are not a member of that business.");
-  if (membership.role !== "admin") throw new Error("Administrator role required.");
+  const repo = getRepository();
+  const role = await repo.getUserMembership(ctx.user.id, brandId);
+  if (!role) throw new Error("You are not a member of that business.");
+  if (role !== "admin") throw new Error("Administrator role required.");
   return ctx;
 }
 
@@ -58,10 +72,18 @@ const createBusinessSchema = z.object({
   businessModel: z.string().trim().max(60).optional(),
 });
 
+/** Strips scheme/"www."/trailing slash so "https://Example.com/" and
+ *  "example.com" compare equal. Used only for the duplicate-domain warning
+ *  below — never a hard block, since the same real business can
+ *  legitimately reuse a domain (e.g. a holding company). */
+function normalizeDomain(d: string): string {
+  return d.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/+$/, "");
+}
+
 export async function createBusinessAction(
-  _prev: { error: string | null; id?: string },
+  _prev: { error: string | null; id?: string; warning?: string | null },
   formData: FormData,
-): Promise<{ error: string | null; id?: string }> {
+): Promise<{ error: string | null; id?: string; warning?: string | null }> {
   // Creating a brand-new business has no existing target brandId to check
   // membership against - unlike the other actions in this file, which all
   // operate on a specific existing business and need requireBusinessAdmin's
@@ -92,6 +114,13 @@ export async function createBusinessAction(
     description: parsed.data.description || undefined,
   });
 
+  let warning: string | null = null;
+  if (parsed.data.domain) {
+    const norm = normalizeDomain(parsed.data.domain);
+    const existing = (await repo.listBrands()).find((b) => b.domain && normalizeDomain(b.domain) === norm);
+    if (existing) warning = `"${existing.name}" already uses this domain. Continuing is fine if this is intentional.`;
+  }
+
   const id = await repo.upsertBrand({
     slug,
     name: parsed.data.name,
@@ -105,7 +134,7 @@ export async function createBusinessAction(
   await repo.addMembership(ctx.user.id, id, "admin");
 
   revalidatePath("/settings/businesses");
-  return { error: null, id };
+  return { error: null, id, warning };
 }
 
 export async function updateBusinessBasicsAction(
@@ -154,6 +183,13 @@ export async function updateBusinessProfileAction(
     productSpecifications: String(formData.get("productSpecifications") ?? "").trim() || undefined,
     regulatoryNotes: String(formData.get("regulatoryNotes") ?? "").trim() || undefined,
     commercialObjectives: String(formData.get("commercialObjectives") ?? "").trim() || undefined,
+    // business_profile is saved as one whole JSON blob (see updateBusinessProfile
+    // in both DB drivers) - any key this form doesn't explicitly carry forward
+    // would silently disappear on save. This form never edits aiAnalysis (that's
+    // analyzeBusinessWebsiteAction's job), so it must pass the existing value
+    // through unchanged - same principle as the keepIfEmpty guard below for the
+    // list fields, just applied to a field this form has no inputs for at all.
+    aiAnalysis: brand.businessProfile?.aiAnalysis ?? null,
   };
   for (const key of LIST_FIELDS) raw[key] = asLines(formData.get(key));
 
@@ -221,5 +257,64 @@ export async function setBusinessActiveAction(
     action: active ? "activate" : "deactivate", metadata: {},
   });
   revalidatePath("/settings/businesses");
+  revalidatePath(`/settings/businesses/${brandId}`);
   return { error: null };
+}
+
+export interface AnalyzeBusinessState {
+  error: string | null;
+  analysis: StoredBusinessAnalysis | null;
+}
+
+/**
+ * "Analyze Business with AI": reads the business's own website (politeFetch
+ * - the same fetcher used for prospect research, never throws) and, if a
+ * fact-finding/summary AI provider is configured, turns it into a reviewable
+ * summary. Both failure modes (site unreachable vs. no AI provider) must
+ * degrade to a clear message rather than ever blocking onboarding - the rest
+ * of the business profile form stays fully usable either way.
+ */
+export async function analyzeBusinessWebsiteAction(
+  _prev: AnalyzeBusinessState,
+  formData: FormData,
+): Promise<AnalyzeBusinessState> {
+  const brandId = String(formData.get("brandId") ?? "");
+  const ctx = await requireBusinessAdmin(brandId);
+  const repo = getRepository();
+  const brand = await repo.getBrand(brandId);
+  if (!brand) return { error: "Business not found.", analysis: null };
+  if (!brand.domain) return { error: "Add a website domain above, then analyze.", analysis: null };
+
+  const url = /^https?:\/\//i.test(brand.domain) ? brand.domain : `https://${brand.domain}`;
+  const fetched = await politeFetch(url);
+
+  let result = null;
+  const ai = getAiProvider();
+  if (fetched.ok && fetched.textSnippet && ai.name !== "none" && ai.isConfigured()) {
+    try {
+      result = await analyzeBusinessWebsiteViaCompletion(
+        (args) => ai.complete(args),
+        { url: fetched.finalUrl, pageTitle: fetched.title, pageText: fetched.textSnippet, businessName: brand.name },
+      );
+    } catch {
+      result = null; // AI/provider error must never block onboarding
+    }
+  }
+
+  const analysis: StoredBusinessAnalysis = {
+    analyzedAt: new Date().toISOString(),
+    sourceUrl: fetched.finalUrl,
+    providerName: ai.name,
+    fetchOk: fetched.ok,
+    fetchError: fetched.error,
+    result,
+  };
+  const updatedProfile = businessProfileSchema.parse({ ...brand.businessProfile, aiAnalysis: analysis });
+  await repo.updateBusinessProfile(brandId, updatedProfile);
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId, entity: "business", entityId: brandId,
+    action: "ai_analyze", metadata: { fetchOk: fetched.ok, aiResult: result ? "received" : "none" },
+  });
+  revalidatePath(`/settings/businesses/${brandId}`);
+  return { error: null, analysis };
 }

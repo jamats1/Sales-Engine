@@ -26,8 +26,8 @@ export function SegmentForm() {
       <div className="grid gap-3 sm:grid-cols-2">
         {FIELDS.map((f) => (
           <div key={f.name}>
-            <label className="mb-1 block text-xs text-muted-foreground">{f.label}</label>
-            <Input name={f.name} placeholder={f.placeholder} required={f.name === "name"} />
+            <label htmlFor={`segment-${f.name}`} className="mb-1 block text-xs text-muted-foreground">{f.label}</label>
+            <Input id={`segment-${f.name}`} name={f.name} placeholder={f.placeholder} required={f.name === "name"} />
           </div>
         ))}
       </div>

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { businessIntelligenceResultSchema } from "@/server/ai/business-intelligence";
 
 /**
  * Multi-business architecture (AI Sales).
@@ -33,6 +34,20 @@ export type BusinessModel = (typeof BUSINESS_MODELS)[number];
 
 const stringList = z.array(z.string().trim().min(1)).default([]);
 
+/** Persisted result of one "Analyze Business with AI" run. `result: null`
+ *  means the page was reachable but no AI provider is configured (or the
+ *  AI step failed) — distinct from `fetchOk: false` (the site itself
+ *  couldn't be reached). Both cases must let onboarding continue manually. */
+export const storedBusinessAnalysisSchema = z.object({
+  analyzedAt: z.string(),
+  sourceUrl: z.string(),
+  providerName: z.string(),
+  fetchOk: z.boolean(),
+  fetchError: z.string().nullable(),
+  result: businessIntelligenceResultSchema.nullable(),
+});
+export type StoredBusinessAnalysis = z.infer<typeof storedBusinessAnalysisSchema>;
+
 export const businessProfileSchema = z.object({
   /** Business model per BUSINESS_MODELS (free-form preserved for "other"). */
   businessModel: z.string().trim().optional(),
@@ -64,6 +79,10 @@ export const businessProfileSchema = z.object({
   excludedSectors: stringList,
   regulatoryNotes: z.string().trim().optional(),
   commercialObjectives: z.string().trim().optional(),
+  /** Last "Analyze Business with AI" run, if any. Overwritten on each re-run;
+   *  never read by scoring. Optional/nullable so existing profiles (which
+   *  predate this field) round-trip unchanged. */
+  aiAnalysis: storedBusinessAnalysisSchema.nullable().optional(),
 });
 
 export type BusinessProfile = z.infer<typeof businessProfileSchema>;

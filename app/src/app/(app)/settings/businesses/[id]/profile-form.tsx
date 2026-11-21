@@ -43,12 +43,12 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
       <form action={basicsAction} className="flex flex-wrap items-end gap-3">
         <input type="hidden" name="brandId" value={brand.id} />
         <div className="min-w-56 flex-1 space-y-1">
-          <label className="text-xs font-medium">Business name</label>
-          <Input name="name" defaultValue={brand.name} required minLength={2} />
+          <label htmlFor="basics-name" className="text-xs font-medium">Business name</label>
+          <Input id="basics-name" name="name" defaultValue={brand.name} required minLength={2} />
         </div>
         <div className="min-w-56 flex-1 space-y-1">
-          <label className="text-xs font-medium">Domain</label>
-          <Input name="domain" defaultValue={brand.domain ?? ""} />
+          <label htmlFor="basics-domain" className="text-xs font-medium">Domain</label>
+          <Input id="basics-domain" name="domain" defaultValue={brand.domain ?? ""} />
         </div>
         <Button type="submit" variant="outline" disabled={basicsPending}>
           {basicsPending ? "Saving…" : "Save basics"}
@@ -59,8 +59,9 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
       <form action={profileAction} className="grid gap-3 lg:grid-cols-3">
         <input type="hidden" name="brandId" value={brand.id} />
         <div className="space-y-1">
-          <label className="text-xs font-medium">Business model</label>
+          <label htmlFor="profile-businessModel" className="text-xs font-medium">Business model</label>
           <select
+            id="profile-businessModel"
             name="businessModel"
             defaultValue={p.businessModel ?? ""}
             className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm"
@@ -72,12 +73,12 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
           </select>
         </div>
         <div className="space-y-1 lg:col-span-2">
-          <label className="text-xs font-medium">Logo URL</label>
-          <Input name="logoUrl" defaultValue={p.logoUrl ?? ""} placeholder="https://…" />
+          <label htmlFor="profile-logoUrl" className="text-xs font-medium">Logo URL</label>
+          <Input id="profile-logoUrl" name="logoUrl" defaultValue={p.logoUrl ?? ""} placeholder="https://…" />
         </div>
         <div className="space-y-1 lg:col-span-3">
-          <label className="text-xs font-medium">Business description</label>
-          <textarea name="description" defaultValue={p.description ?? ""} rows={2}
+          <label htmlFor="profile-description" className="text-xs font-medium">Business description</label>
+          <textarea id="profile-description" name="description" defaultValue={p.description ?? ""} rows={2}
             className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm" />
         </div>
 
@@ -96,13 +97,13 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
           const value = Array.isArray(p[key]) && (p[key] as unknown[]).length > 0 ? p[key] : fallback;
           return (
             <div key={key} className="space-y-1">
-              <label className="text-xs font-medium">
+              <label htmlFor={`profile-${key}`} className="text-xs font-medium">
                 {label}
                 {(key === "industries" || key === "buyerPersonas") && (
                   <span className="ml-1.5 font-normal text-muted-foreground">(also used for scoring)</span>
                 )}
               </label>
-              <textarea name={key} defaultValue={lines(value)} rows={3} placeholder={placeholder}
+              <textarea id={`profile-${key}`} name={key} defaultValue={lines(value)} rows={3} placeholder={placeholder}
                 className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm" />
             </div>
           );
@@ -116,8 +117,8 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
           ] as const
         ).map(([key, label]) => (
           <div key={key} className="space-y-1 lg:col-span-3">
-            <label className="text-xs font-medium">{label}</label>
-            <textarea name={key} defaultValue={(p[key] as string | undefined) ?? ""} rows={2}
+            <label htmlFor={`profile-${key}`} className="text-xs font-medium">{label}</label>
+            <textarea id={`profile-${key}`} name={key} defaultValue={(p[key] as string | undefined) ?? ""} rows={2}
               className="w-full rounded-md border border-input bg-background px-2 py-1 text-sm" />
           </div>
         ))}
@@ -140,9 +141,9 @@ export function BusinessProfileForm({ brand }: { brand: Brand }) {
           ] as const
         ).map(([name, label, placeholder]) => (
           <div key={name} className="space-y-1">
-            <label className="text-xs font-medium">{label}</label>
+            <label htmlFor={`profile-${name}`} className="text-xs font-medium">{label}</label>
             <textarea
-              name={name} rows={4} placeholder={placeholder}
+              id={`profile-${name}`} name={name} rows={4} placeholder={placeholder}
               defaultValue={
                 name === "scoringCountries" ? (brand.targetConfig.defaultCountries ?? []).join("\n")
                 : name === "scoringIndustryKeywords" ? (brand.targetConfig.industryKeywords ?? []).join("\n")
