@@ -1225,6 +1225,16 @@ CREATE INDEX IF NOT EXISTS idx_co_buyer ON commercial_opportunities (buyer_compa
 CREATE INDEX IF NOT EXISTS idx_co_award_lot ON commercial_opportunities (award_lot_id);
 `,
   },
+  {
+    // Mirrors supabase/migrations/0022_tavily_search_provider.sql. Google's
+    // Custom Search JSON API closed to new customers on 2026-01-20 — Tavily
+    // replaces it as the primary full-web discovery provider.
+    version: "0019_tavily_search_provider",
+    sql: `
+INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabled, cost_per_call_cents, priority, notes) VALUES
+  ('tavily', 'Tavily Web Search', 'discovery', 'free', 1, 0, 25, 'Free tier 1,000 search credits/month, no card required; requires TAVILY_API_KEY.');
+`,
+  },
 ];
 
 /**

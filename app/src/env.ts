@@ -25,6 +25,11 @@ const envSchema = z.object({
   GOOGLE_CSE_API_KEY: z.string().optional(),
   GOOGLE_CSE_CX: z.string().optional(),
 
+  // Full-web company discovery (replaces Google CSE, which is closed to new
+  // customers as of 2026-01-20). Free tier: 1,000 search credits/month, no
+  // card required. https://tavily.com
+  TAVILY_API_KEY: z.string().optional(),
+
   // Optional paid contact-enrichment provider (Phase D). Never required:
   // the platform runs fully in free mode without it (PERMA §9).
   HUNTER_API_KEY: z.string().optional(),

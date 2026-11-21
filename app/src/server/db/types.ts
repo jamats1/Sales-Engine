@@ -175,7 +175,7 @@ export interface EvidenceWithSource extends Evidence {
 }
 
 export interface DiscoveryFilters {
-  provider: "csv" | "google_cse" | "wikidata";
+  provider: "csv" | "google_cse" | "tavily" | "wikidata";
   geography: string; // "worldwide", ISO code, or comma-separated ISO codes
   niche: string;
   buyerType: string;
