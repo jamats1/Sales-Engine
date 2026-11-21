@@ -13,16 +13,26 @@ import { z } from "zod";
  * are clearly-labeled AI suggestions for a human to review, not facts.
  */
 
+// Must match BUSINESS_MODELS in business-profile.ts exactly (kept as a
+// literal copy, not an import, to avoid a business-profile.ts <->
+// business-intelligence.ts circular import - business-profile.ts already
+// imports this file's schema).
+const BUSINESS_MODEL_VALUES = [
+  "manufacturer", "distributor", "wholesaler", "retailer", "importer_exporter",
+  "sourcing_agent", "reseller", "service_provider", "marketplace", "other",
+] as const;
+
 export const BUSINESS_INTELLIGENCE_SYSTEM_PROMPT = `You help configure a B2B sales intelligence tool by reading a business's own website on the business's own behalf.
 Rules:
 - "foundFacts": ONLY facts explicitly stated on the page. Each fact MUST include a verbatim excerpt copied from the page text. If nothing relevant is stated for a field, omit it.
 - "recommendedProfile" and "recommendedSegments": your own informed suggestions for configuring this business's targeting. These may be reasonable inferences from the page's stated business type and offering, but never invent specific prices, certifications, specifications, or named customers that are not plausible generalizations of what the page actually describes.
+- recommendedProfile.businessModel MUST be exactly one of: ${BUSINESS_MODEL_VALUES.join(", ")}. Pick the closest fit, or "other".
 - These are starting-point suggestions for a human admin to review and edit before saving — not final data. Stay generic where the page gives no detail; prefer an empty list over a guessed one.
 - Return strict JSON only, matching the schema below. No markdown fences, no commentary.
 - If the page text gives you nothing usable, return foundFacts: [], recommendedSegments: [], and empty-but-present arrays/strings elsewhere.
 Schema:
 {"foundFacts":[{"field":"businessModel|description|products|services|industries|targetCountries|competitors","value":"...","excerpt":"verbatim text from the page"}],
-"recommendedProfile":{"businessModel":"...","description":"...","industries":["..."],"products":["..."],"services":["..."],"targetCountries":["..."],"competitors":["..."]},
+"recommendedProfile":{"businessModel":"one of the exact values listed above","description":"...","industries":["..."],"products":["..."],"services":["..."],"targetCountries":["..."],"competitors":["..."]},
 "recommendedSegments":[{"name":"...","description":"...","countries":["ISO2"],"industries":["..."],"subIndustries":["..."],"companyTypes":["..."],"companySizes":["..."],"buyerProfiles":["..."],"productCategories":["..."],"exclusionCriteria":["..."],"rationale":"one sentence: why this segment"}],
 "summary":"2-3 plain-English sentences describing this business for the admin reviewing this analysis."}`;
 
@@ -51,7 +61,17 @@ const recommendedSegmentSchema = z.object({
 export const businessIntelligenceResultSchema = z.object({
   foundFacts: z.array(foundFactSchema).max(30).default([]),
   recommendedProfile: z.object({
-    businessModel: z.string().trim().max(60).optional(),
+    // Tolerant on purpose: a model that ignores the instruction and returns
+    // free text (or a too-long value) must never fail the whole analysis -
+    // coerce anything unrecognized to "other" rather than dropping a
+    // otherwise-good result over one field. Real bug this caught: the model
+    // returned a full sentence here once, which a strict max-length string
+    // schema rejected outright, silently discarding a good analysis.
+    businessModel: z
+      .string()
+      .trim()
+      .optional()
+      .transform((v) => (!v ? undefined : (BUSINESS_MODEL_VALUES as readonly string[]).includes(v) ? v : "other")),
     description: z.string().trim().max(1000).optional(),
     industries: strList(20, 80),
     products: strList(20, 120),
