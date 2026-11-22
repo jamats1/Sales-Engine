@@ -931,7 +931,7 @@ export class SupabaseRepository implements Repository {
       fullName: "full_name", role: "role", department: "department", profileUrl: "profile_url",
       email: "email", emailStatus: "email_status", emailSourceId: "email_source_id",
       verificationProvider: "verification_provider", verifiedAt: "verified_at",
-      influence: "influence", confidence: "confidence", phone: "phone",
+      influence: "influence", confidence: "confidence", phone: "phone", flags: "flags",
     };
     const row: any = {};
     for (const [k, col] of Object.entries(map)) {

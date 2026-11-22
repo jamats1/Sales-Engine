@@ -883,7 +883,7 @@ export class SqliteRepository implements Repository {
       fullName: "full_name", role: "role", department: "department", profileUrl: "profile_url",
       email: "email", emailStatus: "email_status", emailSourceId: "email_source_id",
       verificationProvider: "verification_provider", verifiedAt: "verified_at",
-      influence: "influence", confidence: "confidence", phone: "phone",
+      influence: "influence", confidence: "confidence", phone: "phone", flags: "flags",
     };
     const fields: string[] = [];
     const vals: unknown[] = [];
@@ -891,7 +891,7 @@ export class SqliteRepository implements Repository {
       if (!(k in patch)) continue;
       fields.push(`${col} = ?`);
       const v = (patch as any)[k];
-      vals.push(k === "fullName" && typeof v === "string" ? normalizePersonName(v) : v);
+      vals.push(k === "fullName" && typeof v === "string" ? normalizePersonName(v) : k === "flags" ? JSON.stringify(v) : v);
     }
     if (fields.length === 0) return this.getContactById(brandId, contactId);
     fields.push("updated_at = ?");

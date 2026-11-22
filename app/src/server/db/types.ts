@@ -563,7 +563,7 @@ export type NewContact = Omit<Contact, "id" | "createdAt" | "updatedAt" | "phone
 };
 export type ContactPatch = Partial<
   Pick<Contact, "fullName" | "role" | "department" | "profileUrl" | "email" | "emailStatus" |
-    "emailSourceId" | "verificationProvider" | "verifiedAt" | "influence" | "confidence" | "phone">
+    "emailSourceId" | "verificationProvider" | "verifiedAt" | "influence" | "confidence" | "phone" | "flags">
 >;
 
 export interface ContactListItem extends Contact {
