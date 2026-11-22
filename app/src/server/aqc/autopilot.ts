@@ -2,6 +2,8 @@ import type { Brand, Repository } from "@/server/db/types";
 import { validateCompany, validateContact, VALIDATION_VERSION } from "./validate";
 import { classifyCompany, classifyContact, pickFlagsAfter, pickCorrectionsToApply } from "./classify";
 import { matchCompanyToProducts } from "../matching/product-catalog-engine";
+import { prepareCampaignForCompany } from "./campaign-integration";
+import { getAiProvider } from "../ai/registry";
 
 /** Every classification tag the autopilot itself can add. Always stripped
  *  before adding this run's result, so a company reclassified between runs
@@ -38,6 +40,8 @@ export interface AutopilotSummary {
   contactsSkippedAlreadyResolved: number;
   contactDispositions: Record<string, number>;
   exceptionsRemaining: number;
+  currentlyQualifiedCount: number;
+  campaignPrep: Record<string, number>;
 }
 
 /**
@@ -116,8 +120,12 @@ export async function runAutonomousQualityControl(repo: Repository, brand: Brand
     const detail = await repo.getCompanyDetail(brand.id, c.id);
     if (!detail) continue;
 
-    let matches = await repo.listCompanyProductMatches(brand.id, c.id);
-    if (matches.length === 0 && productsWithKeywords.length > 0) {
+    // Always recompute from the CURRENT evidence (deterministic, zero API
+    // cost) rather than only once-ever — a company reprocessed after new
+    // research evidence was added (Phase 8.2) must be scored against that
+    // new evidence, not whatever matches happened to exist beforehand.
+    let matches: Awaited<ReturnType<typeof repo.listCompanyProductMatches>> = [];
+    if (productsWithKeywords.length > 0) {
       const computed = matchCompanyToProducts(detail, productsWithKeywords);
       await repo.replaceCompanyProductMatches(brand.id, c.id, computed);
       matches = await repo.listCompanyProductMatches(brand.id, c.id);
@@ -207,11 +215,43 @@ export async function runAutonomousQualityControl(repo: Repository, brand: Brand
     contactsProcessed++;
   }
 
+  // ── Campaign preparation ────────────────────────────────────────────────
+  // Re-scans every currently-approved, autopilot-qualified company (not just
+  // ones classified in this exact call) so this stays idempotent across
+  // repeated runs — e.g. after a later contact-enrichment pass adds a named
+  // decision-maker to a company that was qualified in an earlier run.
+  // prepareCampaignForCompany's own existing-draft check prevents duplicates.
+  const campaignPrep: Record<string, number> = { draftCreated: 0, recipientAdded: 0, skipped: 0 };
+  const refreshed = await repo.listBrandCompanies(brand.id, { limit: 1000 });
+  const qualifiedNow = refreshed.items.filter(
+    (c) => c.brandStatus === "approved" && c.flags.some((f) => f.startsWith("aqc_qualified_")),
+  );
+  if (qualifiedNow.length > 0) {
+    const campaigns = await repo.listCampaigns(brand.id);
+    const campaignIdByName = new Map(campaigns.map((cp) => [cp.name, cp.id]));
+    const ai = getAiProvider();
+    const allContactsNow = await repo.listContacts(brand.id, { limit: 5000 });
+    for (const qc of qualifiedNow) {
+      const classificationFlag = qc.flags.find((f) => f.startsWith("aqc_qualified_"));
+      if (!classificationFlag) continue;
+      const classification = classificationFlag.slice("aqc_".length);
+      const detail = await repo.getCompanyDetail(brand.id, qc.id);
+      if (!detail) continue;
+      const matches = await repo.listCompanyProductMatches(brand.id, qc.id);
+      const companyContacts = allContactsNow.items.filter((ct) => ct.companyId === qc.id);
+      const prep = await prepareCampaignForCompany(repo, ai, brand.id, detail, classification as never, matches, companyContacts, campaignIdByName);
+      if (prep.draftCreated) campaignPrep.draftCreated!++;
+      if (prep.recipientAdded) campaignPrep.recipientAdded!++;
+      if (prep.skippedReason) campaignPrep.skipped!++;
+    }
+  }
+
   const exceptions = await repo.listQualityValidations(brand.id, { reviewStatus: "pending", limit: 1000 });
 
   return {
     companiesProcessed, companiesSkippedAlreadyResolved: companiesSkipped, companyDispositions,
     contactsProcessed, contactsSkippedAlreadyResolved: contactsSkipped, contactDispositions,
     exceptionsRemaining: exceptions.length,
+    currentlyQualifiedCount: qualifiedNow.length, campaignPrep,
   };
 }

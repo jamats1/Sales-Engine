@@ -8,7 +8,7 @@ import type { CompanyDetail, ContactListItem, NewQualityValidation, QualityCheck
  * is never treated as proof — see computeDisposition's override rules for
  * cases this engine treats as "quarantine/reject regardless of score".
  */
-export const VALIDATION_VERSION = "aqc-1.1.1";
+export const VALIDATION_VERSION = "aqc-1.2.1";
 
 const FREEMAIL_OR_PLACEHOLDER_DOMAINS = [
   "gmail.com", "yahoo.com", "hotmail.com", "outlook.com", "company.com", "address.com",

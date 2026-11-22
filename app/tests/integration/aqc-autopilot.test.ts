@@ -77,3 +77,57 @@ describe("runAutonomousQualityControl — scope boundary", () => {
     expect(after.length).toBe(before.length);
   });
 });
+
+/**
+ * Phase 8.2 regression test for a second real bug found and fixed in this
+ * same session: product matches were only ever computed once ("if
+ * matches.length === 0"), so a company reprocessed after NEW research
+ * evidence was added kept its stale, pre-evidence match classification
+ * forever. The fix recomputes matches from current evidence on every run.
+ */
+describe("runAutonomousQualityControl — product matches reflect current evidence", () => {
+  it("recomputes a company's product match instead of trusting a stale stored one", async () => {
+    const repo2 = new SqliteRepository(":memory:");
+    setRepositoryForTesting(repo2);
+    const { soleyId: brandId } = await seedBrands(repo2);
+
+    const productId = await repo2.createProduct({
+      brandId, catalogName: "Htlab", category: "Hydrothermal Synthesis Reactors",
+      description: "test", industries: [], sourceUrl: null,
+    });
+
+    const company = await repo2.insertCompany({
+      canonicalName: "stalematchco", displayName: "Stale Match Co", normalizedDomain: "stalematch.example",
+      website: "https://stalematch.example", countryCode: "ZA", industry: "Mining",
+      description: "A real mining company.", buyerType: "manufacturer", buyingSignal: null,
+    });
+    await repo2.upsertBrandCompany({
+      brandId, companyId: company.id, status: "needs_review", fitScore: 50, confidence: 50,
+      scoreExplanation: null, flags: [], notes: null,
+    });
+
+    // A stale "no_fit" row, as if computed before the real evidence below existed.
+    await repo2.replaceCompanyProductMatches(brandId, company.id, [{
+      brandId, companyId: company.id, productId, classification: "no_fit",
+      matchScore: 0, reasoning: "stale, pre-evidence", recommendedApproach: null,
+    }]);
+
+    // Real evidence added AFTER that stale match was computed — two
+    // independent keyword hits ("assay lab", "mining") for this category.
+    const source = await repo2.insertSource({ provider: "website_fetch", sourceUrl: "https://stalematch.example", title: null, sourceType: "company_website", usageRights: null, jobId: null });
+    await repo2.insertEvidence({
+      companyId: company.id, sourceId: source.id, claimType: "ai:description",
+      claimText: "Operates its own assay laboratory for ore analysis, serving its mining operations.",
+      excerpt: "assay laboratory for ore analysis", observedAt: source.accessedAt, confidence: 90,
+    });
+
+    const brand = (await repo2.getBrand(brandId))!;
+    await runAutonomousQualityControl(repo2, brand);
+
+    const matches = await repo2.listCompanyProductMatches(brandId, company.id);
+    expect(matches.find((m) => m.productId === productId)?.classification).toBe("strong_fit");
+    const after = await repo2.getCompanyDetail(brandId, company.id);
+    expect(after!.brand.status).toBe("approved");
+    expect(after!.brand.flags).toContain("aqc_qualified_end_user_prospect");
+  });
+});
