@@ -1295,6 +1295,33 @@ CREATE INDEX IF NOT EXISTS idx_ped_brand_company ON personalized_email_drafts(br
 CREATE INDEX IF NOT EXISTS idx_ped_brand_campaign ON personalized_email_drafts(brand_id, campaign_id);
 `,
   },
+  {
+    // Mirrors supabase/migrations/0025_quality_validations.sql. Phase 8,
+    // section 3: AQC engine, human-in-the-loop variant — a row here is a
+    // RECOMMENDATION, never an automatic write to the underlying record.
+    version: "0022_quality_validations",
+    sql: `
+CREATE TABLE IF NOT EXISTS quality_validations (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  entity_type TEXT NOT NULL CHECK (entity_type IN ('company','contact')),
+  entity_id TEXT NOT NULL,
+  validation_version TEXT NOT NULL,
+  checks_performed TEXT NOT NULL DEFAULT '[]',
+  confidence_score INTEGER NOT NULL CHECK (confidence_score >= 0 AND confidence_score <= 100),
+  detected_issues TEXT NOT NULL DEFAULT '[]',
+  proposed_corrections TEXT NOT NULL DEFAULT '[]',
+  evidence_refs TEXT NOT NULL DEFAULT '[]',
+  recommended_disposition TEXT NOT NULL CHECK (recommended_disposition IN ('accept','qualify','research','quarantine','reject')),
+  review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending','accepted','rejected')),
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  validated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_qv_brand_entity ON quality_validations(brand_id, entity_type, entity_id);
+CREATE INDEX IF NOT EXISTS idx_qv_brand_status ON quality_validations(brand_id, review_status);
+`,
+  },
 ];
 
 /**

@@ -2,16 +2,21 @@ import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import { CompaniesTable } from "../companies/companies-table";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { QualityFindings } from "./quality-findings";
 
 export const dynamic = "force-dynamic";
 
 export default async function ReviewPage() {
   const ctx = await requireAppContext();
   const repo = getRepository();
-  const [needsReview, fresh] = await Promise.all([
+  const [needsReview, fresh, qualityValidations] = await Promise.all([
     repo.listBrandCompanies(ctx.brand.id, { status: "needs_review", sort: "confidence", dir: "desc", limit: 200 }),
     repo.listBrandCompanies(ctx.brand.id, { status: "new", sort: "updated", dir: "desc", limit: 200 }),
+    repo.listQualityValidations(ctx.brand.id, { reviewStatus: "pending", limit: 500 }),
   ]);
+  const needsAttention = qualityValidations.filter(
+    (v) => v.proposedCorrections.length > 0 || ["research", "quarantine", "reject"].includes(v.recommendedDisposition),
+  );
 
   return (
     <div className="space-y-5">
@@ -22,6 +27,19 @@ export default async function ReviewPage() {
           conflicting data, low confidence) land here automatically.
         </p>
       </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Quality control findings ({needsAttention.length})</CardTitle>
+          <CardDescription>
+            Automated checks against every company and contact — deterministic, zero AI cost. Nothing here applies
+            on its own; each finding needs its own accept/dismiss click.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <QualityFindings items={needsAttention} />
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader>

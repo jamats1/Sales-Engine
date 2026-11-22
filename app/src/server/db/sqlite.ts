@@ -19,6 +19,7 @@ import type {
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
   Product, NewProduct, NewCompanyProductMatch, CompanyProductMatchItem,
   DraftReviewStatus, NewPersonalizedEmailDraft, PersonalizedEmailDraftItem,
+  QualityEntityType, QualityReviewStatus, QualityDisposition, NewQualityValidation, QualityValidationItem,
   ScoringConfig, ScoringWeights, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
   Tender, TenderBrandRelevance, TenderDocument, TenderListItem, TenderListQuery, TenderRelevanceStatus,
   NewSupplierRegistrationOpportunity, NewSupplierRegistrationRequirement, NewSupplierRegistrationRelevance,
@@ -686,6 +687,64 @@ export class SqliteRepository implements Repository {
         "UPDATE personalized_email_drafts SET review_status = ?, reviewed_by = ?, reviewed_at = ? WHERE brand_id = ? AND id = ?",
       ).run(status, actorId, now(), brandId, draftId);
     }
+  }
+
+  // ── autonomous quality control (Phase 8) ───────────────────
+  async createQualityValidation(v: NewQualityValidation): Promise<string> {
+    const id = uuid();
+    this.q(
+      `INSERT INTO quality_validations
+        (id, brand_id, entity_type, entity_id, validation_version, checks_performed, confidence_score, detected_issues, proposed_corrections, evidence_refs, recommended_disposition)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      id, v.brandId, v.entityType, v.entityId, v.validationVersion,
+      JSON.stringify(v.checksPerformed), v.confidenceScore, JSON.stringify(v.detectedIssues),
+      JSON.stringify(v.proposedCorrections), JSON.stringify(v.evidenceRefs), v.recommendedDisposition,
+    );
+    return id;
+  }
+
+  async listQualityValidations(brandId: string, opts?: { entityType?: QualityEntityType; entityId?: string; reviewStatus?: QualityReviewStatus; disposition?: QualityDisposition; limit?: number }): Promise<QualityValidationItem[]> {
+    const clauses = ["brand_id = ?"];
+    const params: (string | number)[] = [brandId];
+    if (opts?.entityType) { clauses.push("entity_type = ?"); params.push(opts.entityType); }
+    if (opts?.entityId) { clauses.push("entity_id = ?"); params.push(opts.entityId); }
+    if (opts?.reviewStatus) { clauses.push("review_status = ?"); params.push(opts.reviewStatus); }
+    if (opts?.disposition) { clauses.push("recommended_disposition = ?"); params.push(opts.disposition); }
+    const limit = opts?.limit ?? 500;
+    const rows = this.q(
+      `SELECT * FROM quality_validations WHERE ${clauses.join(" AND ")} ORDER BY validated_at DESC LIMIT ?`,
+    ).all(...params, limit) as any[];
+
+    const companyIds = rows.filter((r) => r.entity_type === "company").map((r) => r.entity_id);
+    const contactIds = rows.filter((r) => r.entity_type === "contact").map((r) => r.entity_id);
+    const names = new Map<string, string>();
+    if (companyIds.length) {
+      const placeholders = companyIds.map(() => "?").join(",");
+      const crows = this.q(`SELECT id, display_name FROM companies WHERE id IN (${placeholders})`).all(...companyIds) as any[];
+      for (const c of crows) names.set(c.id, c.display_name);
+    }
+    if (contactIds.length) {
+      const placeholders = contactIds.map(() => "?").join(",");
+      const crows = this.q(`SELECT id, full_name FROM contacts WHERE id IN (${placeholders})`).all(...contactIds) as any[];
+      for (const c of crows) names.set(c.id, c.full_name);
+    }
+
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, entityType: r.entity_type, entityId: r.entity_id,
+      validationVersion: r.validation_version, checksPerformed: JSON.parse(r.checks_performed),
+      confidenceScore: r.confidence_score, detectedIssues: JSON.parse(r.detected_issues),
+      proposedCorrections: JSON.parse(r.proposed_corrections), evidenceRefs: JSON.parse(r.evidence_refs),
+      recommendedDisposition: r.recommended_disposition, reviewStatus: r.review_status,
+      reviewedBy: r.reviewed_by ?? null, reviewedAt: r.reviewed_at ?? null, validatedAt: r.validated_at,
+      entityName: names.get(r.entity_id) ?? "(unknown)",
+    }));
+  }
+
+  async reviewQualityValidation(brandId: string, validationId: string, status: "accepted" | "rejected", actorId: string | null): Promise<void> {
+    this.q(
+      "UPDATE quality_validations SET review_status = ?, reviewed_by = ?, reviewed_at = ? WHERE brand_id = ? AND id = ?",
+    ).run(status, actorId, now(), brandId, validationId);
   }
 
   // ── account profiles (Phase C) ─────────────────────────────

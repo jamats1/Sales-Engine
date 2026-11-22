@@ -193,6 +193,41 @@ export async function updateCompanyAction(_prev: { error: string | null }, formD
   return { error: null };
 }
 
+/** Human approval gate for Autonomous Quality Control findings (Phase 8).
+ *  "accepted" on a company validation with proposed corrections actually
+ *  applies them (through the same updateCompany path as a manual edit,
+ *  so it gets the same audit trail); "rejected" just closes the
+ *  recommendation out with no changes. Nothing here runs without this
+ *  call — the validator itself never writes to companies/contacts. */
+export async function reviewQualityValidationAction(
+  validationId: string,
+  decision: "accepted" | "rejected",
+): Promise<{ error: string | null }> {
+  const ctx = await requireActionContext();
+  const repo = getRepository();
+  if (decision === "accepted") {
+    const rows = await repo.listQualityValidations(ctx.brand.id, { limit: 1000 });
+    const validation = rows.find((r) => r.id === validationId);
+    if (validation?.entityType === "company" && validation.proposedCorrections.length > 0) {
+      const patch: Record<string, unknown> = {};
+      for (const c of validation.proposedCorrections) {
+        if (c.field === "displayName" || c.field === "countryCode") patch[c.field] = c.proposedValue;
+      }
+      if (Object.keys(patch).length > 0) {
+        if (patch.displayName) {
+          const { normalizeCompanyName } = await import("@/server/normalize/name");
+          patch.canonicalName = normalizeCompanyName(String(patch.displayName));
+        }
+        await repo.updateCompany(ctx.brand.id, validation.entityId, patch as never, ctx.user.id);
+        revalidatePath(`/companies/${validation.entityId}`);
+      }
+    }
+  }
+  await repo.reviewQualityValidation(ctx.brand.id, validationId, decision, ctx.user.id);
+  revalidatePath("/review");
+  return { error: null };
+}
+
 // ── scoring configuration (PRD §7.2 — weights configurable per brand) ──
 const weightsSchema = z.object({
   industry: z.coerce.number().int().min(0).max(100),

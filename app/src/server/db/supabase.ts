@@ -14,6 +14,7 @@ import type {
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
   Product, NewProduct, NewCompanyProductMatch, CompanyProductMatchItem,
   DraftReviewStatus, NewPersonalizedEmailDraft, PersonalizedEmailDraftItem,
+  QualityEntityType, QualityReviewStatus, QualityDisposition, NewQualityValidation, QualityValidationItem,
   ScoringConfig, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
   Tender, TenderBrandRelevance, TenderDocument, TenderListItem, TenderListQuery, TenderRelevanceStatus,
   NewSupplierRegistrationOpportunity, NewSupplierRegistrationRequirement, NewSupplierRegistrationRelevance,
@@ -755,6 +756,56 @@ export class SupabaseRepository implements Repository {
     const patch: Record<string, unknown> = { review_status: status, reviewed_by: actorId, reviewed_at: now() };
     if (edited) { patch.subject = edited.subject; patch.body = edited.body; }
     this.must(await this.sb.from("personalized_email_drafts").update(patch).eq("brand_id", brandId).eq("id", draftId));
+  }
+
+  // ── autonomous quality control (Phase 8) ───────────────────
+  async createQualityValidation(v: NewQualityValidation): Promise<string> {
+    const r = this.must(await this.sb.from("quality_validations").insert({
+      brand_id: v.brandId, entity_type: v.entityType, entity_id: v.entityId,
+      validation_version: v.validationVersion, checks_performed: v.checksPerformed,
+      confidence_score: v.confidenceScore, detected_issues: v.detectedIssues,
+      proposed_corrections: v.proposedCorrections, evidence_refs: v.evidenceRefs,
+      recommended_disposition: v.recommendedDisposition,
+    }).select("id").single());
+    return (r as any).id as string;
+  }
+
+  async listQualityValidations(brandId: string, opts?: { entityType?: QualityEntityType; entityId?: string; reviewStatus?: QualityReviewStatus; disposition?: QualityDisposition; limit?: number }): Promise<QualityValidationItem[]> {
+    let q = this.sb.from("quality_validations").select("*").eq("brand_id", brandId)
+      .order("validated_at", { ascending: false }).limit(opts?.limit ?? 500);
+    if (opts?.entityType) q = q.eq("entity_type", opts.entityType);
+    if (opts?.entityId) q = q.eq("entity_id", opts.entityId);
+    if (opts?.reviewStatus) q = q.eq("review_status", opts.reviewStatus);
+    if (opts?.disposition) q = q.eq("recommended_disposition", opts.disposition);
+    const rows = this.must(await q) as any[];
+
+    const companyIds = rows.filter((r) => r.entity_type === "company").map((r) => r.entity_id);
+    const contactIds = rows.filter((r) => r.entity_type === "contact").map((r) => r.entity_id);
+    const names = new Map<string, string>();
+    if (companyIds.length) {
+      const crows = this.must(await this.sb.from("companies").select("id, display_name").in("id", companyIds)) as any[];
+      for (const c of crows) names.set(c.id, c.display_name);
+    }
+    if (contactIds.length) {
+      const crows = this.must(await this.sb.from("contacts").select("id, full_name").in("id", contactIds)) as any[];
+      for (const c of crows) names.set(c.id, c.full_name);
+    }
+
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, entityType: r.entity_type, entityId: r.entity_id,
+      validationVersion: r.validation_version, checksPerformed: r.checks_performed ?? [],
+      confidenceScore: r.confidence_score, detectedIssues: r.detected_issues ?? [],
+      proposedCorrections: r.proposed_corrections ?? [], evidenceRefs: r.evidence_refs ?? [],
+      recommendedDisposition: r.recommended_disposition, reviewStatus: r.review_status,
+      reviewedBy: r.reviewed_by ?? null, reviewedAt: r.reviewed_at ?? null, validatedAt: r.validated_at,
+      entityName: names.get(r.entity_id) ?? "(unknown)",
+    }));
+  }
+
+  async reviewQualityValidation(brandId: string, validationId: string, status: "accepted" | "rejected", actorId: string | null): Promise<void> {
+    this.must(await this.sb.from("quality_validations").update({
+      review_status: status, reviewed_by: actorId, reviewed_at: now(),
+    }).eq("brand_id", brandId).eq("id", validationId));
   }
 
   // ── account profiles (Phase C) ─────────────────────────────

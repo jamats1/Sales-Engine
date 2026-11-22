@@ -410,6 +410,55 @@ export interface PersonalizedEmailDraftItem extends PersonalizedEmailDraft {
   contactEmail: string | null;
 }
 
+export type QualityEntityType = "company" | "contact";
+export type QualityDisposition = "accept" | "qualify" | "research" | "quarantine" | "reject";
+export type QualityReviewStatus = "pending" | "accepted" | "rejected";
+
+export interface QualityCheck {
+  name: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface QualityCorrection {
+  field: string;
+  currentValue: string | null;
+  proposedValue: string;
+  reason: string;
+}
+
+/**
+ * Autonomous Quality Control result (Phase 8) — human-in-the-loop variant.
+ * A row here is a RECOMMENDATION only: `proposedCorrections` are never
+ * written to the underlying company/contact record by the validator
+ * itself. A human must call reviewQualityValidation to accept one, which
+ * is what actually applies the field change (via the normal
+ * updateCompany/updateContact path, preserving its own audit trail).
+ */
+export interface QualityValidation {
+  id: string;
+  brandId: string;
+  entityType: QualityEntityType;
+  entityId: string;
+  validationVersion: string;
+  checksPerformed: QualityCheck[];
+  confidenceScore: number;
+  detectedIssues: string[];
+  proposedCorrections: QualityCorrection[];
+  evidenceRefs: string[];
+  recommendedDisposition: QualityDisposition;
+  reviewStatus: QualityReviewStatus;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  validatedAt: string;
+}
+
+export type NewQualityValidation = Omit<QualityValidation, "id" | "reviewStatus" | "reviewedBy" | "reviewedAt" | "validatedAt">;
+
+export interface QualityValidationItem extends QualityValidation {
+  entityName: string;
+}
+
 export interface DocumentedProject {
   title: string;
   url?: string | null;
@@ -716,6 +765,12 @@ export interface Repository {
   listPersonalizedEmailDrafts(brandId: string, opts?: { campaignId?: string; companyId?: string; reviewStatus?: DraftReviewStatus; limit?: number }): Promise<PersonalizedEmailDraftItem[]>;
   /** Setting status to "edited" should be paired with new subject/body; any other status leaves them untouched. */
   reviewPersonalizedEmailDraft(brandId: string, draftId: string, status: DraftReviewStatus, actorId: string | null, edited?: { subject: string; body: string }): Promise<void>;
+
+  // ── autonomous quality control (Phase 8) ───────────────────
+  createQualityValidation(v: NewQualityValidation): Promise<string>;
+  listQualityValidations(brandId: string, opts?: { entityType?: QualityEntityType; entityId?: string; reviewStatus?: QualityReviewStatus; disposition?: QualityDisposition; limit?: number }): Promise<QualityValidationItem[]>;
+  /** Marks the validation reviewed. Does NOT itself write proposedCorrections anywhere — the caller applies an accepted correction through the normal updateCompany/updateContact path first, then calls this to close out the recommendation. */
+  reviewQualityValidation(brandId: string, validationId: string, status: "accepted" | "rejected", actorId: string | null): Promise<void>;
 
   // ── account profiles (Phase C) ─────────────────────────────
   getAccountProfile(brandId: string, companyId: string): Promise<AccountProfile | null>;
