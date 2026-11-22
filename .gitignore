@@ -4,6 +4,9 @@ node_modules/
 # Next.js
 .next/
 out/
+# Pre-deploy rollback snapshots (cp -r .next .next.pre-<label>-live) — never
+# matched by the ".next/" rule above since the name isn't exactly ".next".
+app/.next.pre-*/
 
 # Local dev database
 app/.data/
