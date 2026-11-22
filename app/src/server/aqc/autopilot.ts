@@ -239,10 +239,18 @@ export async function runAutonomousQualityControl(repo: Repository, brand: Brand
       if (!detail) continue;
       const matches = await repo.listCompanyProductMatches(brand.id, qc.id);
       const companyContacts = allContactsNow.items.filter((ct) => ct.companyId === qc.id);
-      const prep = await prepareCampaignForCompany(repo, ai, brand.id, detail, classification as never, matches, companyContacts, campaignIdByName);
-      if (prep.draftCreated) campaignPrep.draftCreated!++;
-      if (prep.recipientAdded) campaignPrep.recipientAdded!++;
-      if (prep.skippedReason) campaignPrep.skipped!++;
+      // A transient AI/provider failure while drafting ONE company's email
+      // must never crash classification for everyone else (same principle
+      // as the discovery pipeline's own per-candidate try/catch).
+      try {
+        const prep = await prepareCampaignForCompany(repo, ai, brand.id, detail, classification as never, matches, companyContacts, campaignIdByName);
+        if (prep.draftCreated) campaignPrep.draftCreated!++;
+        if (prep.recipientAdded) campaignPrep.recipientAdded!++;
+        if (prep.skippedReason) campaignPrep.skipped!++;
+      } catch (err) {
+        campaignPrep.errors = (campaignPrep.errors ?? 0) + 1;
+        console.error(`campaign prep failed for ${qc.displayName}:`, err instanceof Error ? err.message : err);
+      }
     }
   }
 

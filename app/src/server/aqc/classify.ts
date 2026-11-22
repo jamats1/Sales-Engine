@@ -134,6 +134,20 @@ export function classifyCompany(
 const ROLE_LOCALPARTS = /^(sales|info|office|admin|contact|enquiries|enquiry|support|hello|onlineshop|email|accounts|hr|general|service|orders|procurement|purchasing|customerservice|marketing|pr|investor|investorrelations|recrutement)$/i;
 const INVALID_EMAIL_RE = /@(company|address|example|test|domain)\.com$/i;
 
+/** A page scraper sometimes mis-reads an email address's own local-part as
+ *  if it were a person's name (e.g. "Wirsamdb" from wirsamdb@wirsam.com —
+ *  really a department/initials code, not a name). The tell is that it's a
+ *  single word with no separator at all — a real "First Last" name (even
+ *  one whose email is legitimately firstname.lastname@company.com, the most
+ *  common real pattern) always has one. Requiring fullName itself to be a
+ *  single token avoids flagging that common, genuine case. */
+function looksLikeEmailLocalPartNotAName(fullName: string, email: string): boolean {
+  if (/\s/.test(fullName.trim())) return false;
+  const localPart = email.split("@")[0]?.toLowerCase().replace(/[^a-z0-9]/g, "") ?? "";
+  const collapsedName = fullName.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return localPart.length > 0 && collapsedName === localPart;
+}
+
 export interface ContactDispositionResult {
   newReviewStatus: "approved" | "rejected" | "pending";
   addFlag: string | null;
@@ -161,6 +175,9 @@ export function classifyContact(contact: ContactListItem, isDuplicateOfApproved:
   }
   if (ROLE_LOCALPARTS.test(localPart)) {
     return { newReviewStatus: "approved", addFlag: "aqc_role_inbox_fallback", reasoning: "Generic business inbox — approved only as a fallback contact, never labeled a named buyer." };
+  }
+  if (looksLikeEmailLocalPartNotAName(contact.fullName, contact.email)) {
+    return { newReviewStatus: "approved", addFlag: "aqc_name_is_email_artifact", reasoning: `"${contact.fullName}" is just the email address's own local-part, scraped as if it were a person's name — not a real person. Approved only as a generic fallback contact, never addressed by this string as if it were a name.` };
   }
   return { newReviewStatus: "approved", addFlag: "aqc_unconfirmed_named_contact", reasoning: "Real named person found on the company's own site, but no confirmed job title yet — usable, flagged as unconfirmed." };
 }

@@ -147,10 +147,14 @@ export async function prepareCampaignForCompany(
   }
 
   const isDistributor = classification === "qualified_distributor_prospect";
+  // A role-inbox fallback or an email-local-part mistaken for a name is not
+  // a real person to address by name — let the prompt's own generic
+  // "purchasing/technical team" fallback handle the greeting instead.
+  const hasRealName = !!contact && !contact.flags.includes("aqc_role_inbox_fallback") && !contact.flags.includes("aqc_name_is_email_artifact");
   const draft = await generatePersonalizedDraft(ai, {
     companyName: detail.displayName, industry: detail.industry, country: detail.countryCode,
     website: detail.website, companyDescription: detail.description, isDistributor,
-    contactName: contact?.fullName ?? null, contactTitle: contact?.publishedTitle ?? null,
+    contactName: hasRealName ? contact!.fullName : null, contactTitle: hasRealName ? contact?.publishedTitle ?? null : null,
     matchedCategory: best.productCategory, catalogName: best.productCatalogName,
     catalogUrl: best.productSourceUrl, matchReasoning: best.reasoning,
   });

@@ -157,4 +157,15 @@ describe("classifyContact", () => {
     const r = classifyContact(contact({ email: null }), false);
     expect(r.newReviewStatus).toBe("pending");
   });
+
+  it("detects a scraped email-local-part masquerading as a person's name (Phase 8.3 regression)", () => {
+    const r = classifyContact(contact({ fullName: "Wirsamdb", email: "wirsamdb@wirsam.com" }), false);
+    expect(r.newReviewStatus).toBe("approved");
+    expect(r.addFlag).toBe("aqc_name_is_email_artifact");
+  });
+
+  it("does not flag a real short name that happens to differ from its email local-part", () => {
+    const r = classifyContact(contact({ fullName: "Lerato Matlosa", email: "lerato.matlosa@sibanyestillwater.com" }), false);
+    expect(r.addFlag).toBe("aqc_unconfirmed_named_contact");
+  });
 });

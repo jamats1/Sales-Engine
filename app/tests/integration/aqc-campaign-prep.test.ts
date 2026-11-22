@@ -73,6 +73,60 @@ beforeAll(async () => {
   campaignIdByName.set("Campaign — Industrial testing laboratories", campaignId);
 });
 
+describe("prepareCampaignForCompany — never greets a contact by a fake/artifact name", () => {
+  it("passes no contact name to the AI prompt when the only contact is an email-local-part artifact", async () => {
+    const repo3 = new SqliteRepository(":memory:");
+    setRepositoryForTesting(repo3);
+    const { soleyId: brandId } = await seedBrands(repo3);
+
+    const productId = await repo3.createProduct({
+      brandId, catalogName: "Htlab", category: "Hydrothermal Synthesis Reactors",
+      description: "test", industries: [], sourceUrl: null,
+    });
+    const company = await repo3.insertCompany({
+      canonicalName: "artifactco", displayName: "Artifact Co", normalizedDomain: "artifact.example",
+      website: "https://artifact.example", countryCode: "ZA", industry: "Mining",
+      description: "A real mining company.", buyerType: "manufacturer", buyingSignal: null,
+    });
+    await repo3.upsertBrandCompany({
+      brandId, companyId: company.id, status: "approved", fitScore: 80, confidence: 80,
+      scoreExplanation: null, flags: ["aqc_qualified_end_user_prospect"], notes: null,
+    });
+    await repo3.replaceCompanyProductMatches(brandId, company.id, [{
+      brandId, companyId: company.id, productId, classification: "strong_fit",
+      matchScore: 80, reasoning: "matched on assay lab, mining", recommendedApproach: null,
+    }]);
+    const source = await repo3.insertSource({ provider: "website_fetch", sourceUrl: "https://artifact.example", title: null, sourceType: "company_website", usageRights: null, jobId: null });
+    await repo3.createContact({
+      brandId, companyId: company.id, fullName: "Artifactdb", role: null, department: null,
+      profileUrl: null, email: "artifactdb@artifact.example", emailStatus: "found", emailSourceId: null,
+      verificationProvider: null, verifiedAt: null, influence: null, confidence: null, sourceId: source.id,
+      reviewStatus: "approved", phone: null, discoveredBy: "team_page", flags: ["aqc_name_is_email_artifact"],
+      publishedTitle: null, authoritySourceId: null, authorityClassifiedAt: null,
+    } as never);
+    const campaignId3 = await repo3.createCampaign({
+      brandId, name: "Campaign — Mining and material-testing laboratories", description: null,
+      targetMarket: null, country: null, industry: null, offering: "Soley lab equipment", status: "draft",
+      tone: "professional", aiEnabled: true, mailboxIds: [], dailyLimit: 50, timezone: "UTC",
+      permittedDays: [1, 2, 3, 4, 5], windowStartHour: 8, windowEndHour: 17, scheduleAt: null, createdBy: null,
+    });
+
+    let capturedUserPrompt = "";
+    const capturingAi: AiProvider = {
+      ...fakeAi,
+      complete: async (input) => { capturedUserPrompt = input.user; return fakeAi.complete(input); },
+    };
+
+    const detail = (await repo3.getCompanyDetail(brandId, company.id))!;
+    const matches = await repo3.listCompanyProductMatches(brandId, company.id);
+    const contacts = (await repo3.listContacts(brandId, { companyId: company.id, limit: 10 })).items;
+    await prepareCampaignForCompany(repo3, capturingAi, brandId, detail, "qualified_end_user_prospect", matches, contacts, new Map([["Campaign — Mining and material-testing laboratories", campaignId3]]));
+
+    expect(capturedUserPrompt).not.toContain("Artifactdb");
+    expect(capturedUserPrompt).toContain("Recipient: the purchasing/technical team");
+  });
+});
+
 describe("prepareCampaignForCompany", () => {
   it("adds the recipient and creates one draft on the first run", async () => {
     const detail = (await repo.getCompanyDetail(soleyId, companyId))!;
