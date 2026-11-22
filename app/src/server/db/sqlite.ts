@@ -17,6 +17,8 @@ import type {
   NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, NewTender,
   NewTenderRelevance, ProviderAttempt,
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
+  Product, NewProduct, NewCompanyProductMatch, CompanyProductMatchItem,
+  DraftReviewStatus, NewPersonalizedEmailDraft, PersonalizedEmailDraftItem,
   ScoringConfig, ScoringWeights, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
   Tender, TenderBrandRelevance, TenderDocument, TenderListItem, TenderListQuery, TenderRelevanceStatus,
   NewSupplierRegistrationOpportunity, NewSupplierRegistrationRequirement, NewSupplierRegistrationRelevance,
@@ -598,6 +600,92 @@ export class SqliteRepository implements Repository {
 
   async deleteCatalogLink(brandId: string, id: string) {
     this.q("DELETE FROM catalog_links WHERE brand_id = ? AND id = ?").run(brandId, id);
+  }
+
+  // ── product catalog & matching (Phase 7) ───────────────────
+  async listProducts(brandId: string): Promise<Product[]> {
+    const rows = this.q("SELECT * FROM products WHERE brand_id = ? ORDER BY catalog_name, category").all(brandId) as any[];
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, catalogName: r.catalog_name, category: r.category,
+      description: r.description, industries: JSON.parse(r.industries ?? "[]"),
+      sourceUrl: r.source_url ?? null, createdAt: r.created_at,
+    }));
+  }
+
+  async createProduct(p: NewProduct): Promise<string> {
+    const id = uuid();
+    this.q(
+      "INSERT INTO products (id, brand_id, catalog_name, category, description, industries, source_url) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, p.brandId, p.catalogName, p.category, p.description, JSON.stringify(p.industries), p.sourceUrl);
+    return id;
+  }
+
+  async replaceCompanyProductMatches(brandId: string, companyId: string, matches: NewCompanyProductMatch[]): Promise<void> {
+    this.q("DELETE FROM company_product_matches WHERE brand_id = ? AND company_id = ?").run(brandId, companyId);
+    for (const m of matches) {
+      this.q(
+        "INSERT INTO company_product_matches (id, brand_id, company_id, product_id, classification, match_score, reasoning, recommended_approach) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      ).run(uuid(), m.brandId, m.companyId, m.productId, m.classification, m.matchScore, m.reasoning, m.recommendedApproach);
+    }
+  }
+
+  async listCompanyProductMatches(brandId: string, companyId: string): Promise<CompanyProductMatchItem[]> {
+    const rows = this.q(
+      `SELECT cpm.*, p.category AS product_category, p.catalog_name AS product_catalog_name, p.source_url AS product_source_url
+       FROM company_product_matches cpm JOIN products p ON p.id = cpm.product_id
+       WHERE cpm.brand_id = ? AND cpm.company_id = ? ORDER BY cpm.match_score DESC`,
+    ).all(brandId, companyId) as any[];
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, companyId: r.company_id, productId: r.product_id,
+      classification: r.classification, matchScore: r.match_score, reasoning: r.reasoning,
+      recommendedApproach: r.recommended_approach ?? null, computedAt: r.computed_at,
+      productCategory: r.product_category, productCatalogName: r.product_catalog_name,
+      productSourceUrl: r.product_source_url ?? null,
+    }));
+  }
+
+  // ── personalized email drafts (Phase 7) ────────────────────
+  async createPersonalizedEmailDraft(d: NewPersonalizedEmailDraft): Promise<string> {
+    const id = uuid();
+    this.q(
+      "INSERT INTO personalized_email_drafts (id, brand_id, company_id, contact_id, campaign_id, subject, body, basis) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+    ).run(id, d.brandId, d.companyId, d.contactId, d.campaignId, d.subject, d.body, d.basis);
+    return id;
+  }
+
+  async listPersonalizedEmailDrafts(brandId: string, opts?: { campaignId?: string; companyId?: string; reviewStatus?: DraftReviewStatus; limit?: number }): Promise<PersonalizedEmailDraftItem[]> {
+    const clauses = ["ped.brand_id = ?"];
+    const params: (string | number)[] = [brandId];
+    if (opts?.campaignId) { clauses.push("ped.campaign_id = ?"); params.push(opts.campaignId); }
+    if (opts?.companyId) { clauses.push("ped.company_id = ?"); params.push(opts.companyId); }
+    if (opts?.reviewStatus) { clauses.push("ped.review_status = ?"); params.push(opts.reviewStatus); }
+    const limit = opts?.limit ?? 200;
+    const rows = this.q(
+      `SELECT ped.*, c.display_name AS company_name, ct.full_name AS contact_name, ct.email AS contact_email
+       FROM personalized_email_drafts ped
+       JOIN companies c ON c.id = ped.company_id
+       LEFT JOIN contacts ct ON ct.id = ped.contact_id
+       WHERE ${clauses.join(" AND ")} ORDER BY ped.generated_at DESC LIMIT ?`,
+    ).all(...params, limit) as any[];
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, companyId: r.company_id, contactId: r.contact_id ?? null,
+      campaignId: r.campaign_id ?? null, subject: r.subject, body: r.body, basis: r.basis,
+      reviewStatus: r.review_status, reviewedBy: r.reviewed_by ?? null, reviewedAt: r.reviewed_at ?? null,
+      generatedAt: r.generated_at, companyName: r.company_name, contactName: r.contact_name ?? null,
+      contactEmail: r.contact_email ?? null,
+    }));
+  }
+
+  async reviewPersonalizedEmailDraft(brandId: string, draftId: string, status: DraftReviewStatus, actorId: string | null, edited?: { subject: string; body: string }): Promise<void> {
+    if (edited) {
+      this.q(
+        "UPDATE personalized_email_drafts SET review_status = ?, reviewed_by = ?, reviewed_at = ?, subject = ?, body = ? WHERE brand_id = ? AND id = ?",
+      ).run(status, actorId, now(), edited.subject, edited.body, brandId, draftId);
+    } else {
+      this.q(
+        "UPDATE personalized_email_drafts SET review_status = ?, reviewed_by = ?, reviewed_at = ? WHERE brand_id = ? AND id = ?",
+      ).run(status, actorId, now(), brandId, draftId);
+    }
   }
 
   // ── account profiles (Phase C) ─────────────────────────────

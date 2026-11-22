@@ -338,6 +338,34 @@ export async function aiDraftAction(input: {
   return { error: null, subject: draft.subject, body: draft.body, aiEnabled: true };
 }
 
+const draftReviewSchema = z.object({
+  status: z.enum(["approved", "rejected", "edited"]),
+  subject: z.string().min(1).max(200).optional(),
+  body: z.string().min(1).max(8000).optional(),
+});
+
+/** Human approval gate for per-company AI-written drafts (Phase 7 Task 4/5).
+ *  This never sends anything — it only records a reviewer's decision on a
+ *  draft already sitting in personalized_email_drafts. Sending still goes
+ *  through the existing campaign/recipient/sequence-step path. */
+export async function reviewPersonalizedEmailDraftAction(
+  draftId: string,
+  input: { status: "approved" | "rejected" | "edited"; subject?: string; body?: string },
+): Promise<{ error: string | null }> {
+  const ctx = await requireEmailAdmin();
+  const parsed = draftReviewSchema.safeParse(input);
+  if (!parsed.success) return { error: "Invalid review input." };
+  if (parsed.data.status === "edited" && (!parsed.data.subject || !parsed.data.body)) {
+    return { error: "Subject and body are required when saving an edit." };
+  }
+  await getRepository().reviewPersonalizedEmailDraft(
+    ctx.brand.id, draftId, parsed.data.status, ctx.user.id,
+    parsed.data.status === "edited" ? { subject: parsed.data.subject!, body: parsed.data.body! } : undefined,
+  );
+  revalidatePath("/campaigns");
+  return { error: null };
+}
+
 // ── Inbox ─────────────────────────────────────────────────────
 /** Splits a comma/semicolon/newline-separated address field, trims, drops
  *  blanks - shared by reply and forward composers. Does not validate

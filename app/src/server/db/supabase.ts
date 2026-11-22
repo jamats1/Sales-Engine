@@ -12,6 +12,8 @@ import type {
   NewContact, NewIcpSegment, NewProviderAttempt, NewQualificationScore, NewSignal, NewTender,
   NewTenderRelevance, ProviderAttempt,
   ProviderPerformance, ProviderSettings, ProviderSettingsPatch, QualificationScore, Repository,
+  Product, NewProduct, NewCompanyProductMatch, CompanyProductMatchItem,
+  DraftReviewStatus, NewPersonalizedEmailDraft, PersonalizedEmailDraftItem,
   ScoringConfig, Signal, SignalListItem, SignalStatus, Source, TargetConfig,
   Tender, TenderBrandRelevance, TenderDocument, TenderListItem, TenderListQuery, TenderRelevanceStatus,
   NewSupplierRegistrationOpportunity, NewSupplierRegistrationRequirement, NewSupplierRegistrationRelevance,
@@ -667,6 +669,92 @@ export class SupabaseRepository implements Repository {
 
   async deleteCatalogLink(brandId: string, id: string) {
     this.must(await this.sb.from("catalog_links").delete().eq("brand_id", brandId).eq("id", id));
+  }
+
+  // ── product catalog & matching (Phase 7) ───────────────────
+  async listProducts(brandId: string): Promise<Product[]> {
+    const rows = this.must(
+      await this.sb.from("products").select("*").eq("brand_id", brandId).order("catalog_name").order("category"),
+    ) as any[];
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, catalogName: r.catalog_name, category: r.category,
+      description: r.description, industries: r.industries ?? [],
+      sourceUrl: r.source_url ?? null, createdAt: r.created_at,
+    }));
+  }
+
+  async createProduct(p: NewProduct): Promise<string> {
+    const r = this.must(await this.sb.from("products").insert({
+      brand_id: p.brandId, catalog_name: p.catalogName, category: p.category,
+      description: p.description, industries: p.industries, source_url: p.sourceUrl,
+    }).select("id").single());
+    return (r as any).id as string;
+  }
+
+  async replaceCompanyProductMatches(brandId: string, companyId: string, matches: NewCompanyProductMatch[]): Promise<void> {
+    this.must(
+      await this.sb.from("company_product_matches").delete().eq("brand_id", brandId).eq("company_id", companyId),
+    );
+    if (matches.length === 0) return;
+    this.must(
+      await this.sb.from("company_product_matches").insert(
+        matches.map((m) => ({
+          brand_id: m.brandId, company_id: m.companyId, product_id: m.productId,
+          classification: m.classification, match_score: m.matchScore,
+          reasoning: m.reasoning, recommended_approach: m.recommendedApproach,
+        })),
+      ),
+    );
+  }
+
+  async listCompanyProductMatches(brandId: string, companyId: string): Promise<CompanyProductMatchItem[]> {
+    const rows = this.must(
+      await this.sb.from("company_product_matches")
+        .select("*, products(category, catalog_name, source_url)")
+        .eq("brand_id", brandId).eq("company_id", companyId)
+        .order("match_score", { ascending: false }),
+    ) as any[];
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, companyId: r.company_id, productId: r.product_id,
+      classification: r.classification, matchScore: r.match_score, reasoning: r.reasoning,
+      recommendedApproach: r.recommended_approach ?? null, computedAt: r.computed_at,
+      productCategory: r.products?.category ?? "", productCatalogName: r.products?.catalog_name ?? "",
+      productSourceUrl: r.products?.source_url ?? null,
+    }));
+  }
+
+  // ── personalized email drafts (Phase 7) ────────────────────
+  async createPersonalizedEmailDraft(d: NewPersonalizedEmailDraft): Promise<string> {
+    const r = this.must(await this.sb.from("personalized_email_drafts").insert({
+      brand_id: d.brandId, company_id: d.companyId, contact_id: d.contactId, campaign_id: d.campaignId,
+      subject: d.subject, body: d.body, basis: d.basis,
+    }).select("id").single());
+    return (r as any).id as string;
+  }
+
+  async listPersonalizedEmailDrafts(brandId: string, opts?: { campaignId?: string; companyId?: string; reviewStatus?: DraftReviewStatus; limit?: number }): Promise<PersonalizedEmailDraftItem[]> {
+    let q = this.sb.from("personalized_email_drafts")
+      .select("*, companies(display_name), contacts(full_name, email)")
+      .eq("brand_id", brandId)
+      .order("generated_at", { ascending: false })
+      .limit(opts?.limit ?? 200);
+    if (opts?.campaignId) q = q.eq("campaign_id", opts.campaignId);
+    if (opts?.companyId) q = q.eq("company_id", opts.companyId);
+    if (opts?.reviewStatus) q = q.eq("review_status", opts.reviewStatus);
+    const rows = this.must(await q) as any[];
+    return rows.map((r) => ({
+      id: r.id, brandId: r.brand_id, companyId: r.company_id, contactId: r.contact_id ?? null,
+      campaignId: r.campaign_id ?? null, subject: r.subject, body: r.body, basis: r.basis,
+      reviewStatus: r.review_status, reviewedBy: r.reviewed_by ?? null, reviewedAt: r.reviewed_at ?? null,
+      generatedAt: r.generated_at, companyName: r.companies?.display_name ?? "", contactName: r.contacts?.full_name ?? null,
+      contactEmail: r.contacts?.email ?? null,
+    }));
+  }
+
+  async reviewPersonalizedEmailDraft(brandId: string, draftId: string, status: DraftReviewStatus, actorId: string | null, edited?: { subject: string; body: string }): Promise<void> {
+    const patch: Record<string, unknown> = { review_status: status, reviewed_by: actorId, reviewed_at: now() };
+    if (edited) { patch.subject = edited.subject; patch.body = edited.body; }
+    this.must(await this.sb.from("personalized_email_drafts").update(patch).eq("brand_id", brandId).eq("id", draftId));
   }
 
   // ── account profiles (Phase C) ─────────────────────────────

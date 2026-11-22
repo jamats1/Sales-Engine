@@ -333,6 +333,83 @@ export interface CatalogLink {
 
 export type NewCatalogLink = Omit<CatalogLink, "id" | "createdAt">;
 
+/**
+ * A category-level product record extracted from one of the brand's real
+ * product catalogs (never a per-SKU parts database — the matching engine
+ * reasons at the category level, same granularity the brief asks for).
+ */
+export interface Product {
+  id: string;
+  brandId: string;
+  catalogName: string;
+  category: string;
+  description: string;
+  industries: string[];
+  sourceUrl: string | null;
+  createdAt: string;
+}
+
+export type NewProduct = Omit<Product, "id" | "createdAt">;
+
+export type ProductMatchClassification = "strong_fit" | "possible_fit" | "no_fit";
+
+/**
+ * A computed company↔product match. Rows are replace-all-for-company on
+ * every recompute (never append-only) so re-scoring can never leave stale
+ * duplicate matches behind as a company's evidence changes.
+ */
+export interface CompanyProductMatch {
+  id: string;
+  brandId: string;
+  companyId: string;
+  productId: string;
+  classification: ProductMatchClassification;
+  matchScore: number;
+  reasoning: string;
+  recommendedApproach: string | null;
+  computedAt: string;
+}
+
+export type NewCompanyProductMatch = Omit<CompanyProductMatch, "id" | "computedAt">;
+
+export interface CompanyProductMatchItem extends CompanyProductMatch {
+  productCategory: string;
+  productCatalogName: string;
+  productSourceUrl: string | null;
+}
+
+export type DraftReviewStatus = "pending" | "approved" | "rejected" | "edited";
+
+/**
+ * A genuinely individual, AI-written email for one company — distinct from
+ * an EmailCampaign's shared sequence-step template. Never implies send
+ * permission: a send action must read an `approved` draft, never create
+ * or send from one directly.
+ */
+export interface PersonalizedEmailDraft {
+  id: string;
+  brandId: string;
+  companyId: string;
+  contactId: string | null;
+  campaignId: string | null;
+  subject: string;
+  body: string;
+  /** Plain-language note of what the personalization was actually based on (matched product categories, distributor/end-user framing) — shown to the human reviewer for transparency. */
+  basis: string;
+  reviewStatus: DraftReviewStatus;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  generatedAt: string;
+}
+
+export type NewPersonalizedEmailDraft = Omit<PersonalizedEmailDraft, "id" | "reviewStatus" | "reviewedBy" | "reviewedAt" | "generatedAt">;
+
+export interface PersonalizedEmailDraftItem extends PersonalizedEmailDraft {
+  companyName: string;
+  contactName: string | null;
+  contactEmail: string | null;
+}
+
 export interface DocumentedProject {
   title: string;
   url?: string | null;
@@ -626,6 +703,19 @@ export interface Repository {
   listCatalogLinks(brandId: string): Promise<CatalogLink[]>;
   createCatalogLink(c: NewCatalogLink): Promise<string>;
   deleteCatalogLink(brandId: string, id: string): Promise<void>;
+
+  // ── product catalog & matching (Phase 7) ───────────────────
+  listProducts(brandId: string): Promise<Product[]>;
+  createProduct(p: NewProduct): Promise<string>;
+  /** Deletes any existing matches for (brandId, companyId) and inserts the new set in one transaction. */
+  replaceCompanyProductMatches(brandId: string, companyId: string, matches: NewCompanyProductMatch[]): Promise<void>;
+  listCompanyProductMatches(brandId: string, companyId: string): Promise<CompanyProductMatchItem[]>;
+
+  // ── personalized email drafts (Phase 7) ────────────────────
+  createPersonalizedEmailDraft(d: NewPersonalizedEmailDraft): Promise<string>;
+  listPersonalizedEmailDrafts(brandId: string, opts?: { campaignId?: string; companyId?: string; reviewStatus?: DraftReviewStatus; limit?: number }): Promise<PersonalizedEmailDraftItem[]>;
+  /** Setting status to "edited" should be paired with new subject/body; any other status leaves them untouched. */
+  reviewPersonalizedEmailDraft(brandId: string, draftId: string, status: DraftReviewStatus, actorId: string | null, edited?: { subject: string; body: string }): Promise<void>;
 
   // ── account profiles (Phase C) ─────────────────────────────
   getAccountProfile(brandId: string, companyId: string): Promise<AccountProfile | null>;

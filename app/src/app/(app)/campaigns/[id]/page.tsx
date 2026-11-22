@@ -8,6 +8,7 @@ import { AlertTriangle } from "lucide-react";
 import { computeLifecyclePhase } from "@/server/email/lifecycle-label";
 import {
   CampaignStatusButtons, SequenceEditor, CampaignConfigForm, AddRecipients, SendNowButton,
+  PersonalizedDrafts,
 } from "../campaign-client";
 
 export const dynamic = "force-dynamic";
@@ -30,13 +31,14 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
   if (!campaign || campaign.brandId !== ctx.brand.id) notFound();
   const isAdmin = ctx.brand.role === "admin";
 
-  const [steps, recipients, mailboxes, contacts, catalogLinks, providerSettings] = await Promise.all([
+  const [steps, recipients, mailboxes, contacts, catalogLinks, providerSettings, personalizedDrafts] = await Promise.all([
     repo.listSequenceSteps(id),
     repo.listCampaignRecipients(id, { limit: 100 }),
     repo.listMailboxes(ctx.brand.id),
     repo.listContacts(ctx.brand.id, { reviewStatus: "approved", limit: 200 }),
     repo.listCatalogLinks(ctx.brand.id),
     repo.listProviderSettings(),
+    repo.listPersonalizedEmailDrafts(ctx.brand.id, { campaignId: id }),
   ]);
   const contactNames = new Map(contacts.items.map((c) => [c.id, c]));
   const activeMailboxes = mailboxes.filter((m) => m.sendingStatus === "active");
@@ -101,6 +103,19 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
           </CardContent>
         </Card>
       </div>
+
+      <Card>
+        <CardHeader className="border-b px-5 py-3">
+          <CardTitle className="text-sm font-semibold">Personalized drafts ({personalizedDrafts.length})</CardTitle>
+          <CardDescription>
+            Individually AI-written per company — not the shared template above. Each needs its own approve/reject
+            before it can ever be sent; nothing here sends automatically.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-5">
+          <PersonalizedDrafts drafts={personalizedDrafts} />
+        </CardContent>
+      </Card>
 
       <Card>
         <CardHeader className="border-b px-5 py-3">

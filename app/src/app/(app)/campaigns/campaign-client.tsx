@@ -5,10 +5,13 @@ import { useRouter } from "next/navigation";
 import {
   createCampaignAction, setCampaignStatusAction, updateCampaignConfigAction,
   saveSequenceAction, addRecipientsAction, aiDraftAction, sendNowAction,
+  reviewPersonalizedEmailDraftAction,
 } from "@/server/email-actions";
 import type { EmailMailbox } from "@/server/email/types";
+import type { PersonalizedEmailDraftItem } from "@/server/db/types";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Badge } from "@/components/ui/badge";
 
 export function CampaignStatusButtons({ campaignId, status, isAdmin }: { campaignId: string; status: string; isAdmin: boolean }) {
   const [pending, start] = useTransition();
@@ -305,4 +308,78 @@ export function SendNowButton({ recipientId }: { recipientId: string }) {
       {msg && <span className="text-xs text-red-600">{msg}</span>}
     </span>
   );
+}
+
+const DRAFT_STATUS_VARIANT: Record<string, "success" | "warning" | "destructive" | "muted"> = {
+  pending: "warning", approved: "success", rejected: "destructive", edited: "muted",
+};
+
+/** One AI-written, per-company email draft — never sent from here. Approving
+ *  only marks it reviewed; actually emailing a prospect still goes through
+ *  the existing recipient/send-now path, same safeguards as everything else. */
+function DraftCard({ draft }: { draft: PersonalizedEmailDraftItem }) {
+  const [pending, start] = useTransition();
+  const [editing, setEditing] = useState(false);
+  const [subject, setSubject] = useState(draft.subject);
+  const [body, setBody] = useState(draft.body);
+  const [msg, setMsg] = useState<string | null>(null);
+  const router = useRouter();
+
+  function act(status: "approved" | "rejected") {
+    start(async () => {
+      const r = await reviewPersonalizedEmailDraftAction(draft.id, { status });
+      setMsg(r.error);
+      if (!r.error) router.refresh();
+    });
+  }
+  function saveEdit() {
+    start(async () => {
+      const r = await reviewPersonalizedEmailDraftAction(draft.id, { status: "edited", subject, body });
+      setMsg(r.error);
+      if (!r.error) { setEditing(false); router.refresh(); }
+    });
+  }
+
+  return (
+    <div className="rounded-md border p-3 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <div className="font-medium">{draft.companyName}</div>
+        <Badge variant={DRAFT_STATUS_VARIANT[draft.reviewStatus] ?? "muted"}>{draft.reviewStatus}</Badge>
+      </div>
+      <div className="mt-0.5 text-xs text-muted-foreground">
+        To: {draft.contactName ?? "no named contact"} {draft.contactEmail ? `<${draft.contactEmail}>` : "(no address on file)"}
+      </div>
+      <p className="mt-1 text-xs italic text-muted-foreground">Based on: {draft.basis}</p>
+      {editing ? (
+        <div className="mt-2 space-y-2">
+          <Input value={subject} onChange={(e) => setSubject(e.target.value)} className="text-sm" />
+          <textarea value={body} onChange={(e) => setBody(e.target.value)} rows={8} className="w-full rounded-md border bg-background p-2 text-sm" />
+          <div className="flex gap-2">
+            <Button size="sm" disabled={pending} onClick={saveEdit}>Save edit</Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-2 space-y-1 rounded bg-muted/40 p-2">
+          <div className="font-medium">{draft.subject}</div>
+          <div className="whitespace-pre-wrap text-xs text-muted-foreground">{draft.body}</div>
+        </div>
+      )}
+      {draft.reviewStatus === "pending" && !editing && (
+        <div className="mt-2 flex gap-1.5">
+          <Button size="sm" disabled={pending} onClick={() => act("approved")}>Approve</Button>
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => setEditing(true)}>Edit</Button>
+          <Button size="sm" variant="destructive" disabled={pending} onClick={() => act("rejected")}>Reject</Button>
+        </div>
+      )}
+      {msg && <span className="mt-1 block text-xs text-red-600">{msg}</span>}
+    </div>
+  );
+}
+
+export function PersonalizedDrafts({ drafts }: { drafts: PersonalizedEmailDraftItem[] }) {
+  if (drafts.length === 0) {
+    return <p className="text-sm text-muted-foreground">No AI-written drafts for this campaign yet.</p>;
+  }
+  return <div className="space-y-3">{drafts.map((d) => <DraftCard key={d.id} draft={d} />)}</div>;
 }

@@ -1235,6 +1235,66 @@ INSERT OR IGNORE INTO provider_settings (provider, label, kind, cost_tier, enabl
   ('tavily', 'Tavily Web Search', 'discovery', 'free', 1, 0, 25, 'Free tier 1,000 search credits/month, no card required; requires TAVILY_API_KEY.');
 `,
   },
+  {
+    // Mirrors supabase/migrations/0023_product_catalog_matching.sql.
+    // Phase 7, Task 2: product-to-customer matching. Products are
+    // category-level records extracted from the real PDF catalogs, never
+    // per-SKU. Matches are replace-all-for-company, not append-only, so
+    // re-scoring never leaves stale duplicate rows behind.
+    version: "0020_product_catalog_matching",
+    sql: `
+CREATE TABLE IF NOT EXISTS products (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  catalog_name TEXT NOT NULL,
+  category TEXT NOT NULL,
+  description TEXT NOT NULL,
+  industries TEXT NOT NULL DEFAULT '[]',
+  source_url TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_products_brand ON products(brand_id);
+
+CREATE TABLE IF NOT EXISTS company_product_matches (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  product_id TEXT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
+  classification TEXT NOT NULL CHECK (classification IN ('strong_fit','possible_fit','no_fit')),
+  match_score INTEGER NOT NULL CHECK (match_score >= 0 AND match_score <= 100),
+  reasoning TEXT NOT NULL,
+  recommended_approach TEXT,
+  computed_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, company_id, product_id)
+);
+CREATE INDEX IF NOT EXISTS idx_cpm_brand_company ON company_product_matches(brand_id, company_id);
+`,
+  },
+  {
+    // Mirrors supabase/migrations/0024_personalized_email_drafts.sql.
+    // Phase 7, Task 4/5: individual, AI-written emails per company, stored
+    // for human review — distinct from the existing shared-template
+    // campaign sequence steps. Never implies permission to send.
+    version: "0021_personalized_email_drafts",
+    sql: `
+CREATE TABLE IF NOT EXISTS personalized_email_drafts (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  company_id TEXT NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+  contact_id TEXT REFERENCES contacts(id) ON DELETE SET NULL,
+  campaign_id TEXT REFERENCES email_campaigns(id) ON DELETE SET NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  basis TEXT NOT NULL,
+  review_status TEXT NOT NULL DEFAULT 'pending' CHECK (review_status IN ('pending','approved','rejected','edited')),
+  reviewed_by TEXT,
+  reviewed_at TEXT,
+  generated_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_ped_brand_company ON personalized_email_drafts(brand_id, company_id);
+CREATE INDEX IF NOT EXISTS idx_ped_brand_campaign ON personalized_email_drafts(brand_id, campaign_id);
+`,
+  },
 ];
 
 /**

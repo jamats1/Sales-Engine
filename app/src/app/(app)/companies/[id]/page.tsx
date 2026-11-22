@@ -11,6 +11,7 @@ import { formatDate } from "@/lib/utils";
 import { CompanyEditForm } from "./edit-form";
 import { NotesForm } from "./notes-form";
 import { AccountProfileForm } from "./account-profile-form";
+import { ProductMatches } from "./product-matches";
 
 export const dynamic = "force-dynamic";
 
@@ -18,13 +19,14 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
   const ctx = await requireAppContext();
   const { id } = await params;
   const repo = getRepository();
-  const [detail, profile, latestQual, qualHistory, companyContacts, companySignals] = await Promise.all([
+  const [detail, profile, latestQual, qualHistory, companyContacts, companySignals, productMatches] = await Promise.all([
     repo.getCompanyDetail(ctx.brand.id, id),
     repo.getAccountProfile(ctx.brand.id, id),
     repo.getLatestQualificationScore(ctx.brand.id, id),
     repo.listQualificationScores(ctx.brand.id, id, 10),
     repo.listContacts(ctx.brand.id, { companyId: id, limit: 50 }),
     repo.listSignals(ctx.brand.id, { companyId: id, limit: 50 }),
+    repo.listCompanyProductMatches(ctx.brand.id, id),
   ]);
   if (!detail) notFound();
   const ex = detail.brand.scoreExplanation;
@@ -191,6 +193,19 @@ export default async function CompanyDetailPage({ params }: { params: Promise<{ 
             )}
           </CardContent>
         )}
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Soley product-catalog matches</CardTitle>
+          <CardDescription>
+            Deterministic match against the 3 real Soley catalogs (Htlab, CMM, ALZX) — keyword overlap with this
+            company&apos;s own recorded industry, description and evidence, never a guess from industry proximity alone.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <ProductMatches matches={productMatches} />
+        </CardContent>
       </Card>
 
       <div className="grid gap-4 lg:grid-cols-2">
