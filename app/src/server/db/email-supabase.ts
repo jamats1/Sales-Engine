@@ -717,7 +717,7 @@ export const emailSupabaseMethods: Pick<Repository,
     }
     return {
       email: data.email ?? null, fullName: data.full_name ?? null, title: data.role ?? null,
-      companyName: company?.display_name ?? null, industry: company?.industry ?? null,
+      companyId: data.company_id ?? null, companyName: company?.display_name ?? null, industry: company?.industry ?? null,
       country: company?.country_code ?? null, website: company?.website ?? null,
       emailStatus: data.email_status ?? "unknown",
     };

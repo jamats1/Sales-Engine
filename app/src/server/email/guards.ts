@@ -39,10 +39,42 @@ function tzOffsetMinutes(timezone: string, date: Date): number {
   }
 }
 
+/**
+ * A personalized_email_drafts row (Phase 7) is genuinely unique text per
+ * company — a different kind of content than the shared, {{token}}-templated
+ * sequence_steps every recipient in a campaign otherwise gets. Approving a
+ * draft never by itself made it sendable: sendCampaignStep only ever read
+ * sequence_steps, so an approved draft had no path into a real send (found
+ * while verifying Phase 8.4's "first controlled outreach" readiness — the 5
+ * real campaigns have zero sequence steps each). This builds a step-0-only,
+ * synthetic step from an approved draft so it can go through the EXACT same
+ * evaluateSend/sendCampaignStep safety checks as a templated one, with an
+ * unsubscribe footer appended (the stored draft text never contains the
+ * {{unsubscribe_url}} token personalize() looks for, since it was written
+ * for the human-review queue, not for direct sending).
+ */
+async function findPersonalizedStep(
+  repo: ReturnType<typeof getRepository>,
+  campaignId: string,
+  brandId: string,
+  companyId: string | null,
+  stepIndex: number,
+): Promise<EmailSequenceStep | null> {
+  if (stepIndex !== 0 || !companyId) return null;
+  const drafts = await repo.listPersonalizedEmailDrafts(brandId, { campaignId, companyId, reviewStatus: "approved" });
+  const draft = drafts[0];
+  if (!draft) return null;
+  return {
+    id: `draft:${draft.id}`, campaignId, stepIndex: 0, delayDays: 0,
+    subject: draft.subject,
+    body: `${draft.body}\n\n---\nTo stop receiving emails like this, click here: {{unsubscribe_url}}`,
+  };
+}
+
 export async function evaluateSend(
   recipient: EmailCampaignRecipient,
   campaign: EmailCampaign,
-  opts: { mailbox?: EmailMailbox | null; now?: Date } = {},
+  opts: { mailbox?: EmailMailbox | null; now?: Date; companyId?: string | null } = {},
 ): Promise<SendDecision> {
   const repo = getRepository();
   const now = opts.now ?? new Date();
@@ -61,8 +93,9 @@ export async function evaluateSend(
     return { ok: false, reason: "suppressed" };
   }
 
+  const personalizedStep = await findPersonalizedStep(repo, campaign.id, campaign.brandId, opts.companyId ?? null, recipient.currentStep);
   const steps = await repo.listSequenceSteps(campaign.id);
-  const step = steps.find((s) => s.stepIndex === recipient.currentStep);
+  const step = personalizedStep ?? steps.find((s) => s.stepIndex === recipient.currentStep);
   if (!step) return { ok: false, reason: "no_step" };
 
   // Mailbox selection: explicit override (manual send) or round-robin.

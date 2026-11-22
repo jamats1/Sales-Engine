@@ -48,7 +48,7 @@ async function sendDue(): Promise<number> {
       }
       const result = await sendCampaignStep(recipient, campaign, {
         id: recipient.contactId, email: brief.email, fullName: brief.fullName,
-        title: brief.title, companyName: brief.companyName, industry: brief.industry,
+        title: brief.title, companyId: brief.companyId, companyName: brief.companyName, industry: brief.industry,
         country: brief.country, website: brief.website, emailStatus: brief.emailStatus,
       }, { origin: ORIGIN });
       if (result.ok) sent++;

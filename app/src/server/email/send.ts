@@ -168,7 +168,7 @@ export async function sendCampaignStep(
   campaign: EmailCampaign,
   contact: {
     id: string; email: string | null; fullName: string | null; title: string | null;
-    companyName: string | null; industry: string | null; country: string | null; website: string | null;
+    companyId?: string | null; companyName: string | null; industry: string | null; country: string | null; website: string | null;
     emailStatus?: EmailStatus;
   },
   opts: { origin?: string; mailboxId?: string; force?: boolean } = {},
@@ -178,6 +178,7 @@ export async function sendCampaignStep(
 
   const decision = await evaluateSend(recipient, campaign, {
     mailbox: opts.mailboxId ? await repo.getMailbox(opts.mailboxId) : null,
+    companyId: contact.companyId ?? null,
   });
   if (!decision.ok) return { ok: false, skipped: decision.reason };
   const { mailbox, step } = decision;
@@ -298,12 +299,16 @@ export async function sendCampaignStep(
   }
 }
 
-/** Advance a campaign to "active" only when launch invariants hold. */
+/** Advance a campaign to "active" only when launch invariants hold. A
+ *  campaign with no generic sequence steps can still launch if it has at
+ *  least one approved personalized draft — see findPersonalizedStep in
+ *  guards.ts. */
 export async function canLaunchCampaign(campaign: EmailCampaign): Promise<{ ok: boolean; reasons: string[] }> {
   const repo = getRepository();
   const reasons: string[] = [];
   const steps = await repo.listSequenceSteps(campaign.id);
-  if (!steps.length) reasons.push("Add at least one sequence step.");
+  const approvedDrafts = await repo.listPersonalizedEmailDrafts(campaign.brandId, { campaignId: campaign.id, reviewStatus: "approved" });
+  if (!steps.length && approvedDrafts.length === 0) reasons.push("Add at least one sequence step, or approve at least one personalized draft.");
   const recipients = await repo.listCampaignRecipients(campaign.id, { limit: 1 });
   if (!recipients.total) reasons.push("Add at least one recipient.");
   const mailboxes = await repo.listMailboxes(campaign.brandId);

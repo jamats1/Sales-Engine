@@ -696,7 +696,7 @@ export async function sendNowAction(recipientId: string): Promise<{ error: strin
   if (!brief?.email) return { error: "Contact has no email address." };
   const result = await sendCampaignStep(recipient, campaign, {
     id: recipient.contactId, email: brief.email, fullName: brief.fullName, title: brief.title,
-    companyName: brief.companyName, industry: brief.industry, country: brief.country, website: brief.website,
+    companyId: brief.companyId, companyName: brief.companyName, industry: brief.industry, country: brief.country, website: brief.website,
     emailStatus: brief.emailStatus,
   });
   revalidatePath(`/campaigns/${campaign.id}`);
