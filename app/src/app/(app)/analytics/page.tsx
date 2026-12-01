@@ -8,9 +8,10 @@ export const dynamic = "force-dynamic";
 export default async function AnalyticsPage() {
   const ctx = await requireAppContext();
   const repo = getRepository();
-  const [stats, campaigns] = await Promise.all([
+  const [stats, campaigns, orderTotals] = await Promise.all([
     repo.getEmailStats(ctx.brand.id),
     repo.listCampaigns(ctx.brand.id),
+    repo.sumOrderValueByBrand(ctx.brand.id),
   ]);
   const perCampaign = await Promise.all(campaigns.map(async (c) => {
     const [pending, sent, replied, bounced, suppressed] = await Promise.all([
@@ -59,6 +60,13 @@ export default async function AnalyticsPage() {
       value: stats.complaints,
       tracked: false,
       tooltip: "No email provider configured for this app reports spam-complaint events as a count here",
+    },
+    {
+      label: "Revenue (closed won)",
+      value: orderTotals.length === 0
+        ? 0
+        : orderTotals.map((t) => `${t.currency} ${t.total.toLocaleString()}`).join(", "),
+      tracked: true,
     },
   ];
 

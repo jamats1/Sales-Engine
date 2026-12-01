@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
-import { transitionOpportunityStageAction } from "@/server/actions";
+import { transitionOpportunityStageAction, closeOpportunityWonAction } from "@/server/actions";
+import { pickQuotationForPrefill } from "@/server/pipeline/opportunities";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -44,6 +45,14 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   ]);
   const companyName = new Map(companies.items.map((c) => [c.id, c.displayName]));
 
+  const activeOpportunities = filtered.items.filter((o) => !["won", "lost"].includes(o.stage));
+  const prefillByOpportunity = new Map(
+    await Promise.all(activeOpportunities.map(async (o) => {
+      const quotes = await repo.listQuotations(ctx.brand.id, o.id);
+      return [o.id, pickQuotationForPrefill(quotes)] as const;
+    })),
+  );
+
   const byStage = new Map<string, number>();
   const byOrigin = new Map<string, number>();
   const byDemand = new Map<string, number>();
@@ -59,6 +68,16 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     fd.set("opportunityId", opportunityId);
     fd.set("stage", String(formData.get("stage") ?? ""));
     await transitionOpportunityStageAction(fd);
+  }
+
+  async function markWonAction(opportunityId: string, formData: FormData) {
+    "use server";
+    const fd = new FormData();
+    fd.set("opportunityId", opportunityId);
+    fd.set("value", String(formData.get("value") ?? ""));
+    fd.set("currency", String(formData.get("currency") ?? ""));
+    fd.set("notes", String(formData.get("notes") ?? ""));
+    await closeOpportunityWonAction(fd);
   }
 
   return (
@@ -189,17 +208,40 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
                       {canEdit && (
                         <td className="whitespace-nowrap pr-3 text-right">
                           {!["won", "lost"].includes(o.stage) && (
-                            <form action={stageAction.bind(null, o.id)} className="flex items-center justify-end gap-1">
-                              <select name="stage" defaultValue="" className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px]">
-                                <option value="" disabled>stage…</option>
-                                {STAGES.filter((s) => s !== o.stage).map((s) => (
-                                  <option key={s} value={s}>{s.replaceAll("_", " ")}</option>
-                                ))}
-                              </select>
-                              <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]">
-                                <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Move
-                              </Button>
-                            </form>
+                            <div className="flex flex-col items-end gap-1">
+                              <form action={stageAction.bind(null, o.id)} className="flex items-center justify-end gap-1">
+                                <select name="stage" defaultValue="" className="h-7 rounded-md border border-input bg-background px-1.5 text-[11px]">
+                                  <option value="" disabled>stage…</option>
+                                  {STAGES.filter((s) => s !== o.stage && s !== "won").map((s) => (
+                                    <option key={s} value={s}>{s.replaceAll("_", " ")}</option>
+                                  ))}
+                                </select>
+                                <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]">
+                                  <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Move
+                                </Button>
+                              </form>
+                              <form action={markWonAction.bind(null, o.id)} className="flex items-center justify-end gap-1">
+                                <input
+                                  name="value" type="number" required min="0.01" step="0.01"
+                                  defaultValue={prefillByOpportunity.get(o.id)?.totalAmount ?? undefined}
+                                  placeholder="value"
+                                  className="h-7 w-20 rounded-md border border-input bg-background px-1.5 text-[11px]"
+                                />
+                                <input
+                                  name="currency"
+                                  defaultValue={prefillByOpportunity.get(o.id)?.currency ?? o.currency ?? ""}
+                                  placeholder="ccy"
+                                  className="h-7 w-14 rounded-md border border-input bg-background px-1.5 text-[11px]"
+                                />
+                                <input
+                                  name="notes" placeholder="notes (optional)"
+                                  className="h-7 w-24 rounded-md border border-input bg-background px-1.5 text-[11px]"
+                                />
+                                <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]">
+                                  <CheckCircle2 className="mr-1 h-3 w-3 text-emerald-500" /> Mark Won
+                                </Button>
+                              </form>
+                            </div>
                           )}
                         </td>
                       )}
