@@ -44,7 +44,9 @@ test.beforeEach(async ({ page }) => {
 });
 
 test("login works and the dashboard renders brand stats", async ({ page }) => {
-  await expect(page.getByRole("heading", { name: /Dashboard — Soley B2B/ })).toBeVisible();
+  // Heading is now a personalized greeting ("Welcome back, Admin."), not a
+  // static brand title — match the stable prefix, not the whole string.
+  await expect(page.getByRole("heading", { name: /Welcome back/ })).toBeVisible();
 });
 
 test("companies page lists imported prospects", async ({ page }) => {
@@ -93,9 +95,17 @@ test("settings shows configurable PRD weights and providers", async ({ page }) =
 test("switching workspace to Huanda isolates the company list", async ({ page }) => {
   await page.goto("/companies");
   await expect(page.getByText("E2E Industrial Co")).toBeVisible(); // Soley data present
+  // The workspace <select> auto-submits on change (app-shell.tsx) — there
+  // is no separate "Switch" button, and the Dashboard heading is now a
+  // personalized greeting, not a per-brand title — same findings as
+  // signInAndSwitchToSoley above. Verify the switch via the se_brand
+  // cookie the server action sets, not UI text.
+  const huandaId = await page.locator("select[name=brandId] option", { hasText: "Huanda Shop" }).getAttribute("value");
   await page.locator("select[name=brandId]").selectOption({ label: "Huanda Shop" });
-  await page.getByRole("button", { name: "Switch" }).click();
-  await expect(page.getByRole("heading", { name: /Dashboard — Huanda Shop/ })).toBeVisible();
+  await expect.poll(async () => {
+    const cookie = (await page.context().cookies()).find((c) => c.name === "se_brand");
+    return cookie?.value;
+  }, { timeout: 10_000 }).toBe(huandaId);
   await page.goto("/companies");
   // Huanda has no companies in the smoke fixture: Soley rows must not leak.
   await expect(page.getByText("E2E Industrial Co")).toHaveCount(0);
@@ -105,19 +115,21 @@ test("switching workspace to Huanda isolates the company list", async ({ page })
 
 test("ICP segments page renders with the admin create form", async ({ page }) => {
   await page.goto("/segments");
-  await expect(page.getByRole("heading", { name: /ICP Segments — Soley B2B/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /ICP Segments/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Create segment/i })).toBeVisible();
 });
 
 test("signals page renders with the record form", async ({ page }) => {
   await page.goto("/signals");
-  await expect(page.getByRole("heading", { name: /Buying Signals — Soley B2B/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Buying Signals/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /Record signal/i })).toBeVisible();
 });
 
 test("contacts page renders with the approval-queue form", async ({ page }) => {
   await page.goto("/contacts");
-  await expect(page.getByRole("heading", { name: /Contacts — Soley B2B/ })).toBeVisible();
+  // Exact match: the page also has a "Contacts (N)" sub-heading elsewhere,
+  // which a loose /Contacts/ pattern also matches (strict-mode violation).
+  await expect(page.getByRole("heading", { name: "Contacts", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: /Add to review queue/i })).toBeVisible();
 });
 
@@ -172,13 +184,13 @@ test("procurement page is reachable from the nav and filters render", async ({ p
 test("pipeline page renders and is reachable from the nav", async ({ page }) => {
   await page.getByRole("link", { name: "Pipeline" }).click();
   await expect(page).toHaveURL(/\/pipeline/);
-  await expect(page.getByRole("heading", { name: /Commercial Pipeline — Soley B2B/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Commercial Pipeline/ })).toBeVisible();
   await expect(page.getByText(/Open opportunities/i)).toBeVisible();
 });
 
 test("awards page renders", async ({ page }) => {
   await page.goto("/awards");
-  await expect(page.getByRole("heading", { name: /Award Intelligence — Soley B2B/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /Award Intelligence/ })).toBeVisible();
 });
 
 test("matching page renders and is reachable from the nav", async ({ page }) => {
