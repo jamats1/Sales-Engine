@@ -8,6 +8,24 @@ import { LeadDataToggle } from "./lead-data-toggle";
 import { CopyDraftButton } from "./draft-block";
 import { TempPill, leadTemp } from "./conversation-list";
 import { Building2, ArrowLeft, Paperclip, Briefcase } from "lucide-react";
+import { segmentBodyLinks } from "@/server/email/body-links";
+
+function BodyText({ text }: { text: string }) {
+  return (
+    <>
+      {segmentBodyLinks(text).map((seg, i) =>
+        seg.type === "link" ? (
+          <a key={i} href={seg.href} target="_blank" rel="noopener noreferrer"
+            className="text-primary underline hover:no-underline">
+            {seg.label}
+          </a>
+        ) : (
+          <span key={i}>{seg.value}</span>
+        ),
+      )}
+    </>
+  );
+}
 
 function formatBytes(n: number): string {
   if (n < 1024) return `${n} B`;
@@ -146,7 +164,9 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
                 {m.ccAddresses.length > 0 && (
                   <p className="pl-[30px] text-[11px] text-muted-foreground">Cc: {m.ccAddresses.join(", ")}</p>
                 )}
-                <p className="whitespace-pre-wrap pl-[30px] text-[13.5px] leading-relaxed text-foreground">{m.bodyText}</p>
+                <p className="whitespace-pre-wrap pl-[30px] text-[13.5px] leading-relaxed text-foreground">
+                  <BodyText text={m.bodyText} />
+                </p>
                 {m.aiClassification && (
                   <p className="pl-[30px] pt-1 text-[11px] text-muted-foreground">{AI_LABEL[m.aiClassification] ?? m.aiClassification}</p>
                 )}
