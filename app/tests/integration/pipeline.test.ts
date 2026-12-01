@@ -16,6 +16,7 @@ import { seedBrands } from "@/server/seed/brands";
 import {
   createManualOpportunity, createOpportunityForRequirement, rescoreOpportunity,
   setDemandClass, setEstimatedValue, setPrimaryContact, transitionStage,
+  closeOpportunityWon, pickQuotationForPrefill,
   PipelineError,
 } from "@/server/pipeline/opportunities";
 import { ingestAwardNotice } from "@/server/awards/ingest";
@@ -312,5 +313,54 @@ describe("orders repository", () => {
     const soleyTotals = await repo.sumOrderValueByBrand(soley.id);
     expect(soleyTotals).toContainEqual({ currency: "EUR", total: 1000 });
     expect(soleyTotals.find((t) => t.currency === "ZAR")).toBeUndefined();
+  });
+});
+
+describe("closeOpportunityWon", () => {
+  it("rejects a non-positive or non-finite value", async () => {
+    const { opportunity } = await createOpportunityForRequirement(repo, soley, routeARequirement);
+    await expect(closeOpportunityWon(repo, soley.id, opportunity.id, 0, "USD", null, null))
+      .rejects.toThrow(PipelineError);
+    await expect(closeOpportunityWon(repo, soley.id, opportunity.id, Number.NaN, "USD", null, null))
+      .rejects.toThrow(PipelineError);
+    await expect(closeOpportunityWon(repo, soley.id, opportunity.id, Number.POSITIVE_INFINITY, "USD", null, null))
+      .rejects.toThrow(PipelineError);
+  });
+
+  it("creates exactly one order and transitions the opportunity to won", async () => {
+    const { opportunity } = await createOpportunityForRequirement(repo, soley, routeARequirement);
+    const { opportunity: updated, order } = await closeOpportunityWon(repo, soley.id, opportunity.id, 2500, "USD", "closed via phone", null);
+    expect(updated.stage).toBe("won");
+    expect(order.value).toBe(2500);
+    expect(await repo.getOrderByOpportunity(soley.id, opportunity.id)).not.toBeNull();
+  });
+
+  it("rejects a cross-brand opportunity id", async () => {
+    const { opportunity } = await createOpportunityForRequirement(repo, soley, routeARequirement);
+    await expect(closeOpportunityWon(repo, huanda.id, opportunity.id, 1000, "USD", null, null))
+      .rejects.toThrow(PipelineError);
+  });
+
+  it("is idempotent: a second call with a different value keeps the first order's value", async () => {
+    const { opportunity } = await createOpportunityForRequirement(repo, soley, routeBRequirement);
+    const first = await closeOpportunityWon(repo, soley.id, opportunity.id, 500, "USD", null, null);
+    const second = await closeOpportunityWon(repo, soley.id, opportunity.id, 9999, "USD", null, null);
+    expect(second.order.id).toBe(first.order.id);
+    expect(second.order.value).toBe(500);
+  });
+});
+
+describe("pickQuotationForPrefill", () => {
+  const base = { id: "q", opportunityId: "o", rfqId: null, brandId: "b", items: {}, currency: "USD", submittedAt: null, notes: null, createdAt: "", updatedAt: "" };
+  it("returns null when there are no quotations", () => {
+    expect(pickQuotationForPrefill([])).toBeNull();
+  });
+  it("returns null when the only accepted quotation has a null amount", () => {
+    expect(pickQuotationForPrefill([{ ...base, totalAmount: null, status: "accepted" }])).toBeNull();
+  });
+  it("skips draft/rejected and returns the accepted one with a usable amount", () => {
+    const draft = { ...base, id: "q1", totalAmount: 100, status: "draft" as const };
+    const accepted = { ...base, id: "q2", totalAmount: 200, status: "accepted" as const };
+    expect(pickQuotationForPrefill([draft, accepted])?.id).toBe("q2");
   });
 });

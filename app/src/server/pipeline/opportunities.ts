@@ -15,8 +15,8 @@
  */
 
 import type {
-  Brand, CommercialOpportunity, DemandClass, OpportunityOrigin,
-  OpportunityStage, ProductRequirement, Repository, ValueBasis,
+  Brand, CommercialOpportunity, DemandClass, OpportunityOrigin, Order,
+  OpportunityStage, ProductRequirement, Quotation, Repository, ValueBasis,
 } from "@/server/db/types";
 import {
   computeCommercialScore, DEFAULT_COMMERCIAL_WEIGHTS,
@@ -214,6 +214,42 @@ export async function setPrimaryContact(
     oldValue: current.primaryContactId, newValue: contactId, actorId,
   });
   return updated!;
+}
+
+/** Marks an opportunity won with a real recorded order value. Creates the
+ *  order BEFORE flipping the stage — the only safe ordering, since a
+ *  mid-failure must never leave an opportunity "won" with no value
+ *  captured. Idempotent per opportunity: a repeat call reuses the
+ *  existing order rather than creating a second one or changing its value. */
+export async function closeOpportunityWon(
+  repo: Repository,
+  brandId: string,
+  opportunityId: string,
+  value: number,
+  currency: string,
+  notes: string | null,
+  actorId: string | null,
+): Promise<{ opportunity: CommercialOpportunity; order: Order }> {
+  if (!Number.isFinite(value) || value <= 0) {
+    throw new PipelineError("order value must be a finite number greater than zero");
+  }
+  if (!currency) throw new PipelineError("currency is required");
+  const current = await repo.getOpportunity(brandId, opportunityId);
+  if (!current) throw new PipelineError("opportunity not found");
+  let order = await repo.getOrderByOpportunity(brandId, opportunityId);
+  if (!order) {
+    order = await repo.createOrder({ brandId, opportunityId, value, currency, notes });
+  }
+  const opportunity = await transitionStage(repo, brandId, opportunityId, "won", actorId);
+  return { opportunity, order };
+}
+
+/** Pure selection rule for pre-filling the "Mark Won" value from an
+ *  existing quotation: newest accepted quotation with a usable amount,
+ *  or null if none qualifies. `quotations` must already be ordered
+ *  newest-first (as `listQuotations` returns it). */
+export function pickQuotationForPrefill(quotations: Quotation[]): Quotation | null {
+  return quotations.find((q) => q.status === "accepted" && q.totalAmount !== null) ?? null;
 }
 
 /** Compute and persist the commercial score for an opportunity. */
