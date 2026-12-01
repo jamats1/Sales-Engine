@@ -817,12 +817,13 @@ export async function closeOpportunityWonAction(formData: FormData) {
   const notesRaw = String(formData.get("notes") ?? "").trim();
   const repo = getRepository();
   const { closeOpportunityWon } = await import("@/server/pipeline/opportunities");
-  const { opportunity } = await closeOpportunityWon(
+  const { opportunity, order } = await closeOpportunityWon(
     repo, ctx.brand.id, opportunityId, value, currency, notesRaw || null, ctx.user.id,
   );
   await repo.insertAuditEvent({
     actorId: ctx.user.id, brandId: ctx.brand.id, entity: "commercial_opportunity",
-    entityId: opportunity.id, action: "stage:won", metadata: { value, currency },
+    entityId: opportunity.id, action: "stage:won",
+    metadata: { value: order.value, currency: order.currency },
   });
   revalidatePath("/pipeline");
   revalidatePath("/analytics");

@@ -32,6 +32,13 @@ describe("segmentBodyLinks", () => {
     ]);
   });
 
+  it("stays fast on a long line with no parentheses at all (no quadratic blowup)", () => {
+    const longLine = "a".repeat(160_000);
+    const start = Date.now();
+    segmentBodyLinks(longLine);
+    expect(Date.now() - start).toBeLessThan(1000);
+  });
+
   it("never turns a non-http(s) scheme into a clickable link", () => {
     const segments = segmentBodyLinks("click ( javascript:alert(1) )");
     expect(segments.some((s) => s.type === "link")).toBe(false);
