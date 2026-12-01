@@ -2128,6 +2128,8 @@ export class SupabaseRepository implements Repository {
   declare addSuppression: Repository["addSuppression"];
   declare listSuppressions: Repository["listSuppressions"];
   declare removeSuppression: Repository["removeSuppression"];
+  declare createConversation: Repository["createConversation"];
+  declare getConversation: Repository["getConversation"];
   declare createThread: Repository["createThread"];
   declare getThread: Repository["getThread"];
   declare updateThread: Repository["updateThread"];

@@ -1342,6 +1342,68 @@ CREATE TABLE IF NOT EXISTS orders (
 CREATE INDEX IF NOT EXISTS idx_orders_brand_closed ON orders (brand_id, closed_at);
 `,
   },
+  {
+    // Mirrors supabase/migrations/0028_conversations_whatsapp_schema.sql.
+    version: "0028_conversations_whatsapp_schema",
+    sql: `
+CREATE TABLE IF NOT EXISTS conversations (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL CHECK (channel IN ('email','whatsapp')),
+  contact_id TEXT,
+  company_id TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','archived')),
+  assigned_to TEXT,
+  starred INTEGER NOT NULL DEFAULT 0,
+  needs_attention INTEGER NOT NULL DEFAULT 0,
+  last_message_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_conversations_brand ON conversations(brand_id, status, last_message_at);
+
+ALTER TABLE email_threads ADD COLUMN conversation_id TEXT REFERENCES conversations(id);
+
+CREATE TABLE IF NOT EXISTS channel_accounts (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL CHECK (channel IN ('whatsapp')),
+  display_name TEXT,
+  phone_number TEXT,
+  external_account_id TEXT,
+  status TEXT NOT NULL DEFAULT 'disabled' CHECK (status IN ('disabled','pending','active')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+
+CREATE TABLE IF NOT EXISTS whatsapp_consents (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  contact_id TEXT,
+  phone_number TEXT NOT NULL,
+  opted_in INTEGER NOT NULL DEFAULT 0,
+  source TEXT,
+  consented_at TEXT,
+  revoked_at TEXT,
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (brand_id, phone_number)
+);
+
+CREATE TABLE IF NOT EXISTS whatsapp_messages (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  contact_id TEXT,
+  direction TEXT NOT NULL CHECK (direction IN ('outbound','inbound')),
+  from_number TEXT NOT NULL,
+  to_number TEXT NOT NULL,
+  body_text TEXT NOT NULL DEFAULT '',
+  wa_message_id TEXT,
+  template_name TEXT,
+  status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent','delivered','read','failed')),
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT}
+);
+CREATE INDEX IF NOT EXISTS idx_whatsapp_messages_conversation ON whatsapp_messages(conversation_id, created_at);
+`,
+  },
 ];
 
 /**

@@ -11,6 +11,7 @@ import type {
   EmailAttachment, EmailCampaign, EmailEvent, EmailEventType, EmailMailbox, EmailMessage,
   EmailSequenceStep, EmailSuppression, EmailThread, EmailThreadNote,
   NewEmailAttachment, SuppressionReason, AiClassification,
+  Conversation, NewConversation,
 } from "@/server/email/types";
 
 type Sb = { from: (t: string) => any };
@@ -57,9 +58,20 @@ function threadFromRow(r: any): ThreadListItem {
     subject: r.subject, status: r.status, assignedTo: r.assigned_to ?? null,
     starred: !!r.starred, needsAttention: !!r.needs_attention, isRead: !!r.is_read,
     lastMessageAt: r.last_message_at ?? null, createdAt: r.created_at,
+    conversationId: r.conversation_id ?? null,
     contactName: r.contacts?.full_name ?? null,
     contactEmail: r.contacts?.email ?? null,
     companyName: r.companies?.display_name ?? null,
+  };
+}
+
+function conversationFromRow(r: any): Conversation {
+  return {
+    id: r.id, brandId: r.brand_id, channel: r.channel,
+    contactId: r.contact_id ?? null, companyId: r.company_id ?? null,
+    status: r.status, assignedTo: r.assigned_to ?? null,
+    starred: !!r.starred, needsAttention: !!r.needs_attention,
+    lastMessageAt: r.last_message_at ?? null, createdAt: r.created_at,
   };
 }
 
@@ -87,6 +99,7 @@ export const emailSupabaseMethods: Pick<Repository,
   | "addCampaignRecipients" | "listCampaignRecipients" | "listDueRecipients"
   | "getRecipient" | "getRecipientByToken" | "updateRecipient"
   | "isSuppressed" | "addSuppression" | "listSuppressions" | "removeSuppression"
+  | "createConversation" | "getConversation"
   | "createThread" | "getThread" | "updateThread" | "listThreads" | "countUnreadThreads" | "getLatestMessages"
   | "createMessage" | "listMessages" | "getMessage" | "getMessageByRfc" | "setMessageAi" | "updateMessageBodyText"
   | "addThreadNote" | "listThreadNotes"
@@ -397,14 +410,42 @@ export const emailSupabaseMethods: Pick<Repository,
     if (error) throw new Error(`Supabase: ${error.message}`);
   },
 
-  async createThread(t: Omit<EmailThread, "id" | "createdAt"> & { id?: string }) {
+  async createConversation(c: NewConversation) {
     const sb = (this as any).sb as Sb;
+    const row = {
+      id: c.id, brand_id: c.brandId, channel: c.channel, contact_id: c.contactId,
+      company_id: c.companyId, status: c.status, assigned_to: c.assignedTo,
+      starred: c.starred, needs_attention: c.needsAttention, last_message_at: c.lastMessageAt,
+    };
+    Object.keys(row).forEach((k) => (row as any)[k] === undefined && delete (row as any)[k]);
+    const { data, error } = await sb.from("conversations").insert(row).select("id").single();
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return data.id as string;
+  },
+  async getConversation(id: string) {
+    const sb = (this as any).sb as Sb;
+    const { data, error } = await sb.from("conversations").select("*").eq("id", id).maybeSingle();
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return data ? conversationFromRow(data) : null;
+  },
+
+  async createThread(t: Omit<EmailThread, "id" | "createdAt" | "conversationId"> & { id?: string; conversationId?: string | null }) {
+    const sb = (this as any).sb as Sb;
+    const now = t.lastMessageAt ?? new Date().toISOString();
+    // Roadmap P1 #7: every new email thread also gets a channel-neutral
+    // conversation row — the abstraction is exercised by email itself,
+    // not left as dead schema until WhatsApp exists.
+    const conversationId = await (this as any).createConversation({
+      brandId: t.brandId, channel: "email", contactId: t.contactId ?? null,
+      companyId: t.companyId ?? null, status: t.status, assignedTo: t.assignedTo ?? null,
+      starred: t.starred, needsAttention: t.needsAttention, lastMessageAt: now,
+    });
     const row = {
       id: t.id, brand_id: t.brandId, mailbox_id: t.mailboxId, contact_id: t.contactId,
       company_id: t.companyId, campaign_id: t.campaignId, recipient_id: t.recipientId,
       subject: t.subject, status: t.status, assigned_to: t.assignedTo,
       starred: t.starred, needs_attention: t.needsAttention, is_read: t.isRead,
-      last_message_at: t.lastMessageAt ?? new Date().toISOString(),
+      last_message_at: now, conversation_id: conversationId,
     };
     Object.keys(row).forEach((k) => (row as any)[k] === undefined && delete (row as any)[k]);
     const { data, error } = await sb.from("email_threads").insert(row).select("id").single();

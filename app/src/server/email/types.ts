@@ -145,7 +145,30 @@ export interface EmailThread {
   isRead: boolean;
   lastMessageAt: string | null;
   createdAt: string;
+  /** Roadmap P1 #7 (channel abstraction): links to the channel-neutral
+   *  `conversations` row created alongside this thread. Nullable only for
+   *  rows that existed before this column was added. */
+  conversationId: string | null;
 }
+
+/** Roadmap P1 #7: a channel-neutral parent both email threads and (later)
+ *  WhatsApp conversations link into — "exercised by email alone" per the
+ *  acceptance criteria, before any WhatsApp-specific code exists. */
+export type ConversationChannel = "email" | "whatsapp";
+export interface Conversation {
+  id: string;
+  brandId: string;
+  channel: ConversationChannel;
+  contactId: string | null;
+  companyId: string | null;
+  status: "open" | "archived";
+  assignedTo: string | null;
+  starred: boolean;
+  needsAttention: boolean;
+  lastMessageAt: string | null;
+  createdAt: string;
+}
+export type NewConversation = Omit<Conversation, "id" | "createdAt"> & { id?: string };
 
 export interface EmailMessage {
   id: string;

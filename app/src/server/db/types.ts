@@ -9,6 +9,7 @@ import type {
   EmailAttachment, EmailCampaign, EmailCampaignRecipient, EmailDomain, EmailEvent, EmailEventType,
   EmailMailbox, EmailMessage, EmailSequenceStep, EmailSuppression, EmailThread,
   EmailThreadNote, NewEmailAttachment, RecipientStatus, SuppressionReason,
+  Conversation, NewConversation,
 } from "@/server/email/types";
 import type { AiClassification } from "@/server/email/types";
 
@@ -972,7 +973,11 @@ export interface Repository {
   listSuppressions(brandId: string, opts?: { q?: string; limit?: number; offset?: number }): Promise<{ items: EmailSuppression[]; total: number }>;
   removeSuppression(id: string, brandId: string): Promise<void>;
 
-  createThread(t: Omit<EmailThread, "id" | "createdAt"> & { id?: string }): Promise<string>;
+  /** Roadmap P1 #7: creates the channel-neutral conversation row that
+   *  createThread links every new email thread to. */
+  createConversation(c: NewConversation): Promise<string>;
+  getConversation(id: string): Promise<Conversation | null>;
+  createThread(t: Omit<EmailThread, "id" | "createdAt" | "conversationId"> & { id?: string; conversationId?: string | null }): Promise<string>;
   getThread(id: string): Promise<EmailThread | null>;
   updateThread(id: string, patch: Partial<Pick<EmailThread, "subject" | "status" | "assignedTo" | "starred" | "needsAttention" | "isRead" | "contactId" | "companyId" | "campaignId" | "recipientId" | "mailboxId" | "lastMessageAt">>): Promise<void>;
   listThreads(brandId: string, opts?: { status?: "open" | "archived"; starred?: boolean; campaignId?: string; q?: string; limit?: number; offset?: number }): Promise<{ items: ThreadListItem[]; total: number }>;

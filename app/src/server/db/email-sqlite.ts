@@ -12,6 +12,7 @@ import type {
   EmailAttachment, EmailCampaign, EmailCampaignRecipient, EmailDomain, EmailEvent, EmailEventType,
   EmailMailbox, EmailMessage, EmailSequenceStep, EmailSuppression, EmailThread,
   EmailThreadNote, NewEmailAttachment, RecipientStatus, SuppressionReason, AiClassification,
+  Conversation, NewConversation,
 } from "@/server/email/types";
 
 function parseJson<T>(v: unknown, fallback: T): T {
@@ -80,8 +81,19 @@ function threadFromRow(r: any): ThreadListItem {
     subject: r.subject, status: r.status, assignedTo: r.assigned_to ?? null,
     starred: !!r.starred, needsAttention: !!r.needs_attention, isRead: !!r.is_read,
     lastMessageAt: r.last_message_at ?? null, createdAt: r.created_at,
+    conversationId: r.conversation_id ?? null,
     contactName: r.contact_name ?? null, contactEmail: r.contact_email ?? null,
     companyName: r.company_name ?? null,
+  };
+}
+
+function conversationFromRow(r: any): Conversation {
+  return {
+    id: r.id, brandId: r.brand_id, channel: r.channel,
+    contactId: r.contact_id ?? null, companyId: r.company_id ?? null,
+    status: r.status, assignedTo: r.assigned_to ?? null,
+    starred: !!r.starred, needsAttention: !!r.needs_attention,
+    lastMessageAt: r.last_message_at ?? null, createdAt: r.created_at,
   };
 }
 
@@ -127,6 +139,7 @@ export const emailSqliteMethods: Pick<Repository,
   | "addCampaignRecipients" | "listCampaignRecipients" | "listDueRecipients"
   | "getRecipient" | "getRecipientByToken" | "updateRecipient"
   | "isSuppressed" | "addSuppression" | "listSuppressions" | "removeSuppression"
+  | "createConversation" | "getConversation"
   | "createThread" | "getThread" | "updateThread" | "listThreads" | "countUnreadThreads" | "getLatestMessages"
   | "createMessage" | "listMessages" | "getMessage" | "getMessageByRfc" | "setMessageAi" | "updateMessageBodyText"
   | "addThreadNote" | "listThreadNotes"
@@ -369,16 +382,42 @@ export const emailSqliteMethods: Pick<Repository,
     return Promise.resolve();
   },
 
+  createConversation(c: NewConversation) {
+    const id = c.id ?? randomUUID();
+    (this as any).q(
+      `INSERT INTO conversations (id, brand_id, channel, contact_id, company_id, status, assigned_to,
+        starred, needs_attention, last_message_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, c.brandId, c.channel, c.contactId ?? null, c.companyId ?? null, c.status,
+      c.assignedTo ?? null, c.starred ? 1 : 0, c.needsAttention ? 1 : 0, c.lastMessageAt ?? null);
+    return Promise.resolve(id);
+  },
+  getConversation(id: string) {
+    const r = (this as any).q("SELECT * FROM conversations WHERE id = ?").get(id) as any;
+    return Promise.resolve(r ? conversationFromRow(r) : null);
+  },
+
   createThread(t) {
     const id = t.id ?? randomUUID();
     const now = t.lastMessageAt ?? new Date().toISOString();
+    // Roadmap P1 #7: every new email thread also gets a channel-neutral
+    // conversation row — the abstraction is exercised by email itself,
+    // not left as dead schema until WhatsApp exists. Inlined (not via
+    // createConversation) to stay synchronous like the rest of this file.
+    const conversationId = randomUUID();
+    (this as any).q(
+      `INSERT INTO conversations (id, brand_id, channel, contact_id, company_id, status, assigned_to,
+        starred, needs_attention, last_message_at)
+       VALUES (?, ?, 'email', ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(conversationId, t.brandId, t.contactId ?? null, t.companyId ?? null, t.status,
+      t.assignedTo ?? null, t.starred ? 1 : 0, t.needsAttention ? 1 : 0, now);
     (this as any).q(
       `INSERT INTO email_threads (id, brand_id, mailbox_id, contact_id, company_id, campaign_id, recipient_id,
-        subject, status, assigned_to, starred, needs_attention, is_read, last_message_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${TS})`,
+        subject, status, assigned_to, starred, needs_attention, is_read, last_message_at, conversation_id, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${TS})`,
     ).run(id, t.brandId, t.mailboxId ?? null, t.contactId ?? null, t.companyId ?? null,
       t.campaignId ?? null, t.recipientId ?? null, t.subject, t.status,
-      t.assignedTo ?? null, t.starred ? 1 : 0, t.needsAttention ? 1 : 0, t.isRead ? 1 : 0, now);
+      t.assignedTo ?? null, t.starred ? 1 : 0, t.needsAttention ? 1 : 0, t.isRead ? 1 : 0, now, conversationId);
     return Promise.resolve(id);
   },
   getThread(id: string) {
