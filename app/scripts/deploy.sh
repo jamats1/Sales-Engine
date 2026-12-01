@@ -22,6 +22,7 @@ LABEL="${1:-$(date +%Y%m%d-%H%M%S)}"
 SNAPSHOT_DIR=".next.pre-${LABEL}-live"
 HEALTH_URL="${HEALTH_URL:-https://sales.huanda.shop/}"
 PM2_APP="${PM2_APP:-ai-sales}"
+PM2_WORKER_APP="${PM2_WORKER_APP:-ai-sales-worker}"
 
 if [ -d .next ]; then
   echo "Snapshotting current build -> ${SNAPSHOT_DIR}"
@@ -51,6 +52,10 @@ if [ "${STATUS}" != "302" ] && [ "${STATUS}" != "200" ]; then
 fi
 
 echo "Health check OK (HTTP ${STATUS})."
+
+echo "Restarting ${PM2_WORKER_APP} (picks up any job-pipeline code changes)..."
+pm2 restart "${PM2_WORKER_APP}"
+
 pm2 save
 
 echo "Cleaning up older rollback snapshots (keeping only ${SNAPSHOT_DIR})..."
