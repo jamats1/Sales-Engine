@@ -2,7 +2,10 @@
   "name": "ai-sales",
   "version": "0.1.0",
   "private": true,
-  "description": "Multi-brand B2B prospecting platform for Soley B2B and Huanda Shop (Sprint 0/1)",
+  "description": "Multi-brand B2B prospecting platform for Soley B2B and Huanda Shop",
+  "engines": {
+    "node": ">=22.5.0"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",

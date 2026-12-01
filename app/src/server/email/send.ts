@@ -274,7 +274,14 @@ export async function sendCampaignStep(
     const { providerMessageId } = await adapter.send({
       to, subject, text: buildOutboundText(body, signature),
       html: buildOutboundHtml(bodyForHtml, signature, ctx.unsubscribeUrl),
-      headers: { "Message-ID": rfcId, "X-AI-Sales-Campaign": campaign.id, "X-AI-Sales-Recipient": recipient.id },
+      headers: {
+        "Message-ID": rfcId, "X-AI-Sales-Campaign": campaign.id, "X-AI-Sales-Recipient": recipient.id,
+        // Gmail/Yahoo/Outlook show their own one-click "Unsubscribe" button
+        // only when this header is present - mail without it is scored as
+        // more spam-like for cold/bulk sends, independent of SPF/DKIM/DMARC.
+        "List-Unsubscribe": `<mailto:${mailbox!.emailAddress}?subject=unsubscribe>, <${ctx.unsubscribeUrl}>`,
+        "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+      },
     });
 
     const { id: messageId } = await repo.createMessage({

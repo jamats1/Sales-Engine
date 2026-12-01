@@ -33,3 +33,14 @@ app/playwright-report/
 
 # local database backups (contain data)
 backups/
+
+# full pre-work project snapshots taken during past feature work (12GB+,
+# includes copies of sensitive files like leads spreadsheets) — never belongs
+# in git history
+releases/
+
+# mailer ramp-up script's local checkpoint, not app state
+app/scripts/.ramp-state-*.json
+
+# ad-hoc local screenshots
+Screenshot *.png

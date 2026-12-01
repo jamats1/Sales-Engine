@@ -3,19 +3,17 @@ import { verifyUnsubscribe } from "@/server/email/send";
 
 export const dynamic = "force-dynamic";
 
-/** One-click unsubscribe — HMAC-signed link, no login required. */
-export async function GET(req: Request) {
-  const url = new URL(req.url);
+async function processUnsubscribe(url: URL): Promise<{ status: number; message: string }> {
   const r = url.searchParams.get("r") ?? "";
   const t = url.searchParams.get("t") ?? "";
   const sig = url.searchParams.get("s") ?? "";
   if (!r || !t || !verifyUnsubscribe(r, t, sig)) {
-    return new Response(page("Invalid or expired unsubscribe link."), { status: 400, headers: { "content-type": "text/html" } });
+    return { status: 400, message: "Invalid or expired unsubscribe link." };
   }
   const repo = getRepository();
   const recipient = await repo.getRecipientByToken(t);
   if (!recipient || recipient.id !== r) {
-    return new Response(page("Recipient not found."), { status: 404, headers: { "content-type": "text/html" } });
+    return { status: 404, message: "Recipient not found." };
   }
   const campaign = await repo.getCampaign(recipient.campaignId);
   const email = await repo.getContactEmail(recipient.contactId);
@@ -25,10 +23,24 @@ export async function GET(req: Request) {
     });
   }
   await repo.updateRecipient(r, { status: "unsubscribed", nextSendAt: null, lastEventAt: new Date().toISOString() });
-  return new Response(
-    page("You have been unsubscribed. You will not receive further emails from this campaign."),
-    { headers: { "content-type": "text/html" } },
-  );
+  return { status: 200, message: "You have been unsubscribed. You will not receive further emails from this campaign." };
+}
+
+/** One-click unsubscribe — HMAC-signed link, no login required. A human
+ *  landing here from the email body gets a page; see POST for the mail
+ *  client's own automated hit on the same URL. */
+export async function GET(req: Request) {
+  const { status, message } = await processUnsubscribe(new URL(req.url));
+  return new Response(page(message), { status, headers: { "content-type": "text/html" } });
+}
+
+/** RFC 8058 one-click unsubscribe: Gmail/Outlook/Yahoo POST here directly
+ *  when someone taps the inbox's own "Unsubscribe" button (see the
+ *  List-Unsubscribe-Post header in send.ts) - no page render, must
+ *  succeed from the POST alone, so this returns no body. */
+export async function POST(req: Request) {
+  const { status } = await processUnsubscribe(new URL(req.url));
+  return new Response(null, { status: status === 200 ? 200 : status });
 }
 
 function page(message: string): string {
