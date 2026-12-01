@@ -1057,6 +1057,27 @@ export class SupabaseRepository implements Repository {
     return { total: res.count ?? 0, items: (res.data as any[]).map(attemptFromRow) };
   }
 
+  async sumAiUsageByFeature(brandId: string, sinceIso: string) {
+    // Aggregated in application code, same convention as
+    // getProviderPerformance below — attempt volumes per brand are small
+    // by design (bounded enrichment/completion runs).
+    const rows = this.must(await this.sb.from("provider_attempts")
+      .select("detail")
+      .eq("brand_id", brandId).eq("operation", "ai_completion").gte("created_at", sinceIso)
+      .limit(10000)) as { detail: Record<string, unknown> }[];
+    const byFeature = new Map<string, { calls: number; inputTokens: number; outputTokens: number }>();
+    for (const row of rows) {
+      const feature = row.detail?.feature;
+      if (typeof feature !== "string") continue;
+      const entry = byFeature.get(feature) ?? { calls: 0, inputTokens: 0, outputTokens: 0 };
+      entry.calls += 1;
+      entry.inputTokens += Number(row.detail.inputTokens ?? 0);
+      entry.outputTokens += Number(row.detail.outputTokens ?? 0);
+      byFeature.set(feature, entry);
+    }
+    return [...byFeature.entries()].map(([feature, v]) => ({ feature, ...v }));
+  }
+
   async getProviderPerformance(brandId: string): Promise<ProviderPerformance[]> {
     // Aggregated in application code; attempt/contact volumes per brand are
     // small by design (bounded enrichment runs).

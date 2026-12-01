@@ -218,6 +218,7 @@ export async function ingestInbound(
   const ai = await classifyReply({
     fromAddress: msg.fromAddress, subject: msg.subject, bodyText: msg.bodyText,
     campaignOffering: campaign?.offering ?? null,
+    brandId: mailbox.brandId,
   });
   await repo.setMessageAi(messageId, {
     aiClassification: ai.classification, aiConfidence: ai.confidence,

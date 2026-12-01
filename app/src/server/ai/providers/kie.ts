@@ -1,5 +1,6 @@
 import type { AiExtractedClaim, AiExtractInput, AiProvider } from "../types";
 import { extractClaimsViaCompletion } from "../shared";
+import { extractTokenUsage, recordAiCompletionAttempt } from "../usage";
 
 /**
  * KIE.ai adapter. KIE is a model marketplace, not one API shape — verified
@@ -34,6 +35,7 @@ interface KieJsonResponse {
   type?: string;
   content?: Array<{ type: string; text?: string }>;
   choices?: Array<{ message?: { content?: string | null } }>;
+  usage?: unknown;
 }
 
 function stripJsonFences(text: string): string {
@@ -65,12 +67,12 @@ export class KieProvider implements AiProvider {
     if (!this.apiKey) throw new Error(this.setupHint() ?? "AI provider not configured");
     // Extraction is simple pattern-matching work — use the fast model.
     return extractClaimsViaCompletion(
-      (args) => this.completeWithModel(this.fastModel, args),
+      (args) => this.completeWithModel(this.fastModel, { ...args, brandId: input.brandId, feature: "research_extraction" }),
       input,
     );
   }
 
-  async complete(input: { system: string; user: string; json?: boolean; fast?: boolean }): Promise<string | null> {
+  async complete(input: { system: string; user: string; json?: boolean; fast?: boolean; brandId?: string | null; feature?: string }): Promise<string | null> {
     if (!this.apiKey) return null;
     const model = input.fast ? this.fastModel : this.primaryModel;
     return this.completeWithModel(model, input);
@@ -78,15 +80,22 @@ export class KieProvider implements AiProvider {
 
   private async completeWithModel(
     model: string,
-    input: { system: string; user: string; json?: boolean },
+    input: { system: string; user: string; json?: boolean; brandId?: string | null; feature?: string },
   ): Promise<string | null> {
-    const content = model.startsWith("claude")
-      ? await this.callClaudeMessages(model, input.system, input.user)
-      : await this.callOpenAiCompatibleChat(model, input.system, input.user, input.json);
-    return content == null ? null : stripJsonFences(content);
+    const start = Date.now();
+    try {
+      const { text, usage } = model.startsWith("claude")
+        ? await this.callClaudeMessages(model, input.system, input.user)
+        : await this.callOpenAiCompatibleChat(model, input.system, input.user, input.json);
+      void recordAiCompletionAttempt(this.name, input, "success", usage, Date.now() - start);
+      return text == null ? null : stripJsonFences(text);
+    } catch (err) {
+      void recordAiCompletionAttempt(this.name, input, "failed", { inputTokens: null, outputTokens: null }, Date.now() - start);
+      throw err;
+    }
   }
 
-  private async callClaudeMessages(model: string, system: string, user: string): Promise<string | null> {
+  private async callClaudeMessages(model: string, system: string, user: string): Promise<{ text: string | null; usage: { inputTokens: number | null; outputTokens: number | null } }> {
     const res = await fetch(`${this.baseUrl}/claude/v1/messages`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
@@ -102,7 +111,7 @@ export class KieProvider implements AiProvider {
     const json = await this.parseKieJson(res, "kie-claude");
     const blocks = json.content ?? [];
     const text = blocks.filter((b) => b.type === "text").map((b) => b.text ?? "").join("");
-    return text || null;
+    return { text: text || null, usage: extractTokenUsage(json) };
   }
 
   private async callOpenAiCompatibleChat(
@@ -110,7 +119,7 @@ export class KieProvider implements AiProvider {
     system: string,
     user: string,
     json?: boolean,
-  ): Promise<string | null> {
+  ): Promise<{ text: string | null; usage: { inputTokens: number | null; outputTokens: number | null } }> {
     const res = await fetch(`${this.baseUrl}/${model}/v1/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${this.apiKey}` },
@@ -126,7 +135,7 @@ export class KieProvider implements AiProvider {
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     const parsed = await this.parseKieJson(res, "kie");
-    return parsed.choices?.[0]?.message?.content ?? null;
+    return { text: parsed.choices?.[0]?.message?.content ?? null, usage: extractTokenUsage(parsed) };
   }
 
   /** Throws on both transport failure and KIE's "200 OK but logically failed" shape. */

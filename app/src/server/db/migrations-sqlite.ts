@@ -180,7 +180,7 @@ CREATE TABLE IF NOT EXISTS provider_attempts (
   brand_id TEXT REFERENCES brands(id) ON DELETE CASCADE,
   company_id TEXT,
   provider TEXT NOT NULL,
-  operation TEXT NOT NULL CHECK (operation IN ('search','contact_discovery','email_verification','ai_extract')),
+  operation TEXT NOT NULL CHECK (operation IN ('search','contact_discovery','email_verification','ai_extract','ai_completion')),
   status TEXT NOT NULL CHECK (status IN ('success','failed','skipped')),
   error TEXT,
   calls INTEGER NOT NULL DEFAULT 1,

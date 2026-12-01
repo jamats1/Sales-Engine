@@ -333,6 +333,7 @@ export async function aiDraftAction(input: {
     country: null, website: null, companyDescription: null,
     offering: campaign.offering ?? "", tone: campaign.tone,
     stepIndex: input.stepIndex, previousBody: previous,
+    brandId: ctx.brand.id,
   });
   if (!draft) return { error: null, aiEnabled: false };
   return { error: null, subject: draft.subject, body: draft.body, aiEnabled: true };

@@ -8,10 +8,12 @@ export const dynamic = "force-dynamic";
 export default async function AnalyticsPage() {
   const ctx = await requireAppContext();
   const repo = getRepository();
-  const [stats, campaigns, orderTotals] = await Promise.all([
+  const AI_USAGE_WINDOW_DAYS = 30;
+  const [stats, campaigns, orderTotals, aiUsage] = await Promise.all([
     repo.getEmailStats(ctx.brand.id),
     repo.listCampaigns(ctx.brand.id),
     repo.sumOrderValueByBrand(ctx.brand.id),
+    repo.sumAiUsageByFeature(ctx.brand.id, new Date(Date.now() - AI_USAGE_WINDOW_DAYS * 86_400_000).toISOString()),
   ]);
   const perCampaign = await Promise.all(campaigns.map(async (c) => {
     const [pending, sent, replied, bounced, suppressed] = await Promise.all([
@@ -125,6 +127,45 @@ export default async function AnalyticsPage() {
                       <td className="text-right text-emerald-600">{r.replied}</td>
                       <td className="text-right text-red-600">{r.bounced}</td>
                       <td className="pr-3 text-right text-muted-foreground">{r.suppressed}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="border-b px-5 py-3">
+          <CardTitle className="text-sm font-semibold">AI usage, last {AI_USAGE_WINDOW_DAYS} days</CardTitle>
+          <CardDescription>
+            Real token counts the AI provider reported for each call — not an invented number.
+            Dollar cost isn&apos;t shown: KIE.ai is a model marketplace with its own resale pricing
+            this app has no confirmed figures for, and a guessed price would be misleading.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="p-0">
+          {aiUsage.length === 0 ? (
+            <p className="p-5 text-sm text-muted-foreground">No AI calls recorded for this brand in the last {AI_USAGE_WINDOW_DAYS} days.</p>
+          ) : (
+            <div className="overflow-x-auto p-2">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th className="pl-3">Feature</th>
+                    <th className="text-right">Calls</th>
+                    <th className="text-right">Input tokens</th>
+                    <th className="text-right pr-3">Output tokens</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {aiUsage.map((u) => (
+                    <tr key={u.feature}>
+                      <td className="pl-3 font-medium">{u.feature.replaceAll("_", " ")}</td>
+                      <td className="text-right">{u.calls}</td>
+                      <td className="text-right text-muted-foreground">{u.inputTokens.toLocaleString()}</td>
+                      <td className="pr-3 text-right text-muted-foreground">{u.outputTokens.toLocaleString()}</td>
                     </tr>
                   ))}
                 </tbody>

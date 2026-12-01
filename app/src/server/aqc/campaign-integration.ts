@@ -73,6 +73,8 @@ export async function generatePersonalizedDraft(
     companyDescription: string | null; isDistributor: boolean;
     contactName: string | null; contactTitle: string | null;
     matchedCategory: string; catalogName: string; catalogUrl: string | null; matchReasoning: string;
+    /** For AI-expenditure tracking (roadmap P1 #6) — optional, logging-only. */
+    brandId?: string | null;
   },
 ): Promise<PersonalizedDraftResult | null> {
   if (ai.name === "none" || !ai.isConfigured()) return null;
@@ -94,7 +96,7 @@ Website: ${input.website ?? "unknown"}
 About (from our own research, verbatim-sourced): ${input.companyDescription ?? "unknown"}
 Matched Soley product category: ${input.matchedCategory} (catalog: ${input.catalogName}${input.catalogUrl ? `, ${input.catalogUrl}` : ""})
 Why this match was made: ${input.matchReasoning}`;
-  const raw = await ai.complete({ system, user, json: true });
+  const raw = await ai.complete({ system, user, json: true, brandId: input.brandId, feature: "aqc_personalization" });
   if (!raw) return null;
   try {
     const parsed = draftSchema.parse(JSON.parse(raw));
@@ -157,6 +159,7 @@ export async function prepareCampaignForCompany(
     contactName: hasRealName ? contact!.fullName : null, contactTitle: hasRealName ? contact?.publishedTitle ?? null : null,
     matchedCategory: best.productCategory, catalogName: best.productCatalogName,
     catalogUrl: best.productSourceUrl, matchReasoning: best.reasoning,
+    brandId,
   });
   if (!draft) return { campaignName, recipientAdded, recipientDuplicate, recipientSuppressed, draftCreated: false, skippedReason: "AI draft generation unavailable or failed" };
 

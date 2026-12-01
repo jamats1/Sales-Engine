@@ -596,7 +596,7 @@ export type NewQualificationScore = Omit<QualificationScore, "id" | "computedAt"
 
 export type ProviderKind = "discovery" | "contact" | "verification" | "ai";
 export type CostTier = "free" | "paid";
-export type ProviderOperation = "search" | "contact_discovery" | "email_verification" | "ai_extract";
+export type ProviderOperation = "search" | "contact_discovery" | "email_verification" | "ai_extract" | "ai_completion";
 export type AttemptStatus = "success" | "failed" | "skipped";
 
 export interface ProviderSettings {
@@ -800,6 +800,10 @@ export interface Repository {
   /** Append-only usage log. Every provider call is recorded. */
   recordProviderAttempt(a: NewProviderAttempt): Promise<void>;
   listProviderAttempts(brandId: string, opts?: { provider?: string; limit?: number; offset?: number }): Promise<{ items: ProviderAttempt[]; total: number }>;
+  /** AI-expenditure visibility (roadmap P1 #6): sums `operation = 'ai_completion'`
+   *  attempts for a brand since `sinceIso`, grouped by the feature name
+   *  stored in `detail.feature`. */
+  sumAiUsageByFeature(brandId: string, sinceIso: string): Promise<{ feature: string; calls: number; inputTokens: number; outputTokens: number }[]>;
   /** Measured per-provider performance for one brand (PERMA §7). */
   getProviderPerformance(brandId: string): Promise<ProviderPerformance[]>;
   /** Monthly paid spend in cents for the current calendar month (optionally one provider). */

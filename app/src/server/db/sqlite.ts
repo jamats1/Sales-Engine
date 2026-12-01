@@ -1012,6 +1012,24 @@ export class SqliteRepository implements Repository {
     return { total, items: rows.map(attemptFromRow) };
   }
 
+  async sumAiUsageByFeature(brandId: string, sinceIso: string) {
+    const rows = this.q(
+      `SELECT
+         json_extract(detail, '$.feature') AS feature,
+         COUNT(*) AS calls,
+         SUM(COALESCE(json_extract(detail, '$.inputTokens'), 0)) AS input_tokens,
+         SUM(COALESCE(json_extract(detail, '$.outputTokens'), 0)) AS output_tokens
+       FROM provider_attempts
+       WHERE brand_id = ? AND operation = 'ai_completion' AND created_at >= ?
+         AND json_extract(detail, '$.feature') IS NOT NULL
+       GROUP BY feature`,
+    ).all(brandId, sinceIso) as any[];
+    return rows.map((r) => ({
+      feature: r.feature as string, calls: r.calls as number,
+      inputTokens: r.input_tokens as number, outputTokens: r.output_tokens as number,
+    }));
+  }
+
   async getProviderPerformance(brandId: string): Promise<ProviderPerformance[]> {
     const attempts = this.q(
       `SELECT provider,

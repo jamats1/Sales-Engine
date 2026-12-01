@@ -17,6 +17,8 @@ export interface AiExtractInput {
   pageTitle: string | null;
   pageText: string; // already-truncated text content
   companyName: string;
+  /** For AI-expenditure tracking (roadmap P1 #6) — optional, logging-only. */
+  brandId?: string | null;
 }
 
 export interface AiProvider {
@@ -34,5 +36,12 @@ export interface AiProvider {
    * distinguishes one) for low-stakes calls like classification. Providers
    * that only have one model ignore this.
    */
-  complete(input: { system: string; user: string; json?: boolean; fast?: boolean }): Promise<string | null>;
+  /**
+   * `brandId`/`feature`: optional, logging-only (roadmap P1 #6 — AI
+   * expenditure visibility). When `feature` is given, implementations
+   * that can read real token usage off their own response record it via
+   * `repo.recordProviderAttempt` (operation "ai_completion"); omitting
+   * it just skips logging, it never changes the call's behavior.
+   */
+  complete(input: { system: string; user: string; json?: boolean; fast?: boolean; brandId?: string | null; feature?: string }): Promise<string | null>;
 }

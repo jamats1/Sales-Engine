@@ -35,6 +35,8 @@ export interface DraftContext {
   tone: CampaignTone;
   stepIndex: number;
   previousBody?: string | null;
+  /** For AI-expenditure tracking (roadmap P1 #6) — optional, logging-only. */
+  brandId?: string | null;
 }
 
 const draftSchema = z.object({
@@ -64,7 +66,7 @@ Recipient:
 - Country: ${ctx.country ?? "unknown"}
 - Website: ${ctx.website ?? "unknown"}
 - About: ${ctx.companyDescription ?? "unknown"}`;
-  const raw = await ai.complete({ system, user, json: true });
+  const raw = await ai.complete({ system, user, json: true, brandId: ctx.brandId, feature: "personalization" });
   if (!raw) return null;
   try {
     const parsed = draftSchema.parse(JSON.parse(raw));
@@ -93,6 +95,8 @@ export async function classifyReply(input: {
   subject: string;
   bodyText: string;
   campaignOffering?: string | null;
+  /** For AI-expenditure tracking (roadmap P1 #6) — optional, logging-only. */
+  brandId?: string | null;
 }): Promise<ClassificationResult> {
   const fallback: ClassificationResult = {
     classification: "needs_review",
@@ -115,7 +119,7 @@ Subject: ${input.subject}
 Body:
 ${input.bodyText.slice(0, 4000)}`;
   try {
-    const raw = await ai.complete({ system, user, json: true, fast: true });
+    const raw = await ai.complete({ system, user, json: true, fast: true, brandId: input.brandId, feature: "reply_classification" });
     if (!raw) return fallback;
     const parsed = classificationSchema.parse(JSON.parse(raw));
     const confidence = Math.round(parsed.confidence * 1000) / 1000;

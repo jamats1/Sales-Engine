@@ -170,6 +170,7 @@ async function scoreAndLink(
           const claims = await ai.extractClaims({
             url: fetched.finalUrl, pageTitle: fetched.title,
             pageText: fetched.textSnippet, companyName: company.displayName,
+            brandId: brand.id,
           });
           await repo.recordProviderUsage(`ai:${ai.name}`, 1);
           for (const claim of claims) {
