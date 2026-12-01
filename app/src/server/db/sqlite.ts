@@ -32,7 +32,7 @@ import type {
   ResearchTaskStatus, BuyerAuthorityClass, ConfidenceLevel,
   CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
   OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
-  Quotation, NewQuotation, QuotationStatus,
+  Quotation, NewQuotation, QuotationStatus, Order, NewOrder,
   ManufacturerCapability, NewManufacturerCapability, ManufacturerAttributes,
   SupplierMatch, NewSupplierMatch, SupplierMatchStatus,
 } from "./types";
@@ -1924,6 +1924,29 @@ export class SqliteRepository implements Repository {
     return rows.map(quotationFromRow);
   }
 
+  async createOrder(o: NewOrder) {
+    const id = uuid();
+    this.q(
+      `INSERT INTO orders (id, brand_id, opportunity_id, value, currency, notes, closed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(id, o.brandId, o.opportunityId, o.value, o.currency, o.notes, o.closedAt ?? now());
+    return orderFromRow(this.q("SELECT * FROM orders WHERE id = ?").get(id));
+  }
+
+  async getOrderByOpportunity(brandId: string, opportunityId: string) {
+    const row = this.q(
+      "SELECT * FROM orders WHERE brand_id = ? AND opportunity_id = ?",
+    ).get(brandId, opportunityId) as any;
+    return row ? orderFromRow(row) : null;
+  }
+
+  async sumOrderValueByBrand(brandId: string) {
+    const rows = this.q(
+      "SELECT currency, SUM(value) AS total FROM orders WHERE brand_id = ? GROUP BY currency",
+    ).all(brandId) as any[];
+    return rows.map((r) => ({ currency: r.currency as string, total: r.total as number }));
+  }
+
   async updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null) {
     const existing = this.q("SELECT * FROM quotations WHERE brand_id = ? AND id = ?").get(brandId, id) as any;
     if (!existing) return;
@@ -2412,6 +2435,14 @@ function quotationFromRow(r: any): Quotation {
     totalAmount: r.total_amount ?? null, currency: r.currency ?? null,
     status: r.status, submittedAt: r.submitted_at ?? null, notes: r.notes ?? null,
     createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function orderFromRow(r: any): Order {
+  return {
+    id: r.id, brandId: r.brand_id, opportunityId: r.opportunity_id,
+    value: r.value, currency: r.currency, notes: r.notes ?? null,
+    closedAt: r.closed_at, createdAt: r.created_at,
   };
 }
 

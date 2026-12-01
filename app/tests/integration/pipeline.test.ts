@@ -277,12 +277,40 @@ describe("orders schema", () => {
   });
 
   it("rejects a second order for the same opportunity", async () => {
-    const { opportunity } = await createOpportunityForRequirement(repo, soley, routeARequirement);
+    const opportunity = await createManualOpportunity(repo, soley, { buyerCompanyId: routeARequirement.buyerCompanyId });
     rawDb().prepare(
       `INSERT INTO orders (id, brand_id, opportunity_id, value, currency) VALUES (?, ?, ?, 100, 'USD')`,
     ).run("test-order-2", soley.id, opportunity.id);
     expect(() => rawDb().prepare(
       `INSERT INTO orders (id, brand_id, opportunity_id, value, currency) VALUES (?, ?, ?, 200, 'USD')`,
     ).run("test-order-3", soley.id, opportunity.id)).toThrow();
+  });
+});
+
+describe("orders repository", () => {
+  it("creates and fetches an order by opportunity", async () => {
+    const opportunity = await createManualOpportunity(repo, soley, { buyerCompanyId: routeARequirement.buyerCompanyId });
+    const order = await repo.createOrder({
+      brandId: soley.id, opportunityId: opportunity.id,
+      value: 1500, currency: "USD", notes: "first sale",
+    });
+    expect(order.value).toBe(1500);
+    const fetched = await repo.getOrderByOpportunity(soley.id, opportunity.id);
+    expect(fetched?.id).toBe(order.id);
+  });
+
+  it("returns null when no order exists for the opportunity", async () => {
+    const { opportunity } = await createOpportunityForRequirement(repo, soley, routeBRequirement);
+    expect(await repo.getOrderByOpportunity(soley.id, opportunity.id)).toBeNull();
+  });
+
+  it("sums order value per currency, scoped to the brand", async () => {
+    const soleyOpp = await createManualOpportunity(repo, soley, { buyerCompanyId: routeARequirement.buyerCompanyId });
+    const { opportunity: huandaOpp } = await createOpportunityForRequirement(repo, huanda, routeBRequirement);
+    await repo.createOrder({ brandId: soley.id, opportunityId: soleyOpp.id, value: 1000, currency: "EUR", notes: null });
+    await repo.createOrder({ brandId: huanda.id, opportunityId: huandaOpp.id, value: 99999, currency: "ZAR", notes: null });
+    const soleyTotals = await repo.sumOrderValueByBrand(soley.id);
+    expect(soleyTotals).toContainEqual({ currency: "EUR", total: 1000 });
+    expect(soleyTotals.find((t) => t.currency === "ZAR")).toBeUndefined();
   });
 });

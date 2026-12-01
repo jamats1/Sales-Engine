@@ -910,6 +910,9 @@ export interface Repository {
   createQuotation(q: NewQuotation): Promise<Quotation>;
   listQuotations(brandId: string, opportunityId: string): Promise<Quotation[]>;
   updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null): Promise<void>;
+  createOrder(o: NewOrder): Promise<Order>;
+  getOrderByOpportunity(brandId: string, opportunityId: string): Promise<Order | null>;
+  sumOrderValueByBrand(brandId: string): Promise<{ currency: string; total: number }[]>;
 
   // ── Stage 3d: manufacturer capabilities & supplier matching ───────────
   /** Identity: (companyId, categorySlug, sourceId). Evidence-bound. */
@@ -1458,6 +1461,18 @@ export type NewQuotation = Omit<Quotation, "id" | "createdAt" | "updatedAt" | "s
   status?: QuotationStatus;
   submittedAt?: string | null;
 };
+
+export interface Order {
+  id: string;
+  brandId: string;
+  opportunityId: string;
+  value: number;
+  currency: string;
+  notes: string | null;
+  closedAt: string;
+  createdAt: string;
+}
+export type NewOrder = Omit<Order, "id" | "createdAt" | "closedAt"> & { closedAt?: string };
 
 /** Commercial scoring component weights (design §9). Defaults in
  *  src/server/pipeline/scoring.ts; brands may override via

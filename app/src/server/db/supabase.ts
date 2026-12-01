@@ -27,7 +27,7 @@ import type {
   ResearchTaskStatus, BuyerAuthorityClass, ConfidenceLevel,
   CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
   OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
-  Quotation, NewQuotation, QuotationStatus,
+  Quotation, NewQuotation, QuotationStatus, Order, NewOrder,
   ManufacturerCapability, NewManufacturerCapability, ManufacturerAttributes,
   SupplierMatch, NewSupplierMatch, SupplierMatchStatus,
 } from "./types";
@@ -1976,6 +1976,30 @@ export class SupabaseRepository implements Repository {
       .update(update).eq("brand_id", brandId).eq("id", id).select("id"));
   }
 
+  async createOrder(o: NewOrder) {
+    const row = this.must(await this.sb.from("orders").insert({
+      brand_id: o.brandId, opportunity_id: o.opportunityId,
+      value: o.value, currency: o.currency, notes: o.notes,
+      closed_at: o.closedAt ?? new Date().toISOString(),
+    }).select("*").single());
+    return orderFromRow(row);
+  }
+
+  async getOrderByOpportunity(brandId: string, opportunityId: string) {
+    const { data } = await this.sb.from("orders").select("*")
+      .eq("brand_id", brandId).eq("opportunity_id", opportunityId).maybeSingle();
+    return data ? orderFromRow(data) : null;
+  }
+
+  async sumOrderValueByBrand(brandId: string) {
+    const rows = this.must(await this.sb.from("orders").select("currency, value").eq("brand_id", brandId));
+    const byCurrency = new Map<string, number>();
+    for (const r of rows as { currency: string; value: number }[]) {
+      byCurrency.set(r.currency, (byCurrency.get(r.currency) ?? 0) + r.value);
+    }
+    return [...byCurrency.entries()].map(([currency, total]) => ({ currency, total }));
+  }
+
   // ── Stage 3d: manufacturer capabilities & supplier matching ────────────
 
   async upsertManufacturerCapability(c: NewManufacturerCapability) {
@@ -2331,6 +2355,14 @@ function rfqFromRow(r: any): Rfq {
     targetPrice: r.target_price ?? null, currency: r.currency ?? null,
     responseDeadline: r.response_deadline ?? null, sourceId: r.source_id ?? null,
     status: r.status, createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+function orderFromRow(r: any): Order {
+  return {
+    id: r.id, brandId: r.brand_id, opportunityId: r.opportunity_id,
+    value: r.value, currency: r.currency, notes: r.notes ?? null,
+    closedAt: r.closed_at, createdAt: r.created_at,
   };
 }
 
