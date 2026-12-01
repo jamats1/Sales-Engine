@@ -33,6 +33,12 @@ gap with the smallest table that makes it true.
 - Editing or deleting an order once created.
 - Any change to how "Lost" is recorded — unchanged.
 - Currency conversion — revenue is summed per-currency, not converted to one.
+- Period-based revenue breakdown (e.g. "this month" vs. "this quarter") —
+  ships as one all-time total per currency. The roadmap item's own wording
+  says "by brand/period"; this design deliberately narrows that for Approach
+  A. `closed_at` is still captured on every order specifically so period
+  grouping can be added later with no schema change — just a new query and
+  a UI filter, whenever actually needed.
 
 ## Anti-goals
 
@@ -121,10 +127,23 @@ export async function closeOpportunityWon(
 ```
 
 - Throws `PipelineError` if `value <= 0`.
-- Calls the existing `transitionStage(repo, brandId, opportunityId, "won", actorId)`
-  first — reuses all existing event-logging, untouched.
-- Then `repo.createOrder(...)`.
+- Calls `repo.createOrder(...)` **first** — before the stage transition, not
+  after. If an order row already exists for this opportunity (the unique
+  constraint), treat that as success and continue rather than erroring —
+  this makes the function safely retryable.
+- Then calls the existing `transitionStage(repo, brandId, opportunityId, "won", actorId)`
+  — reuses all existing event-logging, untouched.
 - Returns both.
+
+(Ordering note, resolving a gap the builder-check review surfaced: the
+anti-goal above forbids an opportunity ever reaching "won" with no value
+captured. Creating the order *first* means the only possible failure
+ordering is "order exists, stage transition didn't happen yet" — never the
+forbidden one — and retrying the same action resumes cleanly because order
+creation is idempotent per opportunity. No database transaction is
+introduced; this is just choosing the safer order for two calls that were
+already sequential and non-transactional, consistent with every other
+multi-step write in this file.)
 
 ### 4. Server action — `src/server/actions.ts`
 
@@ -143,9 +162,19 @@ keep using that generic action, unchanged.
 
 For any opportunity not already won/lost, add a small second inline form
 next to the existing stage dropdown: a "Mark Won" button that expands to a
-value + currency input. Currency defaults to the opportunity's own
-`currency` field when set. If the opportunity has an `accepted` quotation,
-pre-fill the value from that quotation's `total_amount` (still editable).
+value + currency input, plus an optional notes input (matches the
+`notes?: string | null` already on `createOrder`/`closeOpportunityWon` —
+the first design pass specified the field on the service but left it out
+of the UI by mistake). Currency defaults to the opportunity's own
+`currency` field when set.
+
+Pre-fill rule, made explicit (the first pass didn't state what happens with
+more than one accepted quotation, or a null amount): take the opportunity's
+`accepted`-status quotations ordered newest-first (same ordering
+`listQuotations` already uses), use the first one found, and pre-fill only
+if its `total_amount` is non-null. Otherwise leave the value field blank
+for manual entry. Always editable either way.
+
 Submits to the new action.
 
 ### 6. Analytics — `analytics/page.tsx`
@@ -166,6 +195,19 @@ already distinguishes real numbers from ones with no real data behind them.
   value; it creates exactly one `orders` row and transitions the
   opportunity to `"won"` in one call; the Analytics page shows a nonzero
   revenue number once a real won opportunity exists in a test brand.
+
+## Open question for the user
+
+**Are there any opportunities already sitting at stage "won" today?**
+Once this ships, the generic stage dropdown no longer offers "won" as an
+option, and the new "Mark Won" button only appears for opportunities *not
+already* at won/lost — so an opportunity that reached "won" before this
+change ships would have no path, ever, to get an order record. You can
+check this yourself right now: open the Pipeline page and look at the
+"Won" counter in the stats row at the top. If it reads 0, there's nothing
+to do and this design ships exactly as written. If it's more than 0, this
+design needs a small addition (e.g. letting "Mark Won" also appear on an
+already-won opportunity that has no order yet) before it's complete.
 
 ## Acceptance criteria (from the roadmap, plus one addition)
 
