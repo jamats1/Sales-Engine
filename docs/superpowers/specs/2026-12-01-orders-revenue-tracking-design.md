@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-01
 **Repo:** ai-sales (`Sales-Engine`), code under `app/`
-**Status:** proposed, pending approval
+**Status:** approved 2026-12-01 — confirmed zero pre-existing "won" opportunities, ships exactly as written, no backfill needed
 **Source:** P0 item 2, `docs/roadmap/FINAL_PRODUCT_IMPLEMENTATION_ROADMAP.md`
 
 ## Intent and why
@@ -198,16 +198,9 @@ already distinguishes real numbers from ones with no real data behind them.
 
 ## Open question for the user
 
-**Are there any opportunities already sitting at stage "won" today?**
-Once this ships, the generic stage dropdown no longer offers "won" as an
-option, and the new "Mark Won" button only appears for opportunities *not
-already* at won/lost — so an opportunity that reached "won" before this
-change ships would have no path, ever, to get an order record. You can
-check this yourself right now: open the Pipeline page and look at the
-"Won" counter in the stats row at the top. If it reads 0, there's nothing
-to do and this design ships exactly as written. If it's more than 0, this
-design needs a small addition (e.g. letting "Mark Won" also appear on an
-already-won opportunity that has no order yet) before it's complete.
+**Resolved:** user confirmed the Pipeline page's "Won" counter reads 0 —
+no pre-existing won opportunities exist, so no backfill path is needed.
+Ships exactly as designed above.
 
 ## Acceptance criteria (from the roadmap, plus one addition)
 
