@@ -9,12 +9,16 @@
  * DSN-parsing path (bounce.ts) already follows for 4.x.x codes.
  *
  * Deliberately NOT covered here: Mailgun (its handling still targets a
- * retired webhook format - a separate, bigger fix, left alone on purpose)
- * and SendGrid's signature check (not implemented - no real account to
- * verify against). Both providers are untouched by this change; existing
- * (unverified-either-way) behavior for them is unchanged.
+ * retired webhook format - a separate, bigger fix, left alone on purpose).
+ * Untouched by this change; existing (unverified) behavior is unchanged.
+ *
+ * SendGrid's signature check IS implemented and tested below (2026-12-01),
+ * using a self-generated EC key pair to simulate a real SendGrid signature
+ * - no real SendGrid account's key is available in this environment, so
+ * the exact public-key encoding SendGrid's dashboard hands you is not
+ * confirmed end-to-end (see webhook-verify.ts's own shortcut comment).
  */
-import { createHmac } from "node:crypto";
+import { createHmac, generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { SqliteRepository } from "@/server/db/sqlite";
 import { setRepositoryForTesting } from "@/server/db";
@@ -24,6 +28,11 @@ process.env.DATABASE_DRIVER = "sqlite";
 process.env.SQLITE_PATH = ":memory:";
 process.env.RESEND_WEBHOOK_SECRET = "test-resend-secret";
 process.env.SES_SNS_TOPIC_ARN = "arn:aws:sns:us-east-1:123456789012:test-topic";
+
+const sendgridKeyPair = generateKeyPairSync("ec", { namedCurve: "P-256" });
+const sendgridPrivatePem = sendgridKeyPair.privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+process.env.SENDGRID_WEBHOOK_PUBLIC_KEY = sendgridKeyPair.publicKey.export({ type: "spki", format: "pem" })
+  .toString().replace(/-----(BEGIN|END) PUBLIC KEY-----/g, "").replace(/\s/g, "");
 
 let repo: SqliteRepository;
 let soleyId: string;
@@ -60,6 +69,21 @@ function sesRequest(body: Record<string, unknown>) {
   // the permanent/transient logic this pass DID change, not that bug.
   return new Request("https://sales.example.com/api/email/webhooks/ses", {
     method: "POST", body: JSON.stringify({ TopicArn: "arn:aws:sns:us-east-1:123456789012:test-topic", message: JSON.stringify(body) }),
+  });
+}
+
+function sendgridRequest(events: Record<string, unknown>[], opts?: { badSignature?: boolean }) {
+  const raw = JSON.stringify(events);
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const signature = opts?.badSignature
+    ? "forged-not-a-real-signature"
+    : cryptoSign("sha256", Buffer.from(timestamp + raw, "utf8"), { key: sendgridPrivatePem, dsaEncoding: "der" }).toString("base64");
+  return new Request("https://sales.example.com/api/email/webhooks/sendgrid", {
+    method: "POST", body: raw,
+    headers: {
+      "x-twilio-email-event-webhook-signature": signature,
+      "x-twilio-email-event-webhook-timestamp": timestamp,
+    },
   });
 }
 
@@ -149,6 +173,26 @@ describe("bounce webhook: permanent vs transient (0020)", () => {
     const json = await res.json();
     expect(json.suppressed).toBe(true);
     expect(await suppressedOnBothBrands(email)).toBe(true);
+  });
+
+  it("SendGrid: a genuinely signed bounce event suppresses the address", async () => {
+    const { POST } = await import("@/app/api/email/webhooks/[provider]/route");
+    const email = "sendgrid-genuine@example.com";
+    const req = sendgridRequest([{ event: "bounce", email, sg_event_id: `sg-${Math.random()}` }]);
+    const res = await POST(req, { params: Promise.resolve({ provider: "sendgrid" }) });
+    const json = await res.json();
+    expect(json.suppressed).toBe(true);
+    expect(await suppressedOnBothBrands(email)).toBe(true);
+  });
+
+  it("SendGrid: a forged signature is never actioned", async () => {
+    const { POST } = await import("@/app/api/email/webhooks/[provider]/route");
+    const email = "sendgrid-forged@example.com";
+    const req = sendgridRequest([{ event: "bounce", email, sg_event_id: `sg-${Math.random()}` }], { badSignature: true });
+    const res = await POST(req, { params: Promise.resolve({ provider: "sendgrid" }) });
+    const json = await res.json();
+    expect(json.processed).toBe(false);
+    expect(await suppressedOnBothBrands(email)).toBe(false);
   });
 
   it("an unsigned/unverified event is never actioned, regardless of bounce type", async () => {

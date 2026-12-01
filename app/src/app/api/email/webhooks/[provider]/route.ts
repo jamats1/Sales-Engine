@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { getRepository } from "@/server/db";
 import type { SuppressionReason } from "@/server/email/types";
+import { verifySendGridSignature } from "@/server/email/webhook-verify";
 
 export const dynamic = "force-dynamic";
 
@@ -36,12 +37,11 @@ async function verified(provider: Provider, req: Request, raw: string): Promise<
     return a.length === b.length && timingSafeEqual(a, b);
   }
   if (provider === "sendgrid") {
-    // SendGrid signs with ECDSA, not RSA (X-Twilio-Email-Event-Webhook-
-    // Signature/-Timestamp headers, over timestamp+rawBody) - verified only
-    // when the public key is provisioned. Not implemented yet: finishing
-    // this needs a real SendGrid account's verification key to test
-    // against, which isn't available here.
-    return false; // stored unprocessed until SENDGRID_WEBHOOK_PUBLIC_KEY support is enabled
+    const publicKey = process.env.SENDGRID_WEBHOOK_PUBLIC_KEY;
+    if (!publicKey) return false;
+    const signature = req.headers.get("x-twilio-email-event-webhook-signature") ?? "";
+    const timestamp = req.headers.get("x-twilio-email-event-webhook-timestamp") ?? "";
+    return verifySendGridSignature(publicKey, timestamp, raw, signature);
   }
   // ses (SNS): accept only when the topic ARN allowlist matches.
   const topicArn = process.env.SES_SNS_TOPIC_ARN;
