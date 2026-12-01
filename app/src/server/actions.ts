@@ -787,7 +787,7 @@ export async function verifyContactEmailAction(formData: FormData) {
 const OPPORTUNITY_STAGES = [
   "discovered", "researching", "qualified", "contact_identified", "contact_approved",
   "outreach_ready", "rfq_received", "sourcing", "supplier_matched",
-  "quotation_submitted", "negotiation", "purchase_order", "won", "lost",
+  "quotation_submitted", "negotiation", "purchase_order", "lost",
 ];
 
 export async function transitionOpportunityStageAction(formData: FormData) {
@@ -805,6 +805,27 @@ export async function transitionOpportunityStageAction(formData: FormData) {
     entityId: opportunityId, action: `stage:${stage}`, metadata: {},
   });
   revalidatePath("/pipeline");
+}
+
+export async function closeOpportunityWonAction(formData: FormData) {
+  const ctx = await requireActionContext();
+  const deny = requireEditor(ctx);
+  if (deny) throw new Error(deny.error);
+  const opportunityId = String(formData.get("opportunityId") ?? "");
+  const value = Number(formData.get("value"));
+  const currency = String(formData.get("currency") ?? "").trim();
+  const notesRaw = String(formData.get("notes") ?? "").trim();
+  const repo = getRepository();
+  const { closeOpportunityWon } = await import("@/server/pipeline/opportunities");
+  const { opportunity } = await closeOpportunityWon(
+    repo, ctx.brand.id, opportunityId, value, currency, notesRaw || null, ctx.user.id,
+  );
+  await repo.insertAuditEvent({
+    actorId: ctx.user.id, brandId: ctx.brand.id, entity: "commercial_opportunity",
+    entityId: opportunity.id, action: "stage:won", metadata: { value, currency },
+  });
+  revalidatePath("/pipeline");
+  revalidatePath("/analytics");
 }
 
 export async function setSupplierMatchStatusAction(formData: FormData) {
