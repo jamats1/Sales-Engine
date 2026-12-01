@@ -1322,6 +1322,26 @@ CREATE INDEX IF NOT EXISTS idx_qv_brand_entity ON quality_validations(brand_id, 
 CREATE INDEX IF NOT EXISTS idx_qv_brand_status ON quality_validations(brand_id, review_status);
 `,
   },
+  {
+    version: "0026_orders",
+    sql: `
+CREATE TABLE IF NOT EXISTS orders (
+  id TEXT PRIMARY KEY,
+  brand_id TEXT NOT NULL REFERENCES brands(id) ON DELETE CASCADE,
+  opportunity_id TEXT NOT NULL,
+  value REAL NOT NULL CHECK (value > 0),
+  currency TEXT NOT NULL,
+  notes TEXT,
+  closed_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  created_at TEXT NOT NULL DEFAULT ${TS_DEFAULT},
+  UNIQUE (opportunity_id),
+  CONSTRAINT orders_opportunity_same_brand
+    FOREIGN KEY (opportunity_id, brand_id)
+    REFERENCES commercial_opportunities (id, brand_id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_orders_brand_closed ON orders (brand_id, closed_at);
+`,
+  },
 ];
 
 /**

@@ -267,3 +267,22 @@ describe("scoring persistence with caps", () => {
     expect(opportunity.scoreExplanation.cappedBy).toBe("potential");
   });
 });
+
+describe("orders schema", () => {
+  it("rejects a non-positive value", async () => {
+    const { opportunity } = await createOpportunityForRequirement(repo, soley, routeARequirement);
+    expect(() => rawDb().prepare(
+      `INSERT INTO orders (id, brand_id, opportunity_id, value, currency) VALUES (?, ?, ?, 0, 'USD')`,
+    ).run("test-order-1", soley.id, opportunity.id)).toThrow();
+  });
+
+  it("rejects a second order for the same opportunity", async () => {
+    const { opportunity } = await createOpportunityForRequirement(repo, soley, routeARequirement);
+    rawDb().prepare(
+      `INSERT INTO orders (id, brand_id, opportunity_id, value, currency) VALUES (?, ?, ?, 100, 'USD')`,
+    ).run("test-order-2", soley.id, opportunity.id);
+    expect(() => rawDb().prepare(
+      `INSERT INTO orders (id, brand_id, opportunity_id, value, currency) VALUES (?, ?, ?, 200, 'USD')`,
+    ).run("test-order-3", soley.id, opportunity.id)).toThrow();
+  });
+});
