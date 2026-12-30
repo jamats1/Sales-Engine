@@ -305,7 +305,9 @@ export class SupabaseRepository implements Repository {
     if (q.country) query = query.eq("companies.country_code", q.country.toUpperCase());
     if (q.industry) query = query.ilike("companies.industry", `%${q.industry}%`);
     if (q.q) query = query.or(`display_name.ilike.%${q.q}%,normalized_domain.ilike.%${q.q}%,description.ilike.%${q.q}%`, { referencedTable: "companies" });
-    const sortMap: Record<string, string> = { name: "companies.display_name", fit: "fit_score", confidence: "confidence", updated: "updated_at", country: "companies.country_code" };
+    // PostgREST orders parent rows by an embedded column with parentheses:
+    // `companies(display_name)`, not the dotted filter syntax.
+    const sortMap: Record<string, string> = { name: "companies(display_name)", fit: "fit_score", confidence: "confidence", updated: "updated_at", country: "companies(country_code)" };
     query = query.order(sortMap[q.sort ?? "updated"] ?? "updated_at", { ascending: q.dir === "asc", nullsFirst: false });
     const limit = Math.min(q.limit ?? 50, 1000);
     query = query.range(q.offset ?? 0, (q.offset ?? 0) + limit - 1);
@@ -859,7 +861,8 @@ export class SupabaseRepository implements Repository {
     const attempts = this.must(await this.sb.from("provider_attempts")
       .select("provider, status, results, cost_cents").eq("brand_id", brandId).limit(10000)) as any[];
     const contacts = this.must(await this.sb.from("contacts")
-      .select("discovered_by, review_status, email_status, sources(provider)")
+      // contacts has three FKs to sources; name the intended one explicitly.
+      .select("discovered_by, review_status, email_status, sources!contacts_source_id_fkey(provider)")
       .eq("brand_id", brandId).limit(10000)) as any[];
     const stats = new Map<string, ProviderPerformance & { provider: string }>();
     const entry = (p: string) => {
