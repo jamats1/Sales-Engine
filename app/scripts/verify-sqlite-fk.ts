@@ -11,7 +11,7 @@ console.log("dev DB: foreign_keys =", JSON.stringify(fkDev), "| violations =", v
 dev.close();
 
 const repo = new SqliteRepository(":memory:");
-const fresh = (repo as unknown as { db: Database }).db;
+const fresh = (repo as unknown as { db: InstanceType<typeof Database> }).db;
 const fkFresh = fresh.prepare("PRAGMA foreign_keys").get() as Record<string, number>;
 const vFresh = fresh.prepare("PRAGMA foreign_key_check").all();
 console.log("fresh migrated DB: foreign_keys =", JSON.stringify(fkFresh), "| violations =", vFresh.length);
