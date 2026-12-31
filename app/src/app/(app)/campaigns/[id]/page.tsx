@@ -6,6 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { formatDate } from "@/lib/utils";
 import { AlertTriangle } from "lucide-react";
 import { computeLifecyclePhase } from "@/server/email/lifecycle-label";
+import { isOutboundSendingEnabled } from "@/server/email/outbound-mode";
 import {
   CampaignStatusButtons, SequenceEditor, CampaignConfigForm, AddRecipients, SendNowButton,
   PersonalizedDrafts,
@@ -30,6 +31,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
   const campaign = await repo.getCampaign(id);
   if (!campaign || campaign.brandId !== ctx.brand.id) notFound();
   const isAdmin = ctx.brand.role === "admin";
+  const outboundSendingEnabled = isOutboundSendingEnabled();
 
   const [steps, recipients, mailboxes, contacts, catalogLinks, providerSettings, personalizedDrafts] = await Promise.all([
     repo.listSequenceSteps(id),
@@ -59,7 +61,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
             {lifecyclePhase && <Badge variant="muted" className="ml-1.5">{lifecyclePhase}</Badge>}
           </p>
         </div>
-        {isAdmin && <CampaignStatusButtons campaignId={id} status={campaign.status} isAdmin />}
+        {isAdmin && <CampaignStatusButtons campaignId={id} status={campaign.status} isAdmin outboundSendingEnabled={outboundSendingEnabled} />}
       </div>
 
       {campaign.autoPausedAt && (
@@ -146,7 +148,7 @@ export default async function CampaignDetailPage({ params }: { params: Promise<{
                         <td><Badge variant={RECIPIENT_VARIANT[r.status] ?? "muted"}>{r.status}</Badge></td>
                         <td className="text-right text-muted-foreground">{r.currentStep + 1}</td>
                         <td className="text-right text-muted-foreground">{r.nextSendAt ? formatDate(r.nextSendAt) : "—"}</td>
-                        <td className="text-right">{isAdmin && r.status === "pending" && <SendNowButton recipientId={r.id} />}</td>
+              <td className="text-right">{isAdmin && outboundSendingEnabled && r.status === "pending" && <SendNowButton recipientId={r.id} />}</td>
                       </tr>
                     );
                   })}

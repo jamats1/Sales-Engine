@@ -12,6 +12,7 @@ import { generateDraft } from "@/server/email/ai";
 import { sendCampaignStep, canLaunchCampaign } from "@/server/email/send";
 import { getSignatureForMailbox, buildOutboundHtml, buildOutboundText } from "@/server/email/signatures";
 import { classifySendError } from "@/server/email/guards";
+import { isOutboundSendingEnabled, OUTBOUND_PAUSED_MESSAGE } from "@/server/email/outbound-mode";
 import type { CampaignTone, EmailProvider } from "@/server/email/types";
 
 /**
@@ -254,6 +255,7 @@ export async function updateCampaignConfigAction(campaignId: string, formData: F
 
 export async function setCampaignStatusAction(campaignId: string, status: string): Promise<{ error: string | null; reasons?: string[] }> {
   const ctx = await requireEmailAdmin();
+  if (status === "active" && !isOutboundSendingEnabled()) return { error: OUTBOUND_PAUSED_MESSAGE };
   const repo = getRepository();
   const campaign = await repo.getCampaign(campaignId);
   if (!campaign || campaign.brandId !== ctx.brand.id) return { error: "Campaign not found." };
@@ -429,6 +431,7 @@ async function filterSuppressedCcBcc(
 }
 
 export async function replyToThreadAction(threadId: string, formData: FormData): Promise<{ error: string | null; suppressedCcBcc?: string[] }> {
+  if (!isOutboundSendingEnabled()) return { error: OUTBOUND_PAUSED_MESSAGE };
   const ctx = await requireActionContext();
   const repo = getRepository();
   const thread = await repo.getThread(threadId);
@@ -544,6 +547,7 @@ function quoteForward(original: { fromAddress: string; toAddresses: string[]; su
  * sendCampaignStep already uses, otherwise starts one.
  */
 export async function forwardMessageAction(messageId: string, formData: FormData): Promise<{ error: string | null; threadId?: string; suppressedCcBcc?: string[] }> {
+  if (!isOutboundSendingEnabled()) return { error: OUTBOUND_PAUSED_MESSAGE };
   const ctx = await requireActionContext();
   const repo = getRepository();
   const original = await repo.getMessage(messageId);
@@ -688,6 +692,7 @@ export async function removeSuppressionAction(id: string): Promise<{ error: stri
 
 export async function sendNowAction(recipientId: string): Promise<{ error: string | null }> {
   const ctx = await requireEmailAdmin();
+  if (!isOutboundSendingEnabled()) return { error: OUTBOUND_PAUSED_MESSAGE };
   const repo = getRepository();
   const recipient = await repo.getRecipient(recipientId);
   if (!recipient) return { error: "Recipient not found." };

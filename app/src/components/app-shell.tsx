@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
-  Activity, Ban, BarChart3, Building2, Briefcase, CalendarClock, ChevronDown, ClipboardCheck,
+  Activity, AlertTriangle, Ban, BarChart3, Building2, Briefcase, CalendarClock, ChevronDown, ClipboardCheck,
   Factory, Gavel, Globe2, Inbox as InboxIcon, LayoutDashboard, LogOut, Mail, Menu, Monitor,
   Moon, PanelLeftClose, PanelLeftOpen, Plug, Radar, Radio, Send, Settings, Sun, Target, Trophy,
   Users, FolderKanban, UserCog, BookOpen,
@@ -106,6 +106,7 @@ export function AppShell({
   switchBrandAction,
   logoutAction,
   unreadCount = 0,
+  outboundSendingEnabled = true,
   children,
 }: {
   user: { name: string | null; email: string };
@@ -116,6 +117,7 @@ export function AppShell({
   switchBrandAction: (formData: FormData) => Promise<void>;
   logoutAction: () => Promise<void>;
   unreadCount?: number;
+  outboundSendingEnabled?: boolean;
   children: ReactNode;
 }) {
   const pathname = usePathname();
@@ -363,6 +365,20 @@ export function AppShell({
             </span>
           </div>
         </header>
+
+        {!outboundSendingEnabled && (
+          <div
+            role="status"
+            className="flex items-start gap-2 border-b border-amber-500/30 bg-amber-500/10 px-4 py-2 text-[12px] text-amber-700 dark:text-amber-300"
+          >
+            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <p>
+              <span className="font-semibold">Vercel-only recovery mode:</span> outbound email is paused.
+              Existing inbox history is viewable, but replies, forwards, campaign launches, and background mail sync
+              are disabled until the worker host is restored.
+            </p>
+          </div>
+        )}
 
         <main className="min-w-0 flex-1 p-4 sm:p-6">{children}</main>
       </div>

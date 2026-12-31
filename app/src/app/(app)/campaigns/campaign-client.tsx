@@ -13,7 +13,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 
-export function CampaignStatusButtons({ campaignId, status, isAdmin }: { campaignId: string; status: string; isAdmin: boolean }) {
+export function CampaignStatusButtons({
+  campaignId, status, isAdmin, outboundSendingEnabled = true,
+}: { campaignId: string; status: string; isAdmin: boolean; outboundSendingEnabled?: boolean }) {
   const [pending, start] = useTransition();
   const [msg, setMsg] = useState<string | null>(null);
   if (!isAdmin) return null;
@@ -23,7 +25,7 @@ export function CampaignStatusButtons({ campaignId, status, isAdmin }: { campaig
   });
   return (
     <div className="flex items-center justify-end gap-1.5">
-      {["draft", "pending_approval", "scheduled", "paused"].includes(status) && (
+      {outboundSendingEnabled && ["draft", "pending_approval", "scheduled", "paused"].includes(status) && (
         <Button size="sm" disabled={pending} onClick={() => act("active")}>Launch</Button>
       )}
       {status === "active" && <Button size="sm" variant="outline" disabled={pending} onClick={() => act("paused")}>Pause</Button>}

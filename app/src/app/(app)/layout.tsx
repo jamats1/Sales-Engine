@@ -2,6 +2,7 @@ import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import { logoutAction, switchBrandAction } from "@/server/actions";
 import { AppShell } from "@/components/app-shell";
+import { isOutboundSendingEnabled } from "@/server/email/outbound-mode";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requireAppContext();
@@ -16,6 +17,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       switchBrandAction={switchBrandAction}
       logoutAction={logoutAction}
       unreadCount={unreadCount}
+      outboundSendingEnabled={isOutboundSendingEnabled()}
     >
       {children}
     </AppShell>

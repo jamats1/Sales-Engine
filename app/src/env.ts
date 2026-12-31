@@ -22,6 +22,16 @@ const envSchema = z.object({
   DEV_RESEARCHER_EMAIL: z.string().email().default("researcher@salesengine.local"),
   DEV_RESEARCHER_PASSWORD: z.string().min(8).default("change-me-researcher"),
 
+  // Emergency/outage switch for interactive outbound email: manual replies,
+  // forwards, "send now", and campaign launch through the web app. The
+  // standalone email worker is a separate process and is not gated here.
+  // Default on for local development; set to "false" in Vercel-only recovery
+  // mode while no worker host exists.
+  OUTBOUND_SENDING_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v === undefined || v === "" || v === "1" || v === "true"),
+
   GOOGLE_CSE_API_KEY: z.string().optional(),
   GOOGLE_CSE_CX: z.string().optional(),
 

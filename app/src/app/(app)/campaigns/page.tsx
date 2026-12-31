@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { CampaignStatusButtons } from "./campaign-client";
 import { computeLifecyclePhase } from "@/server/email/lifecycle-label";
+import { isOutboundSendingEnabled } from "@/server/email/outbound-mode";
 
 export const dynamic = "force-dynamic";
 
@@ -18,6 +19,7 @@ export default async function CampaignsPage() {
   const repo = getRepository();
   const campaigns = await repo.listCampaigns(ctx.brand.id);
   const isAdmin = ctx.brand.role === "admin";
+  const outboundSendingEnabled = isOutboundSendingEnabled();
 
   // Display-only: distinguishes "active" campaigns that are still sending
   // from ones that have finished sending and are just listening for
@@ -85,7 +87,7 @@ export default async function CampaignsPage() {
                       </td>
                       <td className="capitalize text-muted-foreground">{c.tone}</td>
                       <td className="text-right text-muted-foreground">{c.mailboxIds.length}</td>
-                      <td className="pr-3"><CampaignStatusButtons campaignId={c.id} status={c.status} isAdmin={isAdmin} /></td>
+                  <td className="pr-3"><CampaignStatusButtons campaignId={c.id} status={c.status} isAdmin={isAdmin} outboundSendingEnabled={outboundSendingEnabled} /></td>
                     </tr>
                   ))}
                 </tbody>

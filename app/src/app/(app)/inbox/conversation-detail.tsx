@@ -9,6 +9,7 @@ import { CopyDraftButton } from "./draft-block";
 import { TempPill, leadTemp } from "./conversation-list";
 import { Building2, ArrowLeft, Paperclip, Briefcase } from "lucide-react";
 import { segmentBodyLinks } from "@/server/email/body-links";
+import { isOutboundSendingEnabled } from "@/server/email/outbound-mode";
 
 function BodyText({ text }: { text: string }) {
   return (
@@ -71,6 +72,7 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
   const displayName = contact?.fullName ?? messages.find((m) => m.direction === "inbound")?.fromAddress ?? "Unknown sender";
   const lastInbound = [...messages].reverse().find((m) => m.direction === "inbound");
   const hasOtherRecipients = !!lastInbound && lastInbound.toAddresses.length + lastInbound.ccAddresses.length > 1;
+  const outboundSendingEnabled = isOutboundSendingEnabled();
 
   return (
     <div className="flex h-full min-w-0 flex-col">
@@ -182,7 +184,7 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
                     ))}
                   </div>
                 )}
-                <ForwardComposer messageId={m.id} />
+                {outboundSendingEnabled && <ForwardComposer messageId={m.id} />}
               </div>
             );
           })}
@@ -219,7 +221,14 @@ export async function ConversationDetail({ threadId, brandId, basePath }: { thre
       {thread.status === "open" && (
         <div className="border-t bg-background p-3">
           <div className="mx-auto max-w-[760px]">
-            <ReplyComposer threadId={threadId} hasOtherRecipients={hasOtherRecipients} />
+            {outboundSendingEnabled ? (
+              <ReplyComposer threadId={threadId} hasOtherRecipients={hasOtherRecipients} />
+            ) : (
+              <p className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+                Outbound email is paused in this Vercel-only recovery deployment. Replying and forwarding are disabled;
+                inbox history and internal notes remain available.
+              </p>
+            )}
           </div>
         </div>
       )}
