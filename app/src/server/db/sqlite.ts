@@ -32,7 +32,7 @@ import type {
   ResearchTaskStatus, BuyerAuthorityClass, ConfidenceLevel,
   CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
   OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
-  Quotation, NewQuotation, QuotationStatus, Order, NewOrder,
+  Quotation, NewQuotation, QuotationStatus, QuotationPatch, Order, NewOrder,
   ManufacturerCapability, NewManufacturerCapability, ManufacturerAttributes,
   SupplierMatch, NewSupplierMatch, SupplierMatchStatus,
 } from "./types";
@@ -1940,6 +1940,27 @@ export class SqliteRepository implements Repository {
       "SELECT * FROM quotations WHERE brand_id = ? AND opportunity_id = ? ORDER BY created_at DESC",
     ).all(brandId, opportunityId) as any[];
     return rows.map(quotationFromRow);
+  }
+
+  async updateQuotation(brandId: string, id: string, patch: QuotationPatch) {
+    const existing = this.q(
+      "SELECT * FROM quotations WHERE brand_id = ? AND id = ?",
+    ).get(brandId, id) as any;
+    if (!existing) return null;
+    this.q(
+      `UPDATE quotations SET items = ?, total_amount = ?, currency = ?, rfq_id = ?,
+        notes = ?, updated_at = ? WHERE brand_id = ? AND id = ?`,
+    ).run(
+      patch.items !== undefined ? JSON.stringify(patch.items) : existing.items,
+      patch.totalAmount !== undefined ? patch.totalAmount : existing.total_amount,
+      patch.currency !== undefined ? patch.currency : existing.currency,
+      patch.rfqId !== undefined ? patch.rfqId : existing.rfq_id,
+      patch.notes !== undefined ? patch.notes : existing.notes,
+      now(), brandId, id,
+    );
+    return quotationFromRow(this.q(
+      "SELECT * FROM quotations WHERE brand_id = ? AND id = ?",
+    ).get(brandId, id));
   }
 
   async createOrder(o: NewOrder) {

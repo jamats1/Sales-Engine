@@ -197,21 +197,46 @@ export async function setPrimaryContact(
   repo: Repository,
   brandId: string,
   opportunityId: string,
-  contactId: string,
+  contactId: string | null,
   actorId: string | null,
 ): Promise<CommercialOpportunity> {
   const current = await repo.getOpportunity(brandId, opportunityId);
   if (!current) throw new PipelineError("opportunity not found");
-  const contact = await repo.listContacts(brandId, { limit: 200, offset: 0 });
-  if (!contact.items.some((c) => c.id === contactId)) {
-    throw new PipelineError("contact not found in this brand");
+  if (contactId !== null) {
+    const contacts = await repo.listContacts(brandId, { limit: 1000, offset: 0 });
+    if (!contacts.items.some((c) => c.id === contactId)) {
+      throw new PipelineError("contact not found in this brand");
+    }
   }
+  if (current.primaryContactId === contactId) return current;
   const updated = await repo.updateOpportunity(brandId, opportunityId, {
     primaryContactId: contactId,
   });
   await repo.recordOpportunityEvent({
     opportunityId, brandId, field: "primary_contact",
     oldValue: current.primaryContactId, newValue: contactId, actorId,
+  });
+  return updated!;
+}
+
+/** Set or clear the next action shown on the pipeline and workspace. */
+export async function setNextAction(
+  repo: Repository,
+  brandId: string,
+  opportunityId: string,
+  nextAction: string | null,
+  actorId: string | null,
+): Promise<CommercialOpportunity> {
+  const current = await repo.getOpportunity(brandId, opportunityId);
+  if (!current) throw new PipelineError("opportunity not found");
+  const normalized = nextAction?.trim() || null;
+  if (current.nextAction === normalized) return current;
+  const updated = await repo.updateOpportunity(brandId, opportunityId, {
+    nextAction: normalized,
+  });
+  await repo.recordOpportunityEvent({
+    opportunityId, brandId, field: "next_action",
+    oldValue: current.nextAction, newValue: normalized, actorId,
   });
   return updated!;
 }

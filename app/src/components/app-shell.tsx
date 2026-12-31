@@ -76,6 +76,8 @@ const TITLES: [RegExp, string][] = [
   [/^\/companies\/.+/, "Company profile"],
   [/^\/contacts$/, "Contacts"],
   [/^\/pipeline$/, "Commercial pipeline"],
+  [/^\/pipeline\/new$/, "New opportunity"],
+  [/^\/pipeline\/.+/, "Opportunity workspace"],
   [/^\/review$/, "Review queue"],
   [/^\/inbox(\/.*)?$/, "Inbox"],
   [/^\/sent$/, "Sent"],

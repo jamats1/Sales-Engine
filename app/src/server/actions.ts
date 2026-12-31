@@ -7,7 +7,7 @@ import { signIn, signOut, setActiveBrandCookie } from "@/server/auth/session";
 import { requireActionContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import { processOneJob } from "@/server/jobs/runner";
-import type { CompanyStatus, DiscoveryFilters } from "@/server/db/types";
+import type { CompanyStatus, DiscoveryFilters, ValueBasis } from "@/server/db/types";
 import { isValidCountryCode } from "@/lib/countries";
 import { getEnv } from "@/env";
 import { importContactsFromCsv, importContactsFromXlsx, type ContactImportResult } from "@/server/contacts/csv-import";
@@ -313,6 +313,21 @@ type Ctx = Awaited<ReturnType<typeof requireActionContext>>;
 function requireEditor(ctx: Ctx): { error: string } | null {
   if (ctx.brand.role === "sales") return { error: "Your role is read-only for research data." };
   return null;
+}
+
+function requireCommercialEditor(ctx: Ctx): { error: string } | null {
+  if (ctx.brand.role === "sales") {
+    return { error: "Your role is read-only for commercial pipeline actions." };
+  }
+  return null;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const MANUAL_OPPORTUNITY_DEMAND = ["potential", "inferred", "publicly_announced"] as const;
+const OPPORTUNITY_VALUE_BASES = ["rfq", "quotation", "published_price", "manual_estimate"] as const;
+
+function pipelineErrorText(err: unknown, fallback: string): string {
+  return err instanceof Error && err.message ? err.message : fallback;
 }
 
 const csvList = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
@@ -805,6 +820,7 @@ export async function transitionOpportunityStageAction(formData: FormData) {
     entityId: opportunityId, action: `stage:${stage}`, metadata: {},
   });
   revalidatePath("/pipeline");
+  revalidatePath(`/pipeline/${opportunityId}`);
 }
 
 export async function closeOpportunityWonAction(formData: FormData) {
@@ -826,6 +842,7 @@ export async function closeOpportunityWonAction(formData: FormData) {
     metadata: { value: order.value, currency: order.currency },
   });
   revalidatePath("/pipeline");
+  revalidatePath(`/pipeline/${opportunity.id}`);
   revalidatePath("/analytics");
 }
 
@@ -843,4 +860,222 @@ export async function setSupplierMatchStatusAction(formData: FormData) {
     entityId: matchId, action: `status:${status}`, metadata: {},
   });
   revalidatePath("/matching");
+}
+
+// ── Commercial revenue loop: manual opportunities + quotation builder ──────
+
+export async function createManualOpportunityAction(
+  _prev: { error: string | null; id?: string },
+  formData: FormData,
+): Promise<{ error: string | null; id?: string }> {
+  const ctx = await requireActionContext();
+  const deny = requireCommercialEditor(ctx);
+  if (deny) return { error: deny.error };
+  const buyerCompanyId = String(formData.get("buyerCompanyId") ?? "").trim();
+  const demandClass = String(formData.get("demandClass") ?? "potential").trim();
+  const nextAction = String(formData.get("nextAction") ?? "").trim();
+  if (!UUID_RE.test(buyerCompanyId)) return { error: "Choose a buyer company." };
+  if (!MANUAL_OPPORTUNITY_DEMAND.includes(demandClass as (typeof MANUAL_OPPORTUNITY_DEMAND)[number])) {
+    return { error: "Choose a valid demand class." };
+  }
+  if (nextAction.length > 500) return { error: "Next action must be 500 characters or fewer." };
+
+  const repo = getRepository();
+  if (!(await repo.getBrandCompany(ctx.brand.id, buyerCompanyId))) {
+    return { error: "Buyer company is not part of this workspace." };
+  }
+  try {
+    const { createManualOpportunity } = await import("@/server/pipeline/opportunities");
+    const opportunity = await createManualOpportunity(repo, ctx.brand, {
+      buyerCompanyId,
+      origin: "manual",
+      demandClass: demandClass as (typeof MANUAL_OPPORTUNITY_DEMAND)[number],
+      nextAction: nextAction || null,
+      actorId: ctx.user.id,
+    });
+    await repo.insertAuditEvent({
+      actorId: ctx.user.id,
+      brandId: ctx.brand.id,
+      entity: "commercial_opportunity",
+      entityId: opportunity.id,
+      action: "created",
+      metadata: { origin: opportunity.origin, buyerCompanyId },
+    });
+    revalidatePath("/pipeline");
+    revalidatePath(`/pipeline/${opportunity.id}`);
+    return { error: null, id: opportunity.id };
+  } catch (err) {
+    return { error: pipelineErrorText(err, "Could not create opportunity.") };
+  }
+}
+
+export async function updateOpportunityDetailsAction(
+  _prev: { error: string | null; ok?: boolean },
+  formData: FormData,
+): Promise<{ error: string | null; ok?: boolean }> {
+  const ctx = await requireActionContext();
+  const deny = requireCommercialEditor(ctx);
+  if (deny) return { error: deny.error, ok: false };
+  const opportunityId = String(formData.get("opportunityId") ?? "").trim();
+  if (!UUID_RE.test(opportunityId)) return { error: "Opportunity not found.", ok: false };
+
+  const repo = getRepository();
+  const opportunity = await repo.getOpportunity(ctx.brand.id, opportunityId);
+  if (!opportunity) return { error: "Opportunity not found.", ok: false };
+
+  const nextRaw = String(formData.get("nextAction") ?? "").trim();
+  if (nextRaw.length > 500) {
+    return { error: "Next action must be 500 characters or fewer.", ok: false };
+  }
+
+  const valueRaw = String(formData.get("estimatedValue") ?? "").trim();
+  let estimatedValue: number | null = null;
+  if (valueRaw) {
+    const parsed = Number(valueRaw);
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      return { error: "Estimated value must be a positive number.", ok: false };
+    }
+    estimatedValue = Math.round((parsed + Number.EPSILON) * 100) / 100;
+  }
+
+  let valueBasis: ValueBasis | null = null;
+  let currency: string | null = null;
+  if (estimatedValue !== null) {
+    const basisRaw = String(formData.get("valueBasis") ?? "").trim();
+    if (!OPPORTUNITY_VALUE_BASES.includes(basisRaw as (typeof OPPORTUNITY_VALUE_BASES)[number])) {
+      return { error: "Choose a value basis when entering an estimated value.", ok: false };
+    }
+    valueBasis = basisRaw as ValueBasis;
+    currency = String(formData.get("currency") ?? "").trim().toUpperCase();
+    if (!/^[A-Z]{3}$/.test(currency)) {
+      return { error: "Currency must be a 3-letter code such as USD.", ok: false };
+    }
+  }
+
+  const contactRaw = String(formData.get("primaryContactId") ?? "").trim();
+  let primaryContactId: string | null = null;
+  if (contactRaw) {
+    if (!UUID_RE.test(contactRaw)) return { error: "Choose a valid primary contact.", ok: false };
+    const buyerContacts = await repo.listContacts(ctx.brand.id, {
+      companyId: opportunity.buyerCompanyId,
+      limit: 1000,
+    });
+    if (!buyerContacts.items.some((c) => c.id === contactRaw)) {
+      return { error: "Primary contact must belong to the buyer company.", ok: false };
+    }
+    primaryContactId = contactRaw;
+  }
+
+  try {
+    const { setEstimatedValue, setNextAction, setPrimaryContact } = await import(
+      "@/server/pipeline/opportunities"
+    );
+    if (
+      opportunity.estimatedValue !== estimatedValue ||
+      opportunity.valueBasis !== valueBasis ||
+      opportunity.currency !== currency
+    ) {
+      await setEstimatedValue(
+        repo, ctx.brand.id, opportunityId, estimatedValue, valueBasis, currency, ctx.user.id,
+      );
+    }
+    await setPrimaryContact(repo, ctx.brand.id, opportunityId, primaryContactId, ctx.user.id);
+    await setNextAction(repo, ctx.brand.id, opportunityId, nextRaw || null, ctx.user.id);
+    await repo.insertAuditEvent({
+      actorId: ctx.user.id,
+      brandId: ctx.brand.id,
+      entity: "commercial_opportunity",
+      entityId: opportunityId,
+      action: "details_updated",
+      metadata: { estimatedValue, valueBasis, currency, primaryContactId, nextAction: nextRaw || null },
+    });
+    revalidatePath("/pipeline");
+    revalidatePath(`/pipeline/${opportunityId}`);
+    return { error: null, ok: true };
+  } catch (err) {
+    return { error: pipelineErrorText(err, "Could not update opportunity."), ok: false };
+  }
+}
+
+export async function saveQuotationAction(
+  _prev: { error: string | null; quoteId?: string },
+  formData: FormData,
+): Promise<{ error: string | null; quoteId?: string }> {
+  const ctx = await requireActionContext();
+  const deny = requireCommercialEditor(ctx);
+  if (deny) return { error: deny.error };
+  const opportunityId = String(formData.get("opportunityId") ?? "").trim();
+  const quotationId = String(formData.get("quotationId") ?? "").trim();
+  if (!UUID_RE.test(opportunityId)) return { error: "Opportunity not found." };
+  if (quotationId && !UUID_RE.test(quotationId)) return { error: "Quotation not found." };
+
+  try {
+    const service = await import("@/server/pipeline/quotations");
+    const items = service.parseQuotationItemsJson(String(formData.get("itemsJson") ?? ""));
+    const meta = service.normalizeQuotationMeta({
+      currency: formData.get("currency"),
+      notes: formData.get("notes"),
+      rfqId: formData.get("rfqId"),
+    });
+    const repo = getRepository();
+    const input = { items, ...meta };
+    const quote = quotationId
+      ? await service.updateQuotationDraft(
+          repo, ctx.brand.id, opportunityId, quotationId, input, ctx.user.id,
+        )
+      : await service.createQuotationDraft(
+          repo, ctx.brand.id, opportunityId, input, ctx.user.id,
+        );
+    await repo.insertAuditEvent({
+      actorId: ctx.user.id,
+      brandId: ctx.brand.id,
+      entity: "quotation",
+      entityId: quote.id,
+      action: quotationId ? "updated" : "created",
+      metadata: {
+        opportunityId,
+        totalAmount: quote.totalAmount,
+        currency: quote.currency,
+        lineItems: items.length,
+      },
+    });
+    revalidatePath("/pipeline");
+    revalidatePath(`/pipeline/${opportunityId}`);
+    return { error: null, quoteId: quote.id };
+  } catch (err) {
+    return { error: pipelineErrorText(err, "Could not save quotation.") };
+  }
+}
+
+export async function setQuotationStatusAction(
+  opportunityId: string,
+  quotationId: string,
+  nextStatus: string,
+): Promise<{ error: string | null }> {
+  const ctx = await requireActionContext();
+  const deny = requireCommercialEditor(ctx);
+  if (deny) return { error: deny.error };
+  if (!UUID_RE.test(opportunityId) || !UUID_RE.test(quotationId)) {
+    return { error: "Quotation not found." };
+  }
+  try {
+    const repo = getRepository();
+    const { transitionQuotationStatus } = await import("@/server/pipeline/quotations");
+    const quote = await transitionQuotationStatus(
+      repo, ctx.brand.id, opportunityId, quotationId, nextStatus, ctx.user.id,
+    );
+    await repo.insertAuditEvent({
+      actorId: ctx.user.id,
+      brandId: ctx.brand.id,
+      entity: "quotation",
+      entityId: quotationId,
+      action: `status:${nextStatus}`,
+      metadata: { opportunityId, totalAmount: quote.totalAmount, currency: quote.currency },
+    });
+    revalidatePath("/pipeline");
+    revalidatePath(`/pipeline/${opportunityId}`);
+    return { error: null };
+  } catch (err) {
+    return { error: pipelineErrorText(err, "Could not update quotation status.") };
+  }
 }

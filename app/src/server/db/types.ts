@@ -914,6 +914,7 @@ export interface Repository {
   updateRfqStatus(brandId: string, id: string, status: RfqStatus): Promise<void>;
   createQuotation(q: NewQuotation): Promise<Quotation>;
   listQuotations(brandId: string, opportunityId: string): Promise<Quotation[]>;
+  updateQuotation(brandId: string, id: string, patch: QuotationPatch): Promise<Quotation | null>;
   updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null): Promise<void>;
   createOrder(o: NewOrder): Promise<Order>;
   getOrderByOpportunity(brandId: string, opportunityId: string): Promise<Order | null>;
@@ -1470,6 +1471,7 @@ export type NewQuotation = Omit<Quotation, "id" | "createdAt" | "updatedAt" | "s
   status?: QuotationStatus;
   submittedAt?: string | null;
 };
+export type QuotationPatch = Partial<Pick<Quotation, "items" | "totalAmount" | "currency" | "rfqId" | "notes">>;
 
 export interface Order {
   id: string;

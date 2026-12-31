@@ -4,11 +4,11 @@ import { getRepository } from "@/server/db";
 import { transitionOpportunityStageAction, closeOpportunityWonAction } from "@/server/actions";
 import { pickQuotationForPrefill } from "@/server/pipeline/opportunities";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { formatDate } from "@/lib/utils";
 import type { OpportunityStage } from "@/server/db/types";
-import { Briefcase, TrendingUp, CheckCircle2, XCircle, AlertCircle } from "lucide-react";
+import { Briefcase, TrendingUp, CheckCircle2, XCircle, AlertCircle, ArrowRight, Plus } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
@@ -94,6 +94,12 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
             </p>
           </div>
         </div>
+        {canEdit && (
+          <Link href="/pipeline/new" className={buttonVariants({ size: "sm" })}>
+            <Plus className="h-4 w-4" />
+            New opportunity
+          </Link>
+        )}
       </div>
 
       {/* Stats */}
@@ -133,10 +139,41 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
         </CardHeader>
         <CardContent className="p-0">
           {filtered.items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-10 text-center">
+            <div className="flex flex-col items-center justify-center px-4 py-10 text-center">
               <Briefcase className="mb-2 h-8 w-8 text-muted-foreground/30" />
-              <p className="text-sm font-medium text-muted-foreground">No opportunities yet.</p>
-              <p className="mt-1 text-xs text-muted-foreground/70">They are created from product requirements, vendor-registration programmes, or a qualifying email reply (RFQ, interest, a meeting request).</p>
+              {all.items.length === 0 ? (
+                <>
+                  <p className="text-sm font-medium text-muted-foreground">No opportunities yet.</p>
+                  <p className="mt-1 max-w-xl text-xs text-muted-foreground/70">
+                    They are created from product requirements, vendor-registration programmes, or a qualifying email reply (RFQ, interest, a meeting request).
+                    {canEdit ? " You can also add a manual opportunity for a buyer you already know." : ""}
+                  </p>
+                  {canEdit && (
+                    <Link href="/pipeline/new" className={buttonVariants({ size: "sm", className: "mt-4" })}>
+                      <Plus className="h-4 w-4" />
+                      New opportunity
+                    </Link>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-medium text-muted-foreground">No opportunities match these filters.</p>
+                  <p className="mt-1 text-xs text-muted-foreground/70">
+                    Try a different stage or origin, or clear the filters to see every opportunity in the pipeline.
+                  </p>
+                  <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                    <Link href="/pipeline" className={buttonVariants({ variant: "outline", size: "sm" })}>
+                      Clear filters
+                    </Link>
+                    {canEdit && (
+                      <Link href="/pipeline/new" className={buttonVariants({ size: "sm" })}>
+                        <Plus className="h-4 w-4" />
+                        New opportunity
+                      </Link>
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <div className="overflow-x-auto p-2">
@@ -161,6 +198,13 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
                           {companyName.get(o.buyerCompanyId) ?? "Unknown buyer"}
                         </Link>
                         <div className="text-[11px] text-muted-foreground tabular-nums">{formatDate(o.createdAt)}</div>
+                        <Link
+                          href={`/pipeline/${o.id}`}
+                          className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                        >
+                          Open workspace
+                          <ArrowRight className="h-3 w-3" />
+                        </Link>
                       </td>
                       <td>
                         <Badge variant={o.origin === "contract_driven" ? "default" : "outline"} className="text-[11px]">

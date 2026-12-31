@@ -27,7 +27,7 @@ import type {
   ResearchTaskStatus, BuyerAuthorityClass, ConfidenceLevel,
   CommercialOpportunity, NewCommercialOpportunity, OpportunityPatch, OpportunityStage,
   OpportunityOrigin, OpportunityEvent, Rfq, NewRfq, RfqStatus,
-  Quotation, NewQuotation, QuotationStatus, Order, NewOrder,
+  Quotation, NewQuotation, QuotationStatus, QuotationPatch, Order, NewOrder,
   ManufacturerCapability, NewManufacturerCapability, ManufacturerAttributes,
   SupplierMatch, NewSupplierMatch, SupplierMatchStatus,
 } from "./types";
@@ -1988,6 +1988,19 @@ export class SupabaseRepository implements Repository {
       .eq("brand_id", brandId).eq("opportunity_id", opportunityId)
       .order("created_at", { ascending: false }));
     return rows.map(quotationFromRow);
+  }
+
+  async updateQuotation(brandId: string, id: string, patch: QuotationPatch) {
+    const update: Record<string, unknown> = { updated_at: new Date().toISOString() };
+    if (patch.items !== undefined) update.items = patch.items;
+    if (patch.totalAmount !== undefined) update.total_amount = patch.totalAmount;
+    if (patch.currency !== undefined) update.currency = patch.currency;
+    if (patch.rfqId !== undefined) update.rfq_id = patch.rfqId;
+    if (patch.notes !== undefined) update.notes = patch.notes;
+    const { data, error } = await this.sb.from("quotations")
+      .update(update).eq("brand_id", brandId).eq("id", id).select("*");
+    if (error) throw new Error(`Supabase: ${error.message}`);
+    return data?.[0] ? quotationFromRow(data[0]) : null;
   }
 
   async updateQuotationStatus(brandId: string, id: string, status: QuotationStatus, submittedAt?: string | null) {
