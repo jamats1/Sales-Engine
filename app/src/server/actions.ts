@@ -1079,3 +1079,95 @@ export async function setQuotationStatusAction(
     return { error: pipelineErrorText(err, "Could not update quotation status.") };
   }
 }
+
+// ── Manual RFQ capture and status workflow ────────────────────────────────
+
+export async function createRfqAction(
+  _prev: { error: string | null; id?: string },
+  formData: FormData,
+): Promise<{ error: string | null; id?: string }> {
+  const ctx = await requireActionContext();
+  const deny = requireCommercialEditor(ctx);
+  if (deny) return { error: deny.error };
+  const opportunityId = String(formData.get("opportunityId") ?? "").trim();
+  if (!UUID_RE.test(opportunityId)) return { error: "Opportunity not found." };
+  const field = (name: string): string => {
+    const value = formData.get(name);
+    return typeof value === "string" ? value : "";
+  };
+  try {
+    const repo = getRepository();
+    const { createManualRfq } = await import("@/server/pipeline/rfqs");
+    const rfq = await createManualRfq(
+      repo,
+      ctx.brand.id,
+      opportunityId,
+      {
+        reference: field("reference"),
+        specifications: field("specifications"),
+        quantities: field("quantities"),
+        targetPrice: field("targetPrice"),
+        currency: field("currency"),
+        responseDeadline: field("responseDeadline"),
+      },
+      ctx.user.id,
+    );
+    await repo.insertAuditEvent({
+      actorId: ctx.user.id,
+      brandId: ctx.brand.id,
+      entity: "rfq",
+      entityId: rfq.id,
+      action: "created",
+      metadata: {
+        opportunityId,
+        reference: rfq.reference,
+        targetPrice: rfq.targetPrice,
+        currency: rfq.currency,
+        responseDeadline: rfq.responseDeadline,
+      },
+    });
+    revalidatePath("/pipeline");
+    revalidatePath(`/pipeline/${opportunityId}`);
+    return { error: null, id: rfq.id };
+  } catch (err) {
+    return { error: pipelineErrorText(err, "Could not record the RFQ.") };
+  }
+}
+
+export async function setRfqStatusAction(
+  opportunityId: string,
+  rfqId: string,
+  nextStatus: string,
+): Promise<{ error: string | null }> {
+  const ctx = await requireActionContext();
+  const deny = requireCommercialEditor(ctx);
+  if (deny) return { error: deny.error };
+  if (!UUID_RE.test(opportunityId) || !UUID_RE.test(rfqId)) {
+    return { error: "RFQ not found." };
+  }
+  try {
+    const repo = getRepository();
+    const { transitionRfqStatus } = await import("@/server/pipeline/rfqs");
+    const rfq = await transitionRfqStatus(
+      repo,
+      ctx.brand.id,
+      opportunityId,
+      rfqId,
+      nextStatus,
+      ctx.user.id,
+    );
+    await repo.insertAuditEvent({
+      actorId: ctx.user.id,
+      brandId: ctx.brand.id,
+      entity: "rfq",
+      entityId: rfqId,
+      action: `status:${nextStatus}`,
+      metadata: { opportunityId, reference: rfq.reference },
+    });
+    revalidatePath("/pipeline");
+    revalidatePath(`/pipeline/${opportunityId}`);
+    return { error: null };
+  } catch (err) {
+    return { error: pipelineErrorText(err, "Could not update RFQ status.") };
+  }
+}

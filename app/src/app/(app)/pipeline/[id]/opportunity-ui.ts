@@ -8,9 +8,13 @@ import type {
   DemandClass,
   OpportunityOrigin,
   OpportunityStage,
-  RfqStatus,
   ValueBasis,
 } from "@/server/db/types";
+import { RFQ_STATUS_LABELS, isRfqStatusValue } from "@/lib/rfq";
+
+// RFQ status labels/availability live in @/lib/rfq so the server workflow and
+// the workspace UI can never drift apart. Re-exported for existing imports.
+export { RFQ_STATUS_LABELS };
 
 export type BadgeTone =
   | "default"
@@ -85,14 +89,6 @@ export const VALUE_BASIS_OPTIONS: { value: ValueBasis; label: string }[] = [
   { value: "manual_estimate", label: VALUE_BASIS_LABELS.manual_estimate },
 ];
 
-export const RFQ_STATUS_LABELS: Record<RfqStatus, string> = {
-  received: "Received",
-  in_preparation: "In preparation",
-  responded: "Responded",
-  expired: "Expired",
-  withdrawn: "Withdrawn",
-};
-
 /** Humanise an arbitrary snake_case / kebab-case token for display. */
 export function humanizeToken(value: string): string {
   const cleaned = value.replace(/[_-]+/g, " ").trim();
@@ -117,7 +113,7 @@ export function valueBasisLabel(basis: string): string {
 }
 
 export function rfqStatusLabel(status: string): string {
-  return RFQ_STATUS_LABELS[status as RfqStatus] ?? humanizeToken(status);
+  return isRfqStatusValue(status) ? RFQ_STATUS_LABELS[status] : humanizeToken(status);
 }
 
 export function demandTone(demand: string): BadgeTone {

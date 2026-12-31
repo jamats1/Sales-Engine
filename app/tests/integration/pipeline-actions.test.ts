@@ -388,3 +388,108 @@ describe("saveQuotationAction and setQuotationStatusAction", () => {
     expect(status.error).toContain("read-only");
   });
 });
+
+describe("RFQ actions", () => {
+  it("records an RFQ and advances an early open opportunity to rfq_received", async () => {
+    const opportunityId = await newOpportunity();
+    const created = await actions.createRfqAction(
+      { error: null },
+      form({
+        opportunityId,
+        reference: "RFQ-ACT-1",
+        specifications: "Material: ABS",
+        quantities: "500 units",
+        targetPrice: "1234.5",
+        currency: "usd",
+        responseDeadline: "2027-01-15",
+      }),
+    );
+    expect(created.error).toBeNull();
+    expect(created.id).toBeTruthy();
+    const rfqs = await repo.listRfqs(soleyId, opportunityId);
+    expect(rfqs).toHaveLength(1);
+    expect(rfqs[0]).toMatchObject({
+      reference: "RFQ-ACT-1",
+      specifications: { requirements: "Material: ABS" },
+      quantities: { quantities: "500 units" },
+      targetPrice: 1234.5,
+      currency: "USD",
+      status: "received",
+    });
+    expect(await repo.getOpportunity(soleyId, opportunityId)).toMatchObject({
+      stage: "rfq_received",
+      demandClass: "confirmed",
+    });
+  });
+
+  it("rejects invalid inputs and closed opportunities without writing an RFQ", async () => {
+    const opportunityId = await newOpportunity();
+    const missingCurrency = await actions.createRfqAction(
+      { error: null },
+      form({
+        opportunityId, reference: "", specifications: "", quantities: "",
+        targetPrice: "50", currency: "", responseDeadline: "",
+      }),
+    );
+    expect(missingCurrency.error).toContain("Currency is required");
+    const badDate = await actions.createRfqAction(
+      { error: null },
+      form({
+        opportunityId, reference: "", specifications: "", quantities: "",
+        targetPrice: "", currency: "", responseDeadline: "2027-02-30",
+      }),
+    );
+    expect(badDate.error).toContain("not a valid date");
+    expect(await repo.listRfqs(soleyId, opportunityId)).toHaveLength(0);
+
+    await actions.transitionOpportunityStageAction(form({ opportunityId, stage: "lost" }));
+    const closed = await actions.createRfqAction(
+      { error: null },
+      form({
+        opportunityId, reference: "RFQ-CLOSED", specifications: "", quantities: "",
+        targetPrice: "", currency: "", responseDeadline: "",
+      }),
+    );
+    expect(closed.error).toContain("Closed opportunities cannot receive new RFQs.");
+    expect(await repo.listRfqs(soleyId, opportunityId)).toHaveLength(0);
+  });
+
+  it("moves RFQ status forward and blocks sales users", async () => {
+    const opportunityId = await newOpportunity();
+    const created = await actions.createRfqAction(
+      { error: null },
+      form({
+        opportunityId, reference: "RFQ-STATUS-ACT", specifications: "", quantities: "",
+        targetPrice: "", currency: "", responseDeadline: "",
+      }),
+    );
+    const moved = await actions.setRfqStatusAction(
+      opportunityId, created.id!, "in_preparation",
+    );
+    expect(moved.error).toBeNull();
+    expect((await repo.listRfqs(soleyId, opportunityId))[0]!.status).toBe("in_preparation");
+
+    const backwards = await actions.setRfqStatusAction(
+      opportunityId, created.id!, "received",
+    );
+    expect(backwards.error).toContain("Cannot move RFQ");
+    const unknown = await actions.setRfqStatusAction(
+      opportunityId, created.id!, "not-a-status",
+    );
+    expect(unknown.error).toContain("Unknown RFQ status");
+
+    fakeUserId = salesId;
+    const salesCreate = await actions.createRfqAction(
+      { error: null },
+      form({
+        opportunityId, reference: "RFQ-SALES", specifications: "", quantities: "",
+        targetPrice: "", currency: "", responseDeadline: "",
+      }),
+    );
+    expect(salesCreate.error).toContain("read-only");
+    const salesStatus = await actions.setRfqStatusAction(
+      opportunityId, created.id!, "responded",
+    );
+    expect(salesStatus.error).toContain("read-only");
+  });
+});

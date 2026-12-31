@@ -317,6 +317,11 @@ const STAGE_ORDER: OpportunityStage[] = [
   "quotation_submitted", "negotiation", "purchase_order", "won", "lost",
 ];
 
+/** Index of a stage in the canonical forward workflow order. */
+export function stageIndex(stage: OpportunityStage): number {
+  return STAGE_ORDER.indexOf(stage);
+}
+
 /**
  * Creates (or advances) an opportunity from a genuinely qualifying inbound
  * reply — "don't stop the sales workflow at a positive email reply" (the

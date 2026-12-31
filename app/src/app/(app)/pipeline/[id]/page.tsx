@@ -319,7 +319,13 @@ export default async function OpportunityWorkspacePage({
           />
 
           {/* ── RFQs ───────────────────────────────────────────── */}
-          <RfqList rfqs={rfqs} />
+          <RfqList
+            opportunityId={opportunity.id}
+            rfqs={rfqs}
+            canEdit={canEdit}
+            canAdd={canEdit && isOpen}
+            defaultCurrency={defaultCurrency}
+          />
 
           {/* ── Activity timeline ──────────────────────────────── */}
           <OpportunityTimeline

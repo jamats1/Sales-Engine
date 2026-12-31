@@ -3,6 +3,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { FileText } from "lucide-react";
 import { formatDate } from "@/lib/utils";
 import type { Rfq } from "@/server/db/types";
+import { RfqForm } from "./rfq-form";
+import { RfqStatusButtons } from "./rfq-status-buttons";
 import {
   formatMoneyCompact,
   formatStructuredValue,
@@ -14,11 +16,24 @@ import {
 } from "./opportunity-ui";
 
 /**
- * RFQ list for the workspace. RFQs are read-only here (they are created by
- * the inbound-reply flow); a quotation draft can be linked to one through the
- * builder's RFQ selector.
+ * RFQ list for the workspace. Editors on open opportunities can record a
+ * manual RFQ (which confirms demand and advances an early-stage opportunity to
+ * RFQ received) and move each RFQ through its forward-only status workflow.
+ * Sales users, and editors on closed opportunities, get the read-only list.
  */
-export function RfqList({ rfqs }: { rfqs: Rfq[] }) {
+export function RfqList({
+  opportunityId,
+  rfqs,
+  canEdit,
+  canAdd,
+  defaultCurrency,
+}: {
+  opportunityId: string;
+  rfqs: Rfq[];
+  canEdit: boolean;
+  canAdd: boolean;
+  defaultCurrency: string;
+}) {
   return (
     <Card id="rfqs">
       <CardHeader className="pb-3">
@@ -29,7 +44,11 @@ export function RfqList({ rfqs }: { rfqs: Rfq[] }) {
               RFQs
             </CardTitle>
             <CardDescription>
-              Requests for quotation recorded against this opportunity. Quotation drafts can be linked to one.
+              {canAdd
+                ? "Requests for quotation recorded against this opportunity. Recording one from the buyer confirms demand and moves an early-stage opportunity to RFQ received."
+                : canEdit
+                  ? "Requests for quotation recorded against this opportunity. This opportunity is closed, so new RFQs cannot be added."
+                  : "Requests for quotation recorded against this opportunity. Quotation drafts can be linked to one."}
             </CardDescription>
           </div>
           <Badge variant="muted" className="tabular-nums">
@@ -37,14 +56,19 @@ export function RfqList({ rfqs }: { rfqs: Rfq[] }) {
           </Badge>
         </div>
       </CardHeader>
-      <CardContent>
+      <CardContent className="space-y-3">
+        {canAdd && <RfqForm opportunityId={opportunityId} defaultCurrency={defaultCurrency} />}
+
         {rfqs.length === 0 ? (
           <div className="flex flex-col items-center justify-center rounded-lg border border-dashed px-4 py-8 text-center">
             <FileText className="mb-2 h-7 w-7 text-muted-foreground/30" />
             <p className="text-sm font-medium text-muted-foreground">No RFQs recorded yet.</p>
             <p className="mt-1 max-w-md text-xs text-muted-foreground/70">
-              RFQs are logged when a buyer sends a qualifying request (for example, an email reply classified as
-              an RFQ). Once one exists here, you can link a quotation draft to it.
+              {canAdd
+                ? "Use Add RFQ above to record a request the buyer sent you directly (email, phone or meeting). Recording an RFQ confirms demand and advances an early-stage opportunity to RFQ received."
+                : canEdit
+                  ? "This opportunity is closed, so new RFQs cannot be added. RFQs received before closing remain listed here."
+                  : "RFQs are logged when a buyer sends a qualifying request (for example, an email reply classified as an RFQ). Once one exists here, you can link a quotation draft to it."}
             </p>
           </div>
         ) : (
@@ -66,9 +90,18 @@ export function RfqList({ rfqs }: { rfqs: Rfq[] }) {
                       </span>
                       <Badge variant={rfqStatusTone(rfq.status)}>{rfqStatusLabel(rfq.status)}</Badge>
                     </div>
-                    <span className="text-[11px] text-muted-foreground">
-                      Received {formatDate(rfq.receivedAt)}
-                    </span>
+                    <div className="flex flex-col items-start gap-1.5 sm:items-end">
+                      <span className="text-[11px] text-muted-foreground">
+                        Received {formatDate(rfq.receivedAt)}
+                      </span>
+                      {canEdit && (
+                        <RfqStatusButtons
+                          opportunityId={opportunityId}
+                          rfqId={rfq.id}
+                          currentStatus={rfq.status}
+                        />
+                      )}
+                    </div>
                   </div>
 
                   <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
