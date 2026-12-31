@@ -1,0 +1,3 @@
+{
+  "buildCommand": "RUN_SUPABASE_TESTS=1 npx vitest run tests/integration/company-search.supabase.test.ts && npx vitest run tests/unit tests/integration && npm run build"
+}
