@@ -3,13 +3,18 @@ import { requireAppContext } from "@/server/guard";
 import { getRepository } from "@/server/db";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { buttonVariants } from "@/components/ui/button";
 import { countryName, countryFlag } from "@/lib/countries";
 import { Avatar } from "@/components/avatar";
-import { CompanyLogo } from "@/components/company-logo";
 import { formatDate } from "@/lib/utils";
 import { DailyTargets } from "./daily-targets";
 import {
-  ArrowRight, Radar, Building2, ClipboardCheck, DatabaseZap, TrendingUp, Users, Mail,
+  CommercialPulse,
+  RecentOpportunities,
+  type DashboardOpportunity,
+} from "./commercial-overview";
+import {
+  ArrowRight, Radar, Building2, Briefcase, ClipboardCheck, DatabaseZap, TrendingUp, Users,
   CheckCircle2, AlertCircle, Clock, Globe2, XCircle,
 } from "lucide-react";
 
@@ -24,10 +29,37 @@ const CONTACT_STATUS_VARIANT: Record<string, "success" | "warning" | "destructiv
 export default async function DashboardPage() {
   const ctx = await requireAppContext();
   const repo = getRepository();
-  const [stats, contacts] = await Promise.all([
+  const [stats, contacts, opportunitiesPage, wonPage, lostPage, companiesPage, emailStats, orderTotals] = await Promise.all([
     repo.getDashboardStats(ctx.brand.id),
     repo.listContacts(ctx.brand.id, { limit: 6 }),
+    repo.listOpportunities(ctx.brand.id, { limit: 500 }),
+    repo.listOpportunities(ctx.brand.id, { stage: "won", limit: 1 }),
+    repo.listOpportunities(ctx.brand.id, { stage: "lost", limit: 1 }),
+    repo.listBrandCompanies(ctx.brand.id, { limit: 1000 }),
+    repo.getEmailStats(ctx.brand.id),
+    repo.sumOrderValueByBrand(ctx.brand.id),
   ]);
+  const canEdit = ctx.brand.role !== "sales";
+  const companyNames: Record<string, string> = {};
+  for (const company of companiesPage.items) companyNames[company.id] = company.displayName;
+  // The 500-row page supplies the newest rows; totals remain exact even beyond
+  // that window. Every non-won/lost opportunity is open.
+  const totalOpportunityCount = opportunitiesPage.total;
+  const wonCount = wonPage.total;
+  const lostCount = lostPage.total;
+  const openOpportunityCount = Math.max(0, totalOpportunityCount - wonCount - lostCount);
+  const recentOpportunities: DashboardOpportunity[] = [...opportunitiesPage.items]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 5)
+    .map((o) => ({
+      id: o.id,
+      buyerCompanyId: o.buyerCompanyId,
+      stage: o.stage,
+      estimatedValue: o.estimatedValue,
+      currency: o.currency,
+      nextAction: o.nextAction,
+      createdAt: o.createdAt,
+    }));
 
   const firstName = ctx.user.name?.split(" ")[0] ?? ctx.user.email.split("@")[0];
   const today = new Date().toLocaleDateString("en-GB", {
@@ -70,13 +102,43 @@ export default async function DashboardPage() {
             Here&apos;s what&apos;s happening with {ctx.brand.name} today · {today}
           </p>
         </div>
-        <Link
-          href="/discovery"
-          className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
-        >
-          <Radar className="h-4 w-4" /> New discovery job
-        </Link>
+        <div className="flex flex-wrap items-center gap-2">
+          {canEdit && (
+            <Link
+              href="/pipeline/new"
+              className={buttonVariants({ variant: "outline", className: "px-3" })}
+            >
+              <Briefcase className="h-4 w-4" /> New opportunity
+            </Link>
+          )}
+          <Link
+            href="/discovery"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground shadow-sm transition-colors hover:bg-primary/90"
+          >
+            <Radar className="h-4 w-4" /> New discovery job
+          </Link>
+        </div>
       </div>
+
+      {/* Commercial pulse */}
+      <CommercialPulse
+        openCount={openOpportunityCount}
+        wonCount={wonCount}
+        lostCount={lostCount}
+        totalCount={totalOpportunityCount}
+        orderTotals={orderTotals}
+        activeCampaigns={emailStats.activeCampaigns}
+        totalCampaigns={emailStats.totalCampaigns}
+        replies={emailStats.replies}
+      />
+
+      {/* Recent opportunities */}
+      <RecentOpportunities
+        opportunities={recentOpportunities}
+        companyNames={companyNames}
+        canEdit={canEdit}
+        brandName={ctx.brand.name}
+      />
 
       {/* KPI groups */}
       <div className="grid gap-4 md:grid-cols-3">

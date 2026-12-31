@@ -75,9 +75,9 @@ export default async function AnalyticsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight">Email Analytics</h1>
+        <h1 className="text-xl font-semibold tracking-tight">Reports</h1>
         <p className="text-sm text-muted-foreground">
-          {stats.activeCampaigns} active · {stats.totalCampaigns} total campaigns in {ctx.brand.name}
+          {`Email, revenue and AI usage reporting for ${ctx.brand.name} · ${stats.activeCampaigns} active · ${stats.totalCampaigns} total campaigns`}
         </p>
       </div>
 

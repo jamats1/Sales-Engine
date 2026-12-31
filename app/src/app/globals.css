@@ -137,6 +137,32 @@
     @apply h-4 w-4 shrink-0 text-muted-foreground/70 transition-colors;
   }
 
+  /* ── Hub navigation (8 top-level hubs + collapsible children) ── */
+  .nav-children {
+    position: relative;
+  }
+  .nav-children::before {
+    content: "";
+    position: absolute;
+    left: 27px;
+    top: 4px;
+    bottom: 4px;
+    width: 1px;
+    background: hsl(var(--border) / 0.65);
+  }
+  .nav-children[hidden] {
+    display: none;
+  }
+  .nav-item[data-hub-active="true"] {
+    @apply bg-accent/50 text-foreground;
+  }
+  .nav-item[data-hub-active="true"] .nav-icon {
+    @apply text-primary;
+  }
+  .shell-sidebar[data-collapsed="true"] .nav-item {
+    @apply justify-center px-0;
+  }
+
   /* ── Surfaces ──────────────────────────────────────────────── */
   .card-hover {
     @apply transition-all duration-150 hover:border-border/80 hover:shadow-[0_4px_24px_-8px_rgba(0,0,0,0.5)];
