@@ -5,169 +5,13 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
-  AlertTriangle, BarChart3, Briefcase, Building2, ChevronDown, LayoutDashboard, LogOut, Mail, Menu, Monitor,
-  Moon, PanelLeftClose, PanelLeftOpen, Radar, Radio, Settings, Sun, X,
+  AlertTriangle, ChevronDown, LogOut, Menu, Monitor, Moon, PanelLeftClose, PanelLeftOpen, Sun, X,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { getTheme, setTheme } from "@/components/theme-switcher";
 import { Avatar } from "@/components/avatar";
-
-interface NavChild {
-  href?: string;
-  label: string;
-  soon?: boolean;
-  adminOnly?: boolean;
-}
-
-interface NavHub {
-  id: string;
-  label: string;
-  icon: typeof Settings;
-  /**
-   * Direct destination for direct hubs, and the representative route used by
-   * the collapsed sidebar (and tooltip link) for parent hubs.
-   */
-  href: string;
-  children?: NavChild[];
-}
-
-/**
- * Eight workflow-oriented top-level hubs. Every one of the 24 pre-existing
- * routes stays reachable as a child (or direct hub); `Channels` remains a
- * disabled placeholder. Parent hubs are expandable; direct hubs are links.
- */
-const HUBS: NavHub[] = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard, href: "/dashboard" },
-  {
-    id: "prospects",
-    label: "Prospects",
-    icon: Building2,
-    href: "/companies",
-    children: [
-      { href: "/companies", label: "Companies" },
-      { href: "/contacts", label: "Contacts" },
-      { href: "/discovery", label: "Discovery" },
-      { href: "/segments", label: "Targeting" },
-      { href: "/review", label: "Review Queue" },
-    ],
-  },
-  {
-    id: "campaigns",
-    label: "Campaigns",
-    icon: Radio,
-    href: "/campaigns",
-    children: [
-      { href: "/campaigns", label: "Campaigns" },
-      { href: "/schedule", label: "Sending Schedule" },
-    ],
-  },
-  {
-    id: "inbox",
-    label: "Inbox",
-    icon: Mail,
-    href: "/inbox",
-    children: [
-      { href: "/inbox", label: "Inbox" },
-      { href: "/sent", label: "Sent" },
-    ],
-  },
-  {
-    id: "crm",
-    label: "CRM",
-    icon: Briefcase,
-    href: "/pipeline",
-    children: [
-      { href: "/pipeline", label: "Pipeline" },
-      { href: "/matching", label: "Supplier Matching" },
-    ],
-  },
-  {
-    id: "intelligence",
-    label: "Intelligence",
-    icon: Radar,
-    href: "/procurement",
-    children: [
-      { href: "/procurement", label: "Procurement" },
-      { href: "/awards", label: "Awards" },
-      { href: "/signals", label: "Signals" },
-      { href: "/sources", label: "Sources" },
-    ],
-  },
-  { id: "reports", label: "Reports", icon: BarChart3, href: "/analytics" },
-  {
-    id: "settings",
-    label: "Settings",
-    icon: Settings,
-    href: "/settings",
-    children: [
-      { href: "/settings/businesses", label: "Business Management", adminOnly: true },
-      { href: "/settings/users", label: "Team & Access" },
-      { href: "/settings/catalogs", label: "Catalog Links" },
-      { href: "/mailboxes", label: "Mailboxes & Domains" },
-      { href: "/settings/providers", label: "Integrations" },
-      { href: "/suppression", label: "Suppression List" },
-      { label: "Channels", soon: true },
-      { href: "/settings", label: "Settings" },
-    ],
-  },
-];
-
-const TITLES: [RegExp, string][] = [
-  [/^\/dashboard$/, "Overview"],
-  [/^\/companies$/, "Companies"],
-  [/^\/companies\/.+/, "Company profile"],
-  [/^\/contacts$/, "Contacts"],
-  [/^\/pipeline$/, "Commercial pipeline"],
-  [/^\/pipeline\/new$/, "New opportunity"],
-  [/^\/pipeline\/.+/, "Opportunity workspace"],
-  [/^\/review$/, "Review queue"],
-  [/^\/inbox(\/.*)?$/, "Inbox"],
-  [/^\/sent$/, "Sent"],
-  [/^\/segments$/, "Targeting"],
-  [/^\/discovery$/, "Discovery jobs"],
-  [/^\/signals$/, "Signals"],
-  [/^\/awards$/, "Award intelligence"],
-  [/^\/matching$/, "Supplier matching"],
-  [/^\/procurement$/, "Procurement intelligence"],
-  [/^\/sources$/, "Sources"],
-  [/^\/analytics$/, "Reports"],
-  [/^\/settings\/businesses$/, "Project scope"],
-  [/^\/settings\/businesses\/.+/, "Business profile"],
-  [/^\/settings\/providers$/, "Integrations"],
-  [/^\/settings$/, "Settings"],
-];
-
-function pageTitle(pathname: string): string {
-  for (const [re, title] of TITLES) if (re.test(pathname)) return title;
-  return "AI Sales";
-}
-
-/** Route is the href itself or a nested path under it. */
-function pathMatches(pathname: string, href: string): boolean {
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
-
-/**
- * Resolve the active hub (and active child, if any). Longest child prefix
- * wins so `/settings/businesses/[id]` maps to Business Management rather than
- * the generic `/settings` child; nested routes like `/pipeline/new` and
- * `/companies/[id]` light up their parent hub and child route.
- */
-function resolveActiveNav(pathname: string): { hubId: string | null; childHref: string | null } {
-  let best: { hubId: string; href: string } | null = null;
-  for (const hub of HUBS) {
-    if (!hub.children) continue;
-    for (const child of hub.children) {
-      if (!child.href || !pathMatches(pathname, child.href)) continue;
-      if (!best || child.href.length > best.href.length) best = { hubId: hub.id, href: child.href };
-    }
-  }
-  if (best) return { hubId: best.hubId, childHref: best.href };
-  for (const hub of HUBS) {
-    if (!hub.children && pathMatches(pathname, hub.href)) return { hubId: hub.id, childHref: null };
-  }
-  return { hubId: null, childHref: null };
-}
+import { CommandPalette } from "@/components/command-palette";
+import { HUBS, pageTitle, resolveActiveNav } from "@/lib/navigation";
 
 function UnreadBadge({ count, collapsed = false }: { count: number; collapsed?: boolean }) {
   if (count <= 0) return null;
@@ -574,6 +418,7 @@ export function AppShell({
             <span className="font-medium">{title}</span>
           </nav>
           <div className="ml-auto flex items-center gap-2">
+            <CommandPalette isAdmin={isAdmin} />
             <span className="hidden rounded-full border bg-card px-2.5 py-1 text-xs font-medium text-muted-foreground sm:inline">
               {activeBrandName}
             </span>
