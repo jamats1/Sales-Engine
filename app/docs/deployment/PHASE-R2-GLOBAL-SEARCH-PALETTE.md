@@ -106,6 +106,30 @@ search service used by the API route.
 - Production smoke after deployment verifies `/api/search` auth and real data,
   the topbar trigger on live pages, and all existing routes.
 
+### Production hardening — paginated Supabase company filtering
+
+The first authenticated production smoke of the search palette found that
+`/api/search?q=AARD` returned no companies even though the Soley B2B brand has
+**AARD Mining Equipment** and `/api/export/companies?q=AARD` returned it.
+
+Root cause: `SupabaseRepository.listBrandCompanies` filtered the embedded
+`companies` resource without an inner join. PostgREST therefore paginated
+`brand_companies` first and applied the company filter only to the embedded
+rows. A 1000-row export happened to cover the whole brand and found the match,
+while a 6-row page (the global search limit) could return zero companies and
+`total` still counted every brand company. The same defect affected the
+existing Companies page text/country/industry filters.
+
+Fix: use `companies!inner(*)` whenever the query filters the embedded
+companies table. A direct PostgREST comparison confirmed old vs new behaviour
+(AARD: old count 254 / no matches at limit 6; new count 1 / AARD returned;
+country ZA: old count 254; new count 42).
+
+Added `tests/integration/company-search.supabase.test.ts` — a read-only live
+Supabase regression test covering small-page text search, cross-page filtering,
+country/industry totals and unfiltered listing. It is skipped unless
+`RUN_SUPABASE_TESTS=1`.
+
 ## Known limitations
 
 - Browser automation remains blocked in this recovery sandbox. Ctrl/Cmd+K,

@@ -335,8 +335,15 @@ export class SupabaseRepository implements Repository {
   }
 
   async listBrandCompanies(brandId: string, q: CompanyListQuery): Promise<{ items: CompanyListItem[]; total: number }> {
+    // Filters on the embedded companies table only remove parent rows when the
+    // embed is an inner join. Without `!inner`, PostgREST applies the filter
+    // to the embedded rows after parent pagination: a small page can return
+    // zero matched companies while `total` still counts every brand company,
+    // and paginated company search silently misses matches. Use an inner join
+    // whenever any filter targets the embedded companies table.
+    const filtersCompany = Boolean(q.country || q.industry || q.q);
     let query = this.sb.from("brand_companies")
-      .select("status, fit_score, confidence, flags, companies(*)", { count: "exact" })
+      .select(`status, fit_score, confidence, flags, companies${filtersCompany ? "!inner" : ""}(*)`, { count: "exact" })
       .eq("brand_id", brandId);
     if (q.status) query = query.eq("status", q.status);
     if (q.country) query = query.eq("companies.country_code", q.country.toUpperCase());
